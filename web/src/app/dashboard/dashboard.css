@@ -3247,8 +3247,20 @@ body.dark-mode .bible-controls .form-select optgroup {
 .community-post-actions-top {
   display: flex;
   gap: 4px;
+  align-items: center;
   flex-shrink: 0;
 }
+
+/* Message the author (opens Chat with the post attached). */
+.community-message-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 12px; border-radius: 99px;
+  border: 1px solid rgba(201, 152, 11, 0.5); background: transparent;
+  color: #7a5600; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.community-message-btn:hover { background: rgba(255, 195, 0, 0.14); }
+body.dark-mode .community-message-btn { color: #FFC300; border-color: rgba(255, 195, 0, 0.4); }
+@media (max-width: 480px) { .community-message-btn span { display: none; } .community-message-btn { width: 34px; padding: 0; justify-content: center; } }
 
 .community-action-btn {
   width: 34px;

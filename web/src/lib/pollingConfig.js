@@ -52,6 +52,15 @@ export const POLL_MS = {
   roleHome: 300000,
   // Dashboard > First-time Visitors, while it is open: new requests.
   visitRequests: 60000,
+  // Chat (components/chat), while it is open: the open conversation (a direct
+  // chat or a ministry group), the lists, and the Care / Reports inboxes.
+  // Browser Realtime cannot see the messages tables any more, so this is the
+  // delivery path; idle and hidden tabs stop.
+  chatOpen: 10000,
+  chatLists: 45000,
+  chatInbox: 60000,
+  // The number on the sidebar's Chat item, anywhere in the dashboard.
+  chatSummary: 60000,
 };
 
 // Treat the user as idle after this long with no interaction; idle tabs stop polling.

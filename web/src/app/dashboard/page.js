@@ -19,7 +19,8 @@ import { checkinTapFrom, publishCheckinDisplay } from '@/lib/checkinDisplay';
 import { POLL_MS, useSmartPoll } from '@/lib/pollingConfig';
 import { printReport, buildPrintHtml, buildXlsx, buildDocx, buildCsv, downloadBlob, safeFilename } from '@/lib/exportDoc';
 import { buildPdf, loadLogoJpeg } from '@/lib/pdfWriter';
-import { moderateMessage, detectInappropriateWords } from '@/lib/contentModeration';
+import ChatApp from '@/components/chat/ChatApp';
+import JoyGuide from '@/components/joy/JoyGuide';
 import SmartImage from '@/components/SmartImage';
 import AnimatedNumber from '@/components/AnimatedNumber';
 import VerifyFindModal from '@/components/eventDesk/VerifyFindModal';
@@ -2353,18 +2354,10 @@ export default function DashboardPage() {
   const [verseShareLoading, setVerseShareLoading] = useState(false);
   const [viewedPosts, setViewedPosts] = useState(() => { try { return JSON.parse(localStorage.getItem('viewedPosts') || '[]'); } catch { return []; } });
 
-  // Messages
-  const [messages, setMessages] = useState([]);
-  const [messageTab, setMessageTab] = useState('private');
-  const [messageForm, setMessageForm] = useState({ receiverId: '', subject: '', content: '', isBroadcast: false, broadcastTarget: 'all' });
-  const [showMessageForm, setShowMessageForm] = useState(false);
-  const [chatUsers, setChatUsers] = useState([]);
-  const [selectedChatUserId, setSelectedChatUserId] = useState('');
-  const [chatMessageInput, setChatMessageInput] = useState('');
-  const [showModerationModal, setShowModerationModal] = useState(false);
-  const [moderationResult, setModerationResult] = useState(null);
-  const [pendingMessageToSend, setPendingMessageToSend] = useState(null);
-  const [chatFoulWarning, setChatFoulWarning] = useState(null);
+  // Chat (components/chat/ChatApp): a chat to open (from a Community Hub post's
+  // Message button), and the number on the sidebar's Chat item.
+  const [chatIntent, setChatIntent] = useState(null);
+  const [chatBadge, setChatBadge] = useState(0);
 
   // ============================================
   // RFID CARD READER
@@ -2623,10 +2616,6 @@ export default function DashboardPage() {
   // message and comes back.
   const rfidNfcWantedRef = useRef(false);
 
-  const [unsendConfirmId, setUnsendConfirmId] = useState(null);
-  const [editingMessageId, setEditingMessageId] = useState(null);
-  const [editMessageContent, setEditMessageContent] = useState('');
-  const [activeMessageMenuId, setActiveMessageMenuId] = useState(null);
 
   // Attendance
   const [attendanceRecords, setAttendanceRecords] = useState([]);
@@ -3501,8 +3490,10 @@ export default function DashboardPage() {
       supabase.removeChannel(subsChannel);
       supabase.removeChannel(excusesChannel);
     };
+    // showToast is not listed: it is defined further down (a list here is read
+    // before that line runs, which breaks the production build) and never changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe again only for a new user or new positions; loadLineupExcuses is new every render
-  }, [userData?.id, userData?.sub_role, showToast]);
+  }, [userData?.id, userData?.sub_role]);
 
   // ============================================
   // TOAST
@@ -3581,7 +3572,6 @@ export default function DashboardPage() {
     if (sectionId === 'community-hub' && canOpenCommunityHub) loadCommunityPosts();
     if (sectionId === 'community-hub' && canOpenCommunityHub) loadLiveStreams();
     if (sectionId === 'recordings') { loadRecordings(); loadPracticeRecordingsListing(); }
-    if (sectionId === 'messages') loadMessages();
     if (sectionId === 'attendance-management') { loadAttendance(); loadAdminUsers(); }
     if (sectionId === 'rfid-reader') { loadRfidEventCards(); loadRfidCards(); loadRfidScans(); loadAdminUsers(); loadEvents(); }
     if (sectionId === 'reports') loadReports();
@@ -3654,9 +3644,7 @@ export default function DashboardPage() {
   // A draft (from Joyful Cares) waits in the message box, to edit and send.
   const openChatWith = (targetUserId, draft) => {
     if (!targetUserId) return;
-    setMessageTab('private');
-    setSelectedChatUserId(targetUserId);
-    if (draft) setChatMessageInput(draft);
+    setChatIntent({ userId: targetUserId, draft: draft || '' });
     setChatOpenRequested(true);
   };
   useEffect(() => {
@@ -4482,47 +4470,6 @@ export default function DashboardPage() {
     { enabled: userRole === ROLES.SUPER_ADMIN, immediate: false }
   );
 
-  const loadChatUsers = async () => {
-    try {
-      if (!userData?.id) return;
-      const res = await fetch(`/api/messages?mode=users&userId=${userData.id}`);
-      const data = await res.json();
-      if (data.success) {
-        const users = data.data || [];
-        setChatUsers(users);
-        if (!selectedChatUserId && users.length > 0) setSelectedChatUserId(users[0].id);
-        return users;
-      } else {
-        showToast(data.message || 'Unable to load chat users', 'warning');
-      }
-    } catch { /* silent */ }
-    return [];
-  };
-
-  const loadChatThread = async (withUserId = selectedChatUserId) => {
-    try {
-      if (!userData?.id || !withUserId) { setMessages([]); return; }
-      const res = await fetch(`/api/messages?mode=thread&userId=${userData.id}&withUserId=${withUserId}`);
-      const data = await res.json();
-      if (data.success) setMessages(data.data || []);
-    } catch { /* silent */ }
-  };
-
-  const loadMessages = async () => {
-    if (!userData?.id) return;
-    if (messageTab === 'broadcast') {
-      try {
-        const res = await fetch(`/api/messages?userId=${userData.id}&type=broadcast`);
-        const data = await res.json();
-        if (data.success) setMessages(data.data || []);
-      } catch { /* silent */ }
-      return;
-    }
-    const users = await loadChatUsers();
-    const targetUserId = selectedChatUserId || users[0]?.id;
-    await loadChatThread(targetUserId);
-  };
-
   // Presence heartbeat. Each tick is a DB WRITE, so this is the most quota-expensive
   // background task in the app — keep the interval long and skip it entirely for
   // hidden/idle tabs (useSmartPoll handles that). Going offline is still reported
@@ -4548,42 +4495,14 @@ export default function DashboardPage() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [userData?.id, sendHeartbeat]);
 
-  // Initial load when the Messages section opens or the target conversation changes.
-  useEffect(() => {
-    if (activeSection !== 'messages' || !userData?.id) return;
-    loadMessages();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection, messageTab, userData?.id, selectedChatUserId]);
-
-  // Realtime is the primary delivery path for chat — it costs one open socket
-  // instead of a request every few seconds. Only refetch the affected view.
-  useEffect(() => {
-    if (activeSection !== 'messages' || !userData?.id) return undefined;
-    const chatSub = supabase.channel(`messages-realtime-${userData.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
-        if (messageTab === 'broadcast') loadMessages();
-        else if (selectedChatUserId) loadChatThread(selectedChatUserId);
-      })
-      .subscribe();
-    return () => { supabase.removeChannel(chatSub); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection, messageTab, userData?.id, selectedChatUserId]);
-
-  // Safety-net refresh for the open thread, in case a realtime event is missed.
-  // Pauses automatically while the tab is hidden or the user is idle.
-  useSmartPoll(
-    () => { if (messageTab === 'broadcast') loadMessages(); else if (selectedChatUserId) loadChatThread(selectedChatUserId); },
-    POLL_MS.chatThread,
-    { enabled: activeSection === 'messages' && !!userData?.id, immediate: false }
-  );
-
-  // The conversation list only needs presence/unread freshness, so poll it far
-  // less often than the thread — it is the more expensive of the two queries.
-  useSmartPoll(
-    () => { loadChatUsers(); },
-    POLL_MS.chatUsers,
-    { enabled: activeSection === 'messages' && messageTab !== 'broadcast' && !!userData?.id, immediate: false }
-  );
+  // The number on the sidebar's Chat item: unread chats and group messages,
+  // and new care notes (pastors) or reports (Super Admin).
+  useSmartPoll(async () => {
+    if (!userData?.id) return;
+    const res = await fetch(`/api/chat/summary?actorId=${encodeURIComponent(userData.id)}`, { cache: 'no-store' });
+    const json = await res.json().catch(() => ({}));
+    if (json.success) setChatBadge(json.data.total || 0);
+  }, POLL_MS.chatSummary, { enabled: !!userData?.id });
 
   // The latest loadAttendance, for callbacks that outlive a render (the RFID scan).
   const loadAttendanceRef = useRef(null);
@@ -11353,188 +11272,6 @@ export default function DashboardPage() {
   const currentVerse = bibleVerses[getRotatingIndex(bibleVerses)];
   const currentFact = bibleFacts[getRotatingIndex(bibleFacts, 7200000)];
   const currentTrivia = bibleTrivia[getRotatingIndex(bibleTrivia, 5400000)];
-
-  // -- Messages --
-  const handleSendMessage = async () => {
-    const isBroadcast = messageTab === 'broadcast' || messageForm.isBroadcast;
-    const contentToCheck = isBroadcast ? messageForm.content : chatMessageInput;
-
-    if (!contentToCheck.trim()) {
-      showToast('Please enter a message', 'warning');
-      return;
-    }
-
-    // Perform content moderation
-    try {
-      const modResult = await moderateMessage(contentToCheck);
-      
-      // Message is blocked
-      if (modResult.isBlocked) {
-        setModerationResult({
-          isBlocked: true,
-          reason: modResult.reason,
-          suggestion: null,
-        });
-        setShowModerationModal(true);
-        return;
-      }
-
-      // Message requires correction
-      if (modResult.isCorrected && modResult.correctedContent) {
-        setModerationResult({
-          isBlocked: false,
-          reason: modResult.reason,
-          suggestion: modResult.correctedContent,
-          originalContent: contentToCheck,
-        });
-        setShowModerationModal(true);
-        setPendingMessageToSend({
-          isBroadcast,
-          originalContent: contentToCheck,
-          correctedContent: modResult.correctedContent,
-        });
-        return;
-      }
-
-      // Message is safe, proceed with sending
-      const body = isBroadcast
-        ? { senderId: userData?.id, ...messageForm, isBroadcast: true }
-        : { senderId: userData?.id, receiverId: selectedChatUserId, content: chatMessageInput, isBroadcast: false };
-      
-      const res = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await res.json();
-      
-      if (data.success) {
-        showToast('✅ Message sent safely!', 'success');
-        setChatMessageInput('');
-        setShowMessageForm(false);
-        setMessageForm({ receiverId: '', subject: '', content: '', isBroadcast: false, broadcastTarget: 'all' });
-        await loadMessages();
-        if (selectedChatUserId) await loadChatThread(selectedChatUserId);
-      }
-    } catch (err) {
-      console.error('Error in handleSendMessage:', err);
-      // If moderation check fails, allow sending (fail-open for UX)
-      const body = isBroadcast
-        ? { senderId: userData?.id, ...messageForm, isBroadcast: true }
-        : { senderId: userData?.id, receiverId: selectedChatUserId, content: chatMessageInput, isBroadcast: false };
-      
-      const res = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await res.json();
-      
-      if (data.success) {
-        showToast('Message sent!', 'success');
-        setChatMessageInput('');
-        setShowMessageForm(false);
-        setMessageForm({ receiverId: '', subject: '', content: '', isBroadcast: false, broadcastTarget: 'all' });
-        await loadMessages();
-        if (selectedChatUserId) await loadChatThread(selectedChatUserId);
-      }
-    }
-  };
-
-  const handleSelectChatUser = async (targetUserId) => {
-    setSelectedChatUserId(targetUserId);
-    await loadChatThread(targetUserId);
-  };
-
-  const handleSendCorrectedMessage = async () => {
-    if (!pendingMessageToSend || !moderationResult?.suggestion) {
-      setShowModerationModal(false);
-      return;
-    }
-
-    const { isBroadcast, correctedContent } = pendingMessageToSend;
-
-    try {
-      const body = isBroadcast
-        ? { senderId: userData?.id, ...messageForm, content: correctedContent, isBroadcast: true }
-        : { senderId: userData?.id, receiverId: selectedChatUserId, content: correctedContent, isBroadcast: false };
-      
-      const res = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await res.json();
-      
-      if (data.success) {
-        showToast('✅ Corrected message sent!', 'success');
-        setChatMessageInput('');
-        setShowMessageForm(false);
-        setMessageForm({ receiverId: '', subject: '', content: '', isBroadcast: false, broadcastTarget: 'all' });
-        setShowModerationModal(false);
-        setModerationResult(null);
-        setPendingMessageToSend(null);
-        await loadMessages();
-        if (selectedChatUserId) await loadChatThread(selectedChatUserId);
-      } else {
-        showToast(data.message || 'Failed to send corrected message', 'danger');
-      }
-    } catch (err) {
-      console.error('Error sending corrected message:', err);
-      showToast('Error sending message', 'danger');
-    }
-  };
-
-  const handleRejectCorrectedMessage = () => {
-    setShowModerationModal(false);
-    setModerationResult(null);
-    setPendingMessageToSend(null);
-  };
-
-  const handleUnsendMessage = async (messageId) => {
-    try {
-      const res = await fetch(`/api/messages?messageId=${messageId}&senderId=${userData?.id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Message unsent', 'success');
-        setUnsendConfirmId(null);
-        setActiveMessageMenuId(null);
-        await loadChatThread(selectedChatUserId);
-        await loadChatUsers();
-      } else {
-        showToast(data.message || 'Failed to unsend message', 'danger');
-      }
-    } catch {
-      showToast('Error unsending message', 'danger');
-    }
-  };
-
-  const handleEditMessage = async (messageId) => {
-    if (!editMessageContent.trim()) return;
-    try {
-      const res = await fetch('/api/messages', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messageId, content: editMessageContent, senderId: userData?.id }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Message updated', 'success');
-        setEditingMessageId(null);
-        setEditMessageContent('');
-        await loadChatThread(selectedChatUserId);
-      } else {
-        showToast(data.message || 'Failed to update message', 'danger');
-      }
-    } catch {
-      showToast('Error updating message', 'danger');
-    }
-  };
-
-  const handleChatInputChange = (value) => {
-    setChatMessageInput(value);
-    if (value.trim()) {
-      const check = detectInappropriateWords(value);
-      if (check.isInappropriate) {
-        setChatFoulWarning({
-          type: check.type || 'inappropriate',
-          matches: check.matches,
-        });
-      } else {
-        setChatFoulWarning(null);
-      }
-    } else {
-      setChatFoulWarning(null);
-    }
-  };
 
   // -- Attendance (Admin) --
   const handleMarkAttendance = async (userId, status) => {
@@ -22932,7 +22669,7 @@ ${row('Change', rc.change, 'change')}
     : sidebarMenu;
   const sidebarEntries = buildSidebar(sidebarLayoutKey(userData, userRole), fullMenu);
   // Counts a closed dropdown still shows on its heading.
-  const sidebarBadges = { messages: unreadCount, events: eventsBellCount, 'giving:gifts': givingPending };
+  const sidebarBadges = { messages: chatBadge, events: eventsBellCount, 'giving:gifts': givingPending };
 
   // Any role the account holds will do (a Pastor who is also a Song Leader
   // still runs the lineup).
@@ -22941,7 +22678,6 @@ ${row('Change', rc.change, 'change')}
   // (Schedule Plotters, Admins) are separate permissions.
   const canWriteSongs = canManage(MODULES.CREATE_SONG_LIST);
   const canPlanLineup = canManage(MODULES.PLAN_LINEUP);
-  const selectedChatUser = chatUsers.find((u) => u.id === selectedChatUserId) || null;
 
   // ---- Giving a card to a member ----
   const assignRfidCard = async () => {
@@ -23192,6 +22928,8 @@ ${row('Change', rc.change, 'change')}
     <div className="dashboard-wrapper">
       {/* Toast */}
       <Toast toast={toastMessage} onClose={closeToast} />
+      {/* Joy, in the corner of every dashboard page (components/joy/JoyGuide). */}
+      {userData?.id && <JoyGuide section={activeSection} viewer={userData} churchName={siteBrand?.church} />}
 
       {/* Account Deleted Overlay */}
       {accountDeleted && (
@@ -34897,6 +34635,12 @@ ${row('Change', rc.change, 'change')}
                         <span className="community-post-time">{formatDateTime(post.created_at)}</span>
                       </div>
                       <div className="community-post-actions-top">
+                        {post.author_id && post.author_id !== userData?.id && canGoTo('messages') && (
+                          <button type="button" className="community-message-btn" title={`Message ${post.author_name || 'them'}`}
+                            onClick={() => { setChatIntent({ userId: post.author_id, hubPost: post }); showSection('messages'); }}>
+                            <i className="fas fa-comment"></i><span>Message</span>
+                          </button>
+                        )}
                         {(canManage(MODULES.PIN_POSTS) || userData?.id === post.author_id) && (
                           <div className="community-post-menu-wrapper">
                             <button className="community-action-btn" onClick={() => setPostMenuOpen(postMenuOpen === post.id ? null : post.id)} title="More options">
@@ -35893,197 +35637,22 @@ ${row('Change', rc.change, 'change')}
             </div>
           </section>
 
-          {/* ========== MESSAGES ========== */}
-          <section className={`content-section ${activeSection === 'messages' ? 'active' : ''}`}>
-            <h2 className="section-title">Chat</h2>
-
-            <div className="messages-chat-shell">
-              <aside className="messages-chat-list">
-                <div className="messages-chat-toolbar">
-                  <div className="messages-tab-row">
-                    {['private', ...(canManage(MODULES.SEND_BROADCASTS) && featureOn('messages.broadcast') ? ['broadcast'] : [])].map((tab) => (
-                      <button key={tab} className={`btn-small ${messageTab === tab ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setMessageTab(tab); setMessages([]); setShowMessageForm(false); setTimeout(loadMessages, 100); }}>
-                        {tab.charAt(0).toUpperCase() + tab.slice(1)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="messages-chat-list-body">
-                  {messageTab === 'private' && chatUsers.map((u) => (
-                    <button key={u.id} className={`messages-chat-item ${selectedChatUserId === u.id ? 'active' : ''} ${u.unread_count > 0 ? 'unread' : ''}`} onClick={() => handleSelectChatUser(u.id)}>
-                      <span className="messages-chat-avatar">
-                        {u.profile_picture ? (
-                          <img src={u.profile_picture} alt={getChatUserName(u)} referrerPolicy="no-referrer" />
-                        ) : (
-                          getNameInitials(getChatUserName(u))
-                        )}
-                      </span>
-                      <span className="messages-chat-meta">
-                        <span className="messages-chat-name">{getChatUserName(u)}</span>
-                        <span className="messages-chat-preview">{u.last_message || 'No messages yet'}</span>
-                      </span>
-                      <span className="messages-chat-right">
-                        <span className={`messages-presence-dot ${u.is_online ? 'online' : 'offline'}`}></span>
-                        <span className="messages-chat-time">{u.last_message_at ? formatDateTime(u.last_message_at) : (u.is_online ? 'Online' : 'Offline')}</span>
-                        {u.unread_count > 0 && <span className="messages-unread-badge">{u.unread_count}</span>}
-                      </span>
-                    </button>
-                  ))}
-                  {messageTab === 'broadcast' && messages.map((msg) => (
-                    <div key={msg.id} className="messages-chat-item active">
-                      <span className="messages-chat-avatar">
-                        {msg.users?.profile_picture ? (
-                          <img src={msg.users.profile_picture} alt={`${msg.users?.firstname || ''} ${msg.users?.lastname || ''}`.trim() || 'Broadcast'} referrerPolicy="no-referrer" />
-                        ) : (
-                          getNameInitials(`${msg.users?.firstname || ''} ${msg.users?.lastname || ''}`.trim() || 'Broadcast')
-                        )}
-                      </span>
-                      <span className="messages-chat-meta">
-                        <span className="messages-chat-name">{`${msg.users?.firstname || ''} ${msg.users?.lastname || ''}`.trim() || 'Broadcast'}</span>
-                        <span className="messages-chat-subject">{msg.subject || '(No subject)'}</span>
-                        <span className="messages-chat-preview">{msg.content}</span>
-                      </span>
-                      <span className="messages-chat-time">{formatDateTime(msg.created_at)}</span>
-                    </div>
-                  ))}
-                  {((messageTab === 'private' && chatUsers.length === 0) || (messageTab === 'broadcast' && messages.length === 0)) && <p className="messages-empty">No chats yet.</p>}
-                </div>
-              </aside>
-
-              <div className="messages-chat-thread">
-                {messageTab === 'private' && selectedChatUser && (
-                  <div className="messages-thread-header">
-                    <span className="messages-chat-avatar">
-                      {selectedChatUser.profile_picture ? (
-                        <img src={selectedChatUser.profile_picture} alt={getChatUserName(selectedChatUser)} referrerPolicy="no-referrer" />
-                      ) : (
-                        getNameInitials(getChatUserName(selectedChatUser))
-                      )}
-                    </span>
-                    <div>
-                      <strong>{getChatUserName(selectedChatUser)}</strong>
-                      <p>{selectedChatUser.is_online ? 'Online' : 'Offline'}</p>
-                    </div>
-                  </div>
-                )}
-
-                {messageTab === 'private' ? (
-                  <>
-                    {selectedChatUser ? (
-                      <div className="messages-thread-body" onClick={() => setActiveMessageMenuId(null)}>
-                        {messages.map((msg) => (
-                          <div key={msg.id} className={`messages-thread-row ${msg.sender_id === userData?.id ? 'outgoing' : 'incoming'}`}>
-                            <div className={`messages-bubble ${msg.sender_id === userData?.id ? 'outgoing' : 'incoming'}${msg.is_unsent ? ' unsent' : ''}${editingMessageId === msg.id ? ' editing' : ''}`}>
-                              {msg.is_unsent ? (
-                                <p className="messages-unsent-text"><i className="fas fa-ban"></i> Message unsent</p>
-                              ) : (
-                                <>
-                                  {editingMessageId === msg.id ? (
-                                    <div className="messages-edit-area">
-                                      <textarea className="form-control" value={editMessageContent} onChange={(e) => setEditMessageContent(e.target.value)} autoFocus />
-                                      <div className="messages-edit-actions">
-                                        <button className="btn-save-edit" onClick={() => handleEditMessage(msg.id)}>Save</button>
-                                        <button className="btn-cancel-edit" onClick={() => setEditingMessageId(null)}>Cancel</button>
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div className="messages-bubble-content">
-                                      <p>{msg.content}{msg.is_edited && <span className="messages-edited-tag">(edited)</span>}</p>
-                                      
-                                      {msg.sender_id === userData?.id && !editingMessageId && (
-                                        <div className="messages-options-wrap">
-                                          {activeMessageMenuId === msg.id ? (
-                                            <div className="messages-menu-dropdown" onClick={(e) => e.stopPropagation()}>
-                                              <button className="menu-item" onClick={() => { setEditingMessageId(msg.id); setEditMessageContent(msg.content); setActiveMessageMenuId(null); }}>
-                                                <i className="fas fa-edit"></i> Edit
-                                              </button>
-                                              <button className="menu-item delete" onClick={() => { setUnsendConfirmId(msg.id); setActiveMessageMenuId(null); }}>
-                                                <i className="fas fa-trash-alt"></i> Unsend
-                                              </button>
-                                            </div>
-                                          ) : unsendConfirmId === msg.id ? (
-                                            <div className="messages-unsend-confirm" onClick={(e) => e.stopPropagation()}>
-                                              <span>Unsend?</span>
-                                              <button className="messages-unsend-yes" onClick={() => handleUnsendMessage(msg.id)}><i className="fas fa-check"></i></button>
-                                              <button className="messages-unsend-no" onClick={() => setUnsendConfirmId(null)}><i className="fas fa-times"></i></button>
-                                            </div>
-                                          ) : (
-                                            <button className="messages-menu-btn" onClick={(e) => { e.stopPropagation(); setActiveMessageMenuId(msg.id); }}>
-                                              <i className="fas fa-ellipsis-v"></i>
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </>
-                              )}
-                              <div className="messages-bubble-meta">
-                                <span>{formatDateTime(msg.created_at)}</span>
-                                {msg.sender_id === userData?.id && msg.is_read && !msg.is_unsent && <span className="messages-seen-tag"><i className="fas fa-check-double"></i> Seen</span>}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="messages-thread-empty">
-                        <i className="fas fa-comments"></i>
-                        <p>Select a user to start private chat.</p>
-                      </div>
-                    )}
-                    {selectedChatUser && featureOn('messages.send') && (
-                      <div className="messages-compose-card">
-                        {chatFoulWarning && (
-                          <div className="messages-foul-warning">
-                            <i className="fas fa-exclamation-triangle"></i>
-                            <span>
-                              {chatFoulWarning.type === 'harmful'
-                                ? 'Your message contains concerning language. If you\'re struggling, please reach out to someone who can help. ❤️'
-                                : chatFoulWarning.type === 'abusive'
-                                  ? 'Your message contains inappropriate language. Please keep our community respectful.'
-                                  : 'Your message may contain inappropriate content. Please review before sending.'}
-                            </span>
-                          </div>
-                        )}
-                        <div className="messages-private-input-row">
-                          <textarea className={`form-control${chatFoulWarning ? ' foul-detected' : ''}`} rows={2} placeholder={`Message ${getChatUserName(selectedChatUser)}...`} value={chatMessageInput} onChange={(e) => handleChatInputChange(e.target.value)} />
-                          <button className="btn-primary" disabled={!chatMessageInput.trim()} onClick={handleSendMessage}><i className="fas fa-paper-plane"></i> Send</button>
-                        </div>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="messages-thread-body">
-                    {messages.map((msg) => (
-                      <div key={msg.id} className="messages-thread-row incoming">
-                        <div className="messages-bubble incoming">
-                          <h4>{msg.subject || '(No subject)'}</h4>
-                          <p>{msg.content}</p>
-                          <div className="messages-bubble-meta">
-                            <span>{formatDateTime(msg.created_at)}</span>
-                            <span className="messages-broadcast-pill">Broadcast</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {(showMessageForm || messageTab === 'broadcast') && (
-                  <div className="messages-compose-card">
-                    <h3>Send Broadcast</h3>
-                    <div className="form-group"><label>Subject</label><input className="form-control" value={messageForm.subject} onChange={(e) => setMessageForm({ ...messageForm, subject: e.target.value, isBroadcast: true })} /></div>
-                    <div className="form-group"><label>Message *</label><textarea className="form-control" rows={4} value={messageForm.content} onChange={(e) => setMessageForm({ ...messageForm, content: e.target.value })} /></div>
-                    <div className="messages-compose-actions">
-                      <button className="btn-primary" onClick={handleSendMessage}><i className="fas fa-paper-plane"></i> Send</button>
-                      <button className="btn-secondary" onClick={() => { setShowMessageForm(false); setMessageForm({ receiverId: '', subject: '', content: '', isBroadcast: false, broadcastTarget: 'all' }); if (messageTab === 'broadcast') setMessageTab('private'); }}>Cancel</button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+          {/* ========== CHAT (components/chat/ChatApp) ========== */}
+          <section className={`content-section ch-section ${activeSection === 'messages' ? 'active' : ''}`}>
+            {userData?.id && (
+              <ChatApp
+                viewer={userData}
+                active={activeSection === 'messages'}
+                canSend={featureOn('messages.send')}
+                canBroadcast={canManage(MODULES.SEND_BROADCASTS) && featureOn('messages.broadcast')}
+                showToast={showToast}
+                intent={chatIntent}
+                onIntentDone={() => setChatIntent(null)}
+                dailyVerse={dailyVerse.reference && dailyVerse.reference !== 'Loading...' ? { reference: dailyVerse.reference, text: dailyVerse.verse } : null}
+                openHub={() => showSection('community-hub')}
+                viewProfile={handleViewProfile}
+              />
+            )}
           </section>
 
           {/* ========== ATTENDANCE MANAGEMENT ========== */}
@@ -43800,68 +43369,6 @@ ${row('Change', rc.change, 'change')}
                   )}
                 </div>
               )}
-
-             {/* Moderation Modal */}
-             {showModerationModal && moderationResult && (
-               <div className="modal active" style={{ display: 'block', zIndex: 2000 }}>
-                 <div className="modal-dialog modal-dialog-centered">
-                   <div className="modal-content">
-                     <div className="modal-header">
-                       <h5 className="modal-title">
-                         {moderationResult.isBlocked ? '🚫 Message Blocked' : '✏️ Suggested Correction'}
-                       </h5>
-                       <button type="button" className="btn-close" onClick={() => setShowModerationModal(false)}></button>
-                     </div>
-                     <div className="modal-body" style={{ padding: '20px' }}>
-                       <p style={{ marginBottom: '15px', color: moderationResult.isBlocked ? '#d32f2f' : '#f9a825' }}>
-                         <strong>{moderationResult.reason}</strong>
-                       </p>
-
-                       {moderationResult.suggestion && !moderationResult.isBlocked && (
-                         <div style={{ backgroundColor: '#f5f5f5', padding: '15px', borderRadius: '8px', marginBottom: '15px' }}>
-                           <p style={{ fontSize: '0.9em', marginBottom: '8px', color: '#666' }}>Original:</p>
-                           <p style={{ fontSize: '0.85em', color: '#999', marginBottom: '15px', fontStyle: 'italic' }}>
-                             &quot;{moderationResult.originalContent}&quot;
-                           </p>
-                           <p style={{ fontSize: '0.9em', marginBottom: '8px', color: '#666' }}>Suggested Correction:</p>
-                           <p style={{ fontSize: '0.85em', color: '#333', backgroundColor: '#fff', padding: '10px', borderRadius: '4px', border: '1px solid #ddd' }}>
-                             &quot;{moderationResult.suggestion}&quot;
-                           </p>
-                         </div>
-                       )}
-
-                       <div style={{ backgroundColor: '#e3f2fd', padding: '12px', borderRadius: '8px', borderLeft: '4px solid #2196F3', marginBottom: '15px' }}>
-                         <p style={{ fontSize: '0.85em', margin: 0, color: '#1565c0' }}>
-                           💡 We&apos;re keeping our community safe and respectful. Messages are checked for harmful or inappropriate content.
-                         </p>
-                       </div>
-                     </div>
-                     <div className="modal-footer">
-                       {moderationResult.isBlocked ? (
-                         <>
-                           <button type="button" className="btn btn-secondary" onClick={() => setShowModerationModal(false)}>
-                             Close
-                           </button>
-                         </>
-                       ) : (
-                         <>
-                           <button type="button" className="btn btn-secondary" onClick={handleRejectCorrectedMessage}>
-                             Edit Message
-                           </button>
-                           <button type="button" className="btn btn-primary" onClick={handleSendCorrectedMessage}>
-                             Send Corrected
-                           </button>
-                         </>
-                       )}
-                     </div>
-                   </div>
-                 </div>
-               </div>
-             )}
-
-             {showModerationModal && (
-               <div className="modal-backdrop fade" style={{ display: 'block', zIndex: 1999 }} onClick={() => setShowModerationModal(false)}></div>
-             )}
 
            </section>
           )}
