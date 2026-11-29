@@ -4750,58 +4750,6 @@ body.dark-mode .hp-ministry-cta { color: var(--accent); text-decoration-color: r
   margin-top: -64px;
   padding: 0 40px 12px;
 }
-.hp-week-inner {
-  max-width: 1200px;
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  background: #fff;
-  border: 1px solid rgba(26, 26, 46, 0.08);
-  border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(26, 26, 46, 0.12);
-  overflow: hidden;
-}
-.hp-week-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 26px 28px 24px;
-}
-.hp-week-card + .hp-week-card { border-left: 1px solid rgba(26, 26, 46, 0.08); }
-.hp-week-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--primary);
-}
-.hp-week-card h3 {
-  margin: 4px 0 0;
-  font-family: var(--font-body);
-  font-size: 1.15rem;
-  font-weight: 700;
-  line-height: 1.3;
-  color: #1f1f2b;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.hp-week-card p {
-  margin: 0;
-  font-size: 0.9rem;
-  line-height: 1.55;
-  color: #6b6b76;
-}
-.hp-week-card .hp-week-when { font-weight: 600; color: #3a3a48; }
-.hp-week-card .hp-week-count { font-size: 0.86rem; color: #6b6b76; }
-.hp-week-card .hp-week-link { margin-top: auto; padding-top: 12px; }
-.hp-week-card.is-live .hp-week-label { color: #dc2626; }
 .hp-live-dot {
   width: 8px;
   height: 8px;
@@ -4817,18 +4765,433 @@ body.dark-mode .hp-ministry-cta { color: var(--accent); text-decoration-color: r
 @media (prefers-reduced-motion: reduce) {
   .hp-live-dot { animation: none; }
 }
-body.dark-mode .hp-week-inner {
-  background: #1f1f26;
-  border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+
+/* ---- WELCOME HOME + OUR PASTORS (design A): the worship photo in a gold-framed
+   card, as tall as the welcome beside it; then the Senior Pastors together on
+   one card and the pastoral team beside them. Each pastor opens a card
+   (components/home/PastorSheet). ---- */
+.hp-wh { color: #1a1a2e; }
+.hp-wh-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: clamp(32px, 5vw, 64px);
+  align-items: stretch;
+  max-width: 1200px;
+  margin: 0 auto;
 }
-body.dark-mode .hp-week-card + .hp-week-card { border-left-color: rgba(255, 255, 255, 0.08); }
-body.dark-mode .hp-week-card h3 { color: #fff; }
-body.dark-mode .hp-week-card p,
-body.dark-mode .hp-week-card .hp-week-count { color: #b5b5c0; }
-body.dark-mode .hp-week-card .hp-week-when { color: #e4e4ea; }
-body.dark-mode .hp-week-label { color: var(--accent); }
-body.dark-mode .hp-week-card.is-live .hp-week-label { color: #f87171; }
+.hp-wh-photo { position: relative; min-height: 360px; margin-right: 18px; }
+.hp-wh-photo::before {
+  content: '';
+  position: absolute;
+  inset: 18px -18px -18px 18px;
+  border: 1.5px solid rgba(201, 152, 11, 0.55);
+  border-radius: 22px;
+  pointer-events: none;
+}
+.hp-wh-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 22px;
+  box-shadow: 0 20px 44px -24px rgba(90, 64, 10, 0.45);
+}
+.hp-wh-chip {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.9);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(26, 26, 46, 0.1);
+  color: #1a1a2e;
+}
+.hp-wh-chip b { display: block; font-size: 0.92rem; }
+.hp-wh-chip small { display: block; font-size: 0.8rem; color: #555566; }
+.hp-wh-ic {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(201, 152, 11, 0.55);
+  color: var(--primary);
+  font-size: 0.95rem;
+}
+.hp-wh-chip .hp-wh-ic { width: 34px; height: 34px; }
+.hp-wh-k {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+.hp-wh-k::after { content: ''; flex: 1; max-width: 220px; height: 1px; background: linear-gradient(90deg, rgba(201, 152, 11, 0.55), transparent); }
+.hp-wh-text h2 {
+  margin: 14px 0 0;
+  font-family: var(--font-body);
+  font-size: clamp(1.8rem, 3.4vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #1a1a2e;
+}
+.hp-wh-text p { margin: 14px 0 0; font-size: 1rem; line-height: 1.7; color: #555566; }
+.hp-wh-text p + p { margin-top: 12px; }
+.hp-wh-points { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+.hp-wh-points li { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 0.95rem; }
+.hp-wh-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.hp-wh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 11px 20px;
+  border-radius: 13px;
+  border: 0;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 700;
+  text-decoration: none;
+  background: linear-gradient(135deg, var(--secondary), var(--accent));
+  color: #1a1a2e;
+}
+.hp-wh-btn i { font-size: 0.85em; transition: transform 0.2s ease; }
+.hp-wh-btn:hover i { transform: translateX(3px); }
+.hp-wh-btn .fa-arrow-down { transform: none; }
+.hp-wh-btn:hover .fa-arrow-down { transform: translateY(2px); }
+.hp-wh-btn.is-ghost { background: transparent; color: #1a1a2e; border: 1px solid rgba(26, 26, 46, 0.15); }
+.hp-wh-btn:focus-visible,
+.hp-wh-senior:focus-visible,
+.hp-wh-mini:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+.hp-wh-pastors { max-width: 1200px; margin: clamp(44px, 6vw, 64px) auto 0; scroll-margin-top: 90px; }
+.hp-wh-pgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) repeat(var(--hp-wh-team, 3), minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+  align-items: stretch;
+}
+.hp-wh-ring {
+  display: block;
+  border-radius: 50%;
+  padding: 4px;
+  background: conic-gradient(from 200deg, var(--secondary), var(--bright-yellow, #FFE169), var(--accent), var(--secondary));
+  box-shadow: 0 12px 26px -14px rgba(90, 64, 10, 0.55);
+}
+.hp-wh-ring img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; border: 3px solid #fffdf7; }
+.hp-wh-senior,
+.hp-wh-mini {
+  font-family: var(--font-body);
+  color: #1a1a2e;
+  background: #fff;
+  border: 1px solid rgba(26, 26, 46, 0.1);
+  border-radius: 20px;
+  cursor: pointer;
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.hp-wh-senior:hover,
+.hp-wh-mini:hover { transform: translateY(-3px); border-color: rgba(201, 152, 11, 0.6); box-shadow: 0 16px 34px -20px rgba(90, 64, 10, 0.5); }
+.hp-wh-senior {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 22px;
+  text-align: left;
+  border-color: rgba(201, 152, 11, 0.4);
+}
+.hp-wh-senior.is-alone { grid-column: 1 / -1; justify-self: center; max-width: 560px; }
+.hp-wh-duo { display: flex; flex-shrink: 0; }
+.hp-wh-duo .hp-wh-ring { width: 88px; height: 88px; }
+.hp-wh-duo .hp-wh-ring + .hp-wh-ring { margin-left: -20px; }
+.hp-wh-senior-text { display: flex; flex-direction: column; min-width: 0; }
+.hp-wh-mini { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 20px 12px; text-align: center; }
+.hp-wh-mini .hp-wh-ring { width: 96px; height: 96px; margin-bottom: 10px; }
+.hp-wh-name { font-size: 1.02rem; font-weight: 700; line-height: 1.3; }
+.hp-wh-senior .hp-wh-name { font-size: 1.1rem; margin-top: 2px; }
+.hp-wh-role { font-size: 0.84rem; font-weight: 600; color: var(--primary); }
+.hp-wh-note { font-size: 0.88rem; color: #555566; margin-top: 2px; }
+
+/* The pastor's card */
+.hp-ps { position: fixed; inset: 0; z-index: 10030; display: grid; place-items: center; padding: 16px; background: rgba(10, 10, 22, 0.6); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: hpPsFade 0.2s ease-out both; }
+.hp-ps-card { position: relative; width: min(420px, 100%); padding: 30px 26px 24px; border-radius: 24px; background: #fffdf7; color: #1a1a2e; border: 1px solid rgba(201, 152, 11, 0.4); box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.6); text-align: center; font-family: var(--font-body); animation: hpPsIn 0.25s cubic-bezier(0.2, 0.8, 0.25, 1) both; }
+.hp-ps-x { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(26, 26, 46, 0.07); color: inherit; cursor: pointer; font-size: 1rem; }
+.hp-ps-x:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.hp-ps-photos { display: flex; justify-content: center; }
+.hp-ps-photos .hp-wh-ring { width: 170px; height: 170px; }
+.hp-ps-photos.is-pair .hp-wh-ring { width: 140px; height: 140px; }
+.hp-ps-photos.is-pair .hp-wh-ring + .hp-wh-ring { margin-left: -30px; }
+.hp-ps-card h3 { margin: 16px 0 0; font-size: 1.35rem; font-weight: 700; }
+.hp-ps-title { color: var(--primary); font-weight: 600; font-size: 0.95rem; }
+.hp-ps-card p { margin: 12px 0 0; color: #555566; font-size: 0.95rem; }
+.hp-ps-btns { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+@keyframes hpPsFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hpPsIn { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+body.dark-mode .hp-wh,
+body.dark-mode .hp-wh-text h2 { color: #fff; }
+body.dark-mode .hp-wh-text p,
+body.dark-mode .hp-wh-note { color: #b8b8c8; }
+body.dark-mode .hp-wh-k,
+body.dark-mode .hp-wh-role,
+body.dark-mode .hp-wh-ic,
+body.dark-mode .hp-ps-title { color: var(--accent); }
+body.dark-mode .hp-wh-k::after { background: linear-gradient(90deg, rgba(255, 195, 0, 0.5), transparent); }
+body.dark-mode .hp-wh-ic { border-color: rgba(255, 195, 0, 0.5); }
+body.dark-mode .hp-wh-photo::before { border-color: rgba(255, 195, 0, 0.45); }
+body.dark-mode .hp-wh-chip { background: rgba(20, 20, 32, 0.82); border-color: rgba(255, 255, 255, 0.1); color: #fff; }
+body.dark-mode .hp-wh-chip small { color: #b8b8c8; }
+body.dark-mode .hp-wh-btn.is-ghost { color: #fff; border-color: rgba(255, 255, 255, 0.18); }
+body.dark-mode .hp-wh-senior,
+body.dark-mode .hp-wh-mini { background: #202032; color: #fff; border-color: rgba(255, 255, 255, 0.1); }
+body.dark-mode .hp-wh-senior { border-color: rgba(255, 195, 0, 0.35); }
+body.dark-mode .hp-wh-ring img { border-color: #18182b; }
+body.dark-mode .hp-ps-card { background: #18182b; color: #fff; }
+body.dark-mode .hp-ps-card p { color: #b8b8c8; }
+body.dark-mode .hp-ps-x { background: rgba(255, 255, 255, 0.08); }
+
+/* A tablet: the Senior Pastors across the top, the team in a row beneath. */
+@media (max-width: 1000px) {
+  .hp-wh-pgrid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .hp-wh-senior { grid-column: 1 / -1; }
+}
+/* A phone: the photo above the words, at its own shape. */
+@media (max-width: 860px) {
+  .hp-wh-grid { grid-template-columns: minmax(0, 1fr); }
+  .hp-wh-photo { min-height: 0; aspect-ratio: 4 / 3; }
+}
+@media (max-width: 560px) {
+  .hp-wh-points { grid-template-columns: minmax(0, 1fr); }
+  .hp-wh-pgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hp-wh-senior { flex-direction: column; text-align: center; }
+  .hp-wh-mini .hp-wh-ring { width: 84px; height: 84px; }
+  .hp-wh-photo { margin-right: 14px; }
+  .hp-wh-photo::before { inset: 14px -14px -14px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hp-ps, .hp-ps-card { animation: none; }
+  .hp-wh-senior, .hp-wh-mini, .hp-wh-btn i { transition: none; }
+  .hp-wh-senior:hover, .hp-wh-mini:hover { transform: none; }
+}
+
+/* ---- THIS WEEK (design D): one glass panel over the hero's edge. The next
+   gathering with its time set large and light, watching online as one gold
+   ring, and an Upcoming list of the next three events, divided by gold
+   hairlines. Every column, and every event, is a way in. ---- */
+.hp-tw-panel {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.45fr);
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.95);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(16px) saturate(130%);
+  border: 1px solid rgba(201, 152, 11, 0.3);
+  box-shadow: 0 18px 44px -18px rgba(80, 60, 10, 0.35);
+}
+.hp-tw-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 26px 28px;
+  border: 0;
+  background: none;
+  color: #1a1a2e;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.hp-tw-col + .hp-tw-col::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 24px;
+  bottom: 24px;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(201, 152, 11, 0.5), transparent);
+}
+:is(a, button).hp-tw-col { cursor: pointer; transition: background 0.25s ease; }
+:is(a, button).hp-tw-col:hover { background: rgba(255, 195, 0, 0.06); }
+:is(a, button).hp-tw-col:hover .hp-tw-link i,
+.hp-tw-link:hover i { transform: translateX(4px); }
+.hp-tw-col:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.hp-tw-ev:focus-visible,
+.hp-tw-link:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.hp-tw-k {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+.hp-tw-k::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(201, 152, 11, 0.45), transparent); }
+.hp-tw-col.is-live .hp-tw-k { color: #dc2626; }
+.hp-tw-time { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
+.hp-tw-time b { font-size: clamp(2.8rem, 5vw, 3.8rem); font-weight: 300; line-height: 1; letter-spacing: -0.04em; }
+.hp-tw-time small { font-size: 0.95rem; font-weight: 600; letter-spacing: 0.08em; color: #6b6b76; }
+.hp-tw-name { font-size: 1.18rem; font-weight: 700; line-height: 1.25; }
+.hp-tw-when { font-size: 0.9rem; line-height: 1.45; color: #6b6b76; }
+.hp-tw-cd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  border: 1px solid rgba(201, 152, 11, 0.4);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+.hp-tw-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 6px 0 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+}
+.hp-tw-link i { font-size: 0.8em; transition: transform 0.2s ease; }
+.hp-tw-play {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  margin: 4px 0 2px;
+  border: 1.5px solid rgba(201, 152, 11, 0.7);
+  color: var(--primary);
+  font-size: 1.25rem;
+  background: radial-gradient(circle, rgba(255, 195, 0, 0.16), transparent 70%);
+  transition: transform 0.25s ease;
+}
+.hp-tw-play .fa-play { margin-left: 3px; }
+:is(a, button).hp-tw-col:hover .hp-tw-play { transform: scale(1.06); }
+.hp-tw-play.is-live { border-color: #ef4444; color: #ef4444; }
+.hp-tw-play.is-live::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 1.5px solid #ef4444;
+  opacity: 0.5;
+  animation: hpTwRing 1.8s ease-out infinite;
+}
+@keyframes hpTwRing { from { transform: scale(0.9); opacity: 0.6; } to { transform: scale(1.25); opacity: 0; } }
+.hp-tw-list { list-style: none; margin: 2px 0 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; }
+.hp-tw-list li + li { border-top: 1px solid rgba(26, 26, 46, 0.08); }
+.hp-tw-ev {
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 11px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+.hp-tw-ev:hover { background: rgba(255, 195, 0, 0.08); }
+.hp-tw-date { display: flex; flex-direction: column; align-items: center; padding-right: 12px; border-right: 1px solid rgba(201, 152, 11, 0.45); }
+.hp-tw-date small { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.14em; color: var(--primary); }
+.hp-tw-date b { font-size: 1.9rem; font-weight: 300; line-height: 1.05; letter-spacing: -0.03em; }
+.hp-tw-ev-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hp-tw-ev-t b {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hp-tw-ev-t small { font-size: 0.84rem; color: #6b6b76; }
+.hp-tw-end { display: flex; align-items: center; gap: 8px; color: #6b6b76; }
+.hp-tw-end i { opacity: 0; transform: translateX(-4px); transition: opacity 0.2s ease, transform 0.2s ease; }
+.hp-tw-ev:hover .hp-tw-end i,
+.hp-tw-ev:focus-visible .hp-tw-end i { opacity: 1; transform: none; }
+.hp-tw-chip { font-size: 0.75rem; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap; background: rgba(0, 184, 148, 0.14); color: #00704f; }
+.hp-tw-chip.is-now { background: rgba(239, 68, 68, 0.12); color: #b91c1c; }
+.hp-tw-empty { margin: 0; font-size: 0.9rem; line-height: 1.55; color: #6b6b76; }
+
+body.dark-mode .hp-tw-panel { background: rgba(22, 22, 32, 0.86); border-color: rgba(255, 195, 0, 0.18); box-shadow: 0 18px 44px -16px rgba(0, 0, 0, 0.7); }
+body.dark-mode .hp-tw-col { color: #fff; }
+body.dark-mode .hp-tw-k,
+body.dark-mode .hp-tw-cd,
+body.dark-mode .hp-tw-link,
+body.dark-mode .hp-tw-date small,
+body.dark-mode .hp-tw-play { color: var(--accent); }
+body.dark-mode .hp-tw-k::after { background: linear-gradient(90deg, rgba(255, 195, 0, 0.45), transparent); }
+body.dark-mode .hp-tw-cd { border-color: rgba(255, 195, 0, 0.35); }
+body.dark-mode .hp-tw-time small,
+body.dark-mode .hp-tw-when,
+body.dark-mode .hp-tw-ev-t small,
+body.dark-mode .hp-tw-empty,
+body.dark-mode .hp-tw-end { color: #b5b5c0; }
+body.dark-mode .hp-tw-list li + li { border-top-color: rgba(255, 255, 255, 0.08); }
+body.dark-mode .hp-tw-chip { background: rgba(0, 184, 148, 0.16); color: #5fe0b8; }
+body.dark-mode .hp-tw-chip.is-now { color: #fca5a5; }
+body.dark-mode .hp-tw-col.is-live .hp-tw-k,
+body.dark-mode .hp-tw-play.is-live { color: #f87171; }
+body.dark-mode .hp-tw-play.is-live { border-color: #f87171; }
+
+/* A tablet: the two short columns side by side, Upcoming across beneath. */
+@media (max-width: 1024px) {
+  .hp-tw-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .hp-tw-up { grid-column: 1 / -1; }
+  .hp-tw-up::before { left: 24px; right: 24px; top: 0; bottom: auto; width: auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(201, 152, 11, 0.5), transparent); }
+}
+/* A phone: one column, the parts divided by gold hairlines. */
+@media (max-width: 640px) {
+  .hp-tw-panel { grid-template-columns: minmax(0, 1fr); border-radius: 18px; }
+  .hp-tw-col { padding: 22px 20px; }
+  .hp-tw-col + .hp-tw-col::before { left: 20px; right: 20px; top: 0; bottom: auto; width: auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(201, 152, 11, 0.5), transparent); }
+  .hp-tw-ev { grid-template-columns: 54px minmax(0, 1fr); }
+  .hp-tw-end { grid-column: 2; }
+  .hp-tw-end i { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hp-tw-play.is-live::after { animation: none; }
+  .hp-tw-col, .hp-tw-ev, .hp-tw-play, .hp-tw-link i, .hp-tw-end i { transition: none; }
+}
 
 /* ---- Event cards: the pill and the "View Details" line lost their icons ---- */
 .hp-invite-cta { text-decoration: underline; text-underline-offset: 4px; }
@@ -5414,12 +5777,6 @@ body.dark-mode .hp-map-btn.primary { background: var(--accent); border-color: va
 
   /* One panel, three rows divided by hairlines. */
   .hp-week { margin-top: -38px; padding: 0 16px 6px; }
-  .hp-week-inner { grid-template-columns: 1fr; }
-  .hp-week-card { padding: 20px 20px 18px; }
-  .hp-week-card + .hp-week-card { border-left: none; border-top: 1px solid rgba(26, 26, 46, 0.08); }
-  body.dark-mode .hp-week-card + .hp-week-card { border-top-color: rgba(255, 255, 255, 0.08); }
-  .hp-week-card h3 { font-size: 1.05rem; }
-  .hp-week-card .hp-week-link { padding-top: 8px; }
 
   .hp-visit-panel { padding: 24px 20px; }
   .hp-visit-times li { grid-template-columns: 1fr auto; row-gap: 2px; }
@@ -6085,12 +6442,6 @@ body.dark-mode .hp-evx-btn.is-ghost:hover { border-color: var(--accent); color: 
   .hp-evx-btn:hover { transform: none; }
 }
 
-/* This Week's Next Event card: its details, and the way down to the list. */
-.hp-week-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: auto; padding-top: 12px; }
-.hp-week-card .hp-week-links .hp-week-link { margin-top: 0; padding-top: 0; }
-@media (max-width: 640px) {
-  .hp-week-links { padding-top: 8px; }
-}
 
 /* ---- WHAT'S ON: the backdrop from the hero's edge to Plan Your Visit ----
    One band behind This Week, a guest's home, Church News and Upcoming

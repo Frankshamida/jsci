@@ -12,6 +12,7 @@ export default function AttendanceManager({ initialDate }) {
 
   useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchData reads `date`, the one thing that should reload the list
   }, [date]);
 
   async function fetchData() {

@@ -1028,17 +1028,18 @@ export default function CommitteeDashboardPage() {
   // Churches people already registered under, so the same one is always spelled
   // the same way. Mirrors the public form.
   useEffect(() => {
-    if (!showAddReg || !churchOpen || !eventRegsModal) return undefined;
+    const regEventId = eventRegsModal?.id;
+    if (!showAddReg || !churchOpen || !regEventId) return undefined;
     const q = (addForm.churchName || '').trim();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/events/registrations?churches=1&eventId=${eventRegsModal.id}&q=${encodeURIComponent(q)}`);
+        const res = await fetch(`/api/events/registrations?churches=1&eventId=${regEventId}&q=${encodeURIComponent(q)}`);
         const data = await res.json();
         setChurchOptions(data.success ? data.data || [] : []);
       } catch { setChurchOptions([]); }
     }, 220);
     return () => clearTimeout(timer);
-  }, [showAddReg, churchOpen, addForm.churchName]);
+  }, [showAddReg, churchOpen, addForm.churchName, eventRegsModal?.id]);
 
   // The same name check the public form runs: nobody may hold two slots for
   // the same event.

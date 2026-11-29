@@ -100,7 +100,7 @@ function LoginContent() {
       document.body.classList.remove('dark-mode');
       document.documentElement.classList.remove('dark-mode');
     }
-  }, [router]);
+  }, [router, searchParams]);
 
   const toggleDarkMode = () => {
     const next = !darkMode;

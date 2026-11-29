@@ -479,6 +479,7 @@ export function getSidebarMenu(role) {
       { id: 'news', icon: 'fas fa-newspaper', label: 'News', section: 'news-management' },
       { id: 'developers', icon: 'fas fa-code', label: 'Developers', section: 'developers' },
       { id: 'attendance', icon: 'fas fa-clipboard-check', label: 'Attendance', section: 'attendance-management' },
+      { id: 'visitors', icon: 'fas fa-user-plus', label: 'First-time Visitors', section: 'visit-requests' },
       { id: 'rfid', icon: 'fas fa-id-card', label: 'Events RFID', section: 'rfid-reader' },
       { id: 'accommodation', icon: 'fas fa-bed', label: 'Accommodation', section: 'accommodation' },
       { id: 'community', icon: 'fas fa-comments', label: 'Community Hub', section: 'community-hub' },
@@ -528,6 +529,7 @@ export function getSidebarMenu(role) {
     { id: 'assistant', icon: 'fas fa-robot', label: 'Spiritual Assistant', section: 'spiritual-assistant' },
     { id: 'reports', icon: 'fas fa-chart-bar', label: 'Reports', section: 'reports' },
     { id: 'attendance', icon: 'fas fa-clipboard-check', label: 'Attendance', section: 'attendance-management' },
+    { id: 'visitors', icon: 'fas fa-user-plus', label: 'First-time Visitors', section: 'visit-requests' },
     { id: 'users', icon: 'fas fa-users-cog', label: 'User Management', section: 'user-management' },
     { id: 'ministries', icon: 'fas fa-church', label: 'Ministry Management', section: 'ministry-management' },
     { id: 'my-created-events', icon: 'fas fa-calendar-plus', label: 'My Events', section: 'my-created-events' },
@@ -552,6 +554,8 @@ export function getSidebarMenu(role) {
 //   modules    - so does whoever has any of these permissions (positions
 //                count: a Song Leader has CREATE_SONG_LIST)
 //   eventTypes - so does an account given event-creation permissions
+//   positions  - so does a Ministry Member holding one of these positions
+//                (sub_role tokens, e.g. 'Head Usher')
 // A section missing from this table is not a sidebar section and is open.
 // ============================================
 const EVERYONE = [ROLES.GUEST, ROLES.CHURCH_MEMBER, ROLES.MINISTRY_MEMBER, ROLES.PASTOR, ROLES.ADMIN];
@@ -596,6 +600,9 @@ export const SECTION_ACCESS = {
   // The website's "Meet the Developers" window: its developers and words
   // (components/developers/DevelopersManager, /api/developers) - Admin (and Super Admin)
   'developers': { roles: [ROLES.ADMIN] },
+  // First-time visitors from "Plan Your First Visit" (components/visitors/
+  // VisitRequests, /api/visit-requests) - the office and the Head Usher
+  'visit-requests': { roles: [ROLES.ADMIN], positions: ['Head Usher'] },
   // People & Roles - Admin only
   'attendance-management': { roles: [ROLES.ADMIN] },
   'user-management': { roles: [ROLES.ADMIN] },
@@ -643,6 +650,7 @@ export function canAccessSection(section, { roles = [], subRole, ministries = []
   if (rule.ministries && held.includes(ROLES.MINISTRY_MEMBER) && ministries.some((m) => rule.ministries.includes(m))) return true;
   if (rule.modules?.some((m) => hasPermission(roles, m, subRole))) return true;
   if (rule.eventTypes && eventTypes.length > 0) return true;
+  if (rule.positions && held.includes(ROLES.MINISTRY_MEMBER) && splitSubRole(subRole).some((t) => rule.positions.includes(t))) return true;
   return false;
 }
 

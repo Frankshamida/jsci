@@ -49,6 +49,7 @@ import MemberOverview from '@/components/home/MemberOverview';
 import SermonsSection from '@/components/sermons/SermonsSection';
 import DevelopersManager from '@/components/developers/DevelopersManager';
 import HomeSectionsCard from '@/components/homeSections/HomeSectionsCard';
+import VisitRequests from '@/components/visitors/VisitRequests';
 import SidebarNav from '@/components/sidebar/SidebarNav';
 import BrandLockup from '@/components/sidebar/BrandLockup';
 import { buildSidebar, sidebarLayoutKey, isItemActive } from '@/lib/sidebarLayout';
@@ -317,7 +318,7 @@ const VALID_SECTIONS = new Set([
   'messages', 'ministry-management', 'ministry-meetings', 'ministry-oversight', 'my-created-events', 'news-management',
   'my-profile', 'permissions-control', 'praise-worship', 'recordings', 'reports', 'roles-permissions',
   'spiritual-assistant', 'system-config', 'terms-conditions', 'user-events-oversight',
-  'user-management', 'weekly-schedule', 'sermons', 'joyful-cares', 'give',
+  'user-management', 'weekly-schedule', 'sermons', 'joyful-cares', 'give', 'visit-requests',
 ]);
 // A section whose clean URL is not its own name. /accommodation is the
 // attendees' own Find your room page (src/app/accommodation), so the
@@ -3247,6 +3248,7 @@ export default function DashboardPage() {
     return () => {
       if (permChannel) supabase.removeChannel(permChannel);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- set up once; the loaders it calls are new functions every render
   }, [router]);
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chatMessages]);
@@ -3499,7 +3501,8 @@ export default function DashboardPage() {
       supabase.removeChannel(subsChannel);
       supabase.removeChannel(excusesChannel);
     };
-  }, [userData?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe again only for a new user or new positions; loadLineupExcuses is new every render
+  }, [userData?.id, userData?.sub_role, showToast]);
 
   // ============================================
   // TOAST
@@ -3953,6 +3956,7 @@ export default function DashboardPage() {
       const isDone = !!evEnd && evEnd < Date.now();
       return !isDone && r.status === 'registered' && ev.has_fee && Number(ev.registration_fee || 0) > 0 && Number(r.amount || 0) === 0;
     }).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- evtMs is a pure date helper declared in this component
   }, [myRegistrations]);
 
   const eventsBellCount = unseenRegAlerts.length + myRegPaymentDueCount;
@@ -4017,7 +4021,8 @@ export default function DashboardPage() {
     }
     if (activeSection === 'weekly-schedule') loadMeetings();
     loadMinistries();
-  }, [activeSection, userData?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load when a section opens; the loaders are new functions every render
+  }, [activeSection, userData?.id, canOpenCommunityHub]);
 
   // The payer-facing channels are needed wherever a register / pay-now modal can
   // open, so load them once the user is known rather than per section.
@@ -4215,6 +4220,7 @@ export default function DashboardPage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'live_stream_comment_likes' }, () => { if (activeLiveStream) loadLiveStreamComments(activeLiveStream.id); })
       .subscribe();
     return () => { supabase.removeChannel(streamSub); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe again only for a new user or a different stream
   }, [userData?.id, activeLiveStream?.id]);
 
   // ============================================
@@ -4459,6 +4465,7 @@ export default function DashboardPage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'recordings' }, () => { loadRecordings(); })
       .subscribe();
     return () => { supabase.removeChannel(recSub); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe again only for a new user; loadRecordings is new every render
   }, [userData?.id]);
 
   // Poll Cloudinary usage for Super Admin.
@@ -4578,6 +4585,8 @@ export default function DashboardPage() {
     { enabled: activeSection === 'messages' && messageTab !== 'broadcast' && !!userData?.id, immediate: false }
   );
 
+  // The latest loadAttendance, for callbacks that outlive a render (the RFID scan).
+  const loadAttendanceRef = useRef(null);
   const loadAttendance = async () => {
     try {
       loadAdminUsers();
@@ -4586,6 +4595,7 @@ export default function DashboardPage() {
       if (data.success) setAttendanceRecords(data.data);
     } catch { /* silent */ }
   };
+  loadAttendanceRef.current = loadAttendance;
 
   const loadReports = async () => {
     try {
@@ -6059,6 +6069,7 @@ export default function DashboardPage() {
       if (pawPlayerRef.current) { try { pawPlayerRef.current.destroy(); } catch (e) { /* ignore */ } pawPlayerRef.current = null; }
       if (pawProgressRef.current) { clearInterval(pawProgressRef.current); pawProgressRef.current = null; }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new player only when a different song is picked, not when its object is rebuilt
   }, [pawPlayingSong?.key]);
 
   const formatPawTime = (sec) => {
@@ -9377,17 +9388,18 @@ export default function DashboardPage() {
   // Churches people already registered under, so the same one is always spelled
   // the same way. Mirrors the public form.
   useEffect(() => {
-    if (!showAdminAddReg || !adminChurchOpen || !eventRegsModal) return undefined;
+    const regEventId = eventRegsModal?.id;
+    if (!showAdminAddReg || !adminChurchOpen || !regEventId) return undefined;
     const q = (adminAddRegForm.churchName || '').trim();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/events/registrations?churches=1&eventId=${eventRegsModal.id}&q=${encodeURIComponent(q)}`);
+        const res = await fetch(`/api/events/registrations?churches=1&eventId=${regEventId}&q=${encodeURIComponent(q)}`);
         const data = await res.json();
         setAdminChurchOptions(data.success ? data.data || [] : []);
       } catch { setAdminChurchOptions([]); }
     }, 220);
     return () => clearTimeout(timer);
-  }, [showAdminAddReg, adminChurchOpen, adminAddRegForm.churchName]);
+  }, [showAdminAddReg, adminChurchOpen, adminAddRegForm.churchName, eventRegsModal?.id]);
 
   const onlyDigits = (v) => (v || '').replace(/\D/g, '').slice(0, 11);
   const isValidPhMobile = (v) => /^09\d{9}$/.test(v || '');
@@ -13734,14 +13746,14 @@ Examples:
   // has to be picked out of the other. These stamps are real instants -
   // attended_at and claimed_at are both server now() - so new Date() is
   // correct here, unlike the wall-clock event columns that need evtDate().
-  const formatStampLine = (dateStr) => {
+  const formatStampLine = useCallback((dateStr) => {
     if (!dateStr) return '';
     const d = new Date(dateStr);
     if (Number.isNaN(d.getTime())) return '';
     const date = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
     const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     return `${date} | ${time}`;
-  };
+  }, []);
 
   // The event's days, with the name each one goes by. What the day picker and
   // the Attendance column are both drawn from, so they cannot disagree.
@@ -13961,7 +13973,7 @@ Examples:
       }
 
       loadRfidScans();
-      if (rfidAutoAttend && data.result === 'matched') loadAttendance();
+      if (rfidAutoAttend && data.result === 'matched') loadAttendanceRef.current();
     } catch (err) {
       setRfidError(err.message);
       showToast(err.message, 'danger');
@@ -37053,6 +37065,13 @@ ${row('Change', rc.change, 'change')}
 
           <section className={`content-section ${activeSection === 'give' ? 'active' : ''}`}>
             {activeSection === 'give' && <DashboardGiving tab={giveTab} onTab={setGiveTab} />}
+          </section>
+
+          {/* First-time visitors from "Plan Your First Visit" (Admins, the Head Usher) */}
+          <section className={`content-section ${activeSection === 'visit-requests' ? 'active' : ''}`}>
+            {activeSection === 'visit-requests' && canGoTo('visit-requests') && (
+              <VisitRequests actorId={userData?.id} active={activeSection === 'visit-requests'} showToast={showToast} />
+            )}
           </section>
 
           {/* The website's "Meet the Developers" window (Admin, Super Admin) */}

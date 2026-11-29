@@ -43,6 +43,8 @@ const DASHBOARD_SECTIONS = [
   'terms-conditions',
   'user-events-oversight',
   'user-management',
+  // First-time visitors from "Plan Your First Visit" (Admins, the Head Usher).
+  'visit-requests',
   'weekly-schedule',
   // Dashboard > Sermons, Joyful Cares (Pastors) and Give: tithes and
   // offerings, donations and My giving, inside the dashboard.

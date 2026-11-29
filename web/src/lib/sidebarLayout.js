@@ -68,7 +68,7 @@ export const SIDEBAR_LAYOUTS = {
   'super-admin': {
     pinned: ['home'],
     groups: [
-      g('people', ['users', 'ministries', 'attendance', 'joyful-cares']),
+      g('people', ['users', 'ministries', 'attendance', 'visitors', 'joyful-cares']),
       g('worship', ['schedule', 'lineup', 'praise-worship', 'song-playlist', 'meetings', 'recordings']),
       g('events', ['events', 'community-events', 'rfid', 'accommodation', 'my-created-events', 'user-events-oversight']),
       g('giving', [...GIVING_IDS, 'payment-methods', ...GIVE_IDS]),
@@ -83,7 +83,7 @@ export const SIDEBAR_LAYOUTS = {
   admin: {
     pinned: ['home'],
     groups: [
-      g('people', ['users', 'ministries', 'attendance', 'isom-inquiries']),
+      g('people', ['users', 'ministries', 'attendance', 'visitors', 'isom-inquiries']),
       g('events', ['events', 'community-events', 'rfid', 'accommodation', 'my-created-events', 'user-events-oversight']),
       g('giving', [...GIVING_IDS, 'payment-methods', ...GIVE_IDS]),
       g('publishing', ['announcements', 'news', 'sermons', 'live-stream-mgmt', 'developers']),
@@ -109,7 +109,7 @@ export const SIDEBAR_LAYOUTS = {
   ministry: {
     pinned: ['home', 'schedule'],
     groups: [
-      g('worship', ['praise-worship', 'lineup', 'song-playlist', 'meetings', 'recordings'], { label: 'My Ministry' }),
+      g('worship', ['praise-worship', 'lineup', 'song-playlist', 'meetings', 'recordings', 'visitors'], { label: 'My Ministry' }),
       g('church', ['announcements', 'events', 'community-events', 'sermons', 'my-created-events']),
       g('community', ['community', 'messages']),
       g('giving', GIVE_IDS, { label: 'Give' }),
@@ -144,7 +144,7 @@ export const SIDEBAR_LAYOUTS = {
 // groups the layout has. 'pin' puts it under Home.
 const USUAL_GROUPS = {
   'joyful-cares': ['people', 'pin'],
-  users: ['people'], ministries: ['people'], attendance: ['people'], roles: ['system', 'people'],
+  users: ['people'], ministries: ['people'], attendance: ['people'], visitors: ['people', 'worship'], roles: ['system', 'people'],
   schedule: ['worship', 'church'], lineup: ['worship', 'church'], 'praise-worship': ['worship', 'church'],
   'song-playlist': ['worship', 'church'], meetings: ['worship', 'church'], recordings: ['worship', 'church'],
   events: ['events', 'church'], 'community-events': ['events', 'church'], rfid: ['events', 'church'],

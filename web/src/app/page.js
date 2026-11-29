@@ -30,6 +30,8 @@ import GuardianPicker from '@/components/GuardianPicker';
 import PastorInput from '@/components/PastorInput';
 import { usePastors } from '@/lib/usePastors';
 import { useHomeSections } from '@/components/HomeSectionsProvider';
+import PastorSheet from '@/components/home/PastorSheet';
+import PlanVisitInvite from '@/components/home/PlanVisitInvite';
 import useDeveloperWelcome from '@/components/developers/useDeveloperWelcome';
 import MeetDevelopersButton from '@/components/developers/MeetDevelopersButton';
 import {
@@ -103,15 +105,6 @@ const MINISTRIES = [
   { name: 'Dance Ministry', desc: 'Worship through movement and bring the message to life on stage.' },
   { name: 'Ushering Ministry', desc: 'Welcome every guest at the door and keep each service in order.' },
   { name: 'Youth Ministry', desc: 'Fellowship, games and the Word for the next generation of believers.' },
-];
-
-// "What to expect" on a first visit. Nothing here promises a detail the
-// church has not stated - no service length, no parking, no dress code.
-const VISIT_STEPS = [
-  { title: 'Come as you are', text: 'Arrive a few minutes early. Our ushers will welcome you and help you find a seat.' },
-  { title: 'Worship together', text: 'Spirit-filled praise led by our Praise & Worship ministry.' },
-  { title: 'Hear the Word', text: 'Bible-centered preaching from our pastors that you can live out during the week.' },
-  { title: 'Stay and connect', text: 'Meet the church family, and ask about our ministries, events and ISOM.' },
 ];
 
 // ---- Where the church is ----
@@ -320,6 +313,29 @@ const evtShortWhen = (startStr, endStr) => {
   return `${s.toLocaleDateString('en-US', { ...md, year: 'numeric' })} – ${e.toLocaleDateString('en-US', { ...md, year: 'numeric' })}`;
 };
 
+// This Week's "Begins in 10 h 09 m 03 s": it ticks every second by itself,
+// so the rest of the page is not drawn again each second. Read aloud once
+// (aria-live off), not every tick.
+function ThisWeekCountdown({ startMs }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.floor((startMs - now) / 1000));
+  if (left === 0) return <span className="hp-tw-cd"><i className="fas fa-church" aria-hidden="true"></i> Starting now</span>;
+  const d = Math.floor(left / 86400);
+  const h = Math.floor((left % 86400) / 3600);
+  const m = String(Math.floor((left % 3600) / 60)).padStart(2, '0');
+  const sec = String(left % 60).padStart(2, '0');
+  return (
+    <span className="hp-tw-cd" role="timer" aria-live="off">
+      <i className="fas fa-hourglass-half" aria-hidden="true"></i>
+      Begins in {d ? `${d} d ` : ''}{h} h {m} m {sec} s
+    </span>
+  );
+}
+
 // The events list's "when": "Sat, Dec 12" and "8:00 AM – 12:00 PM". An event
 // over several days reads "Oct 2–3, 2026" with its opening time.
 const evtCardWhen = (evt) => {
@@ -500,6 +516,8 @@ export default function HomePage() {
   // The sections a Super Admin hid (System Configuration > Homepage Sections)
   // are left out, with the buttons and links that lead to them.
   const { shown: homeShown } = useHomeSections();
+  // Our Pastors: the card opened from a pastor (one, or the Senior Pastors together).
+  const [pastorSheet, setPastorSheet] = useState(null);
   // Our Pastors: the Pastor accounts marked for the website (/api/pastors),
   // this page's own list until that is set up.
   const pastors = usePastors(PASTORS);
@@ -2677,90 +2695,119 @@ ${eventsDigest}`;
 
       {/* ---- THIS WEEK: the three things a visitor came to find out ---- */}
       {/* When is the next service, is anything live, and what is coming up -
-          answered in the first screen below the hero instead of four sections
-          further down. */}
+          answered in the first screen below the hero, in one glass panel
+          (the design picked as "D": large light numerals, gold hairlines, and
+          an Upcoming list of the next three events). Every part is a way in. */}
       {homeShown('this-week') && (
       <section id="this-week" className="hp-week" aria-label="This week">
-        <div className="hp-week-inner">
-          <article className="hp-week-card">
-            <span className="hp-week-label">Next Gathering</span>
-            {nextSvc ? (
-              <>
-                <h3>{nextSvc.name}</h3>
-                <p className="hp-week-when">{phDayLabel(nextSvc.startMs)}, {nextSvc.time}</p>
-                <p className="hp-week-count">Starts {untilLabel(nextSvc.startMs - nowMs)}</p>
-              </>
-            ) : (
-              <>
-                <h3>Worship Service</h3>
-                <p className="hp-week-when">Every Sunday, 9:00 AM</p>
-                <p className="hp-week-count">&nbsp;</p>
-              </>
-            )}
-            {homeShown('plan-visit') && (
-              <button type="button" className="hp-week-link" onClick={() => scrollToSection('plan-visit')}>
-                All service times
-              </button>
-            )}
-          </article>
-
-          <article className={`hp-week-card ${liveStream ? 'is-live' : ''}`}>
-            <span className="hp-week-label">
-              {liveStream ? <><span className="hp-live-dot" aria-hidden="true"></span> Live Now</> : 'Watch Online'}
-            </span>
-            <h3>{liveStream ? (liveStream.caption || liveStream.title || 'Our service is live') : 'Worship from anywhere'}</h3>
-            <p>
-              {liveStream
-                ? (viewer
-                  ? 'Join the service as it happens, and react and comment with the church family.'
-                  : 'Join the service as it happens. Sign in with a free account to watch.')
-                : (viewer
-                  ? 'Services stream on our live page the moment they begin. Missed one? The Online Midweek Service is here on video.'
-                  : 'Services stream on our live page the moment they begin, and the Online Midweek Service is on video, for anyone with a free account.')}
-            </p>
-            {!liveStream ? (
-              <a href="/midweek" className="hp-week-link">
-                Watch the Midweek Service
-              </a>
-            ) : viewer ? (
-              <a href="/sunday-service" className="hp-week-link">Watch now</a>
-            ) : (
-              <a href="/login?next=%2Fsunday-service" className="hp-week-link">
-                <i className="fas fa-lock" aria-hidden="true"></i> Sign in to watch
-              </a>
-            )}
-          </article>
-
-          <article className="hp-week-card">
-            <span className="hp-week-label">Next Event</span>
-            {nextEvent ? (
-              <>
-                <h3>{nextEvent.title}</h3>
-                <p className="hp-week-when">
-                  {evtDate(nextEvent.event_date)?.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
-                  {evtPlaceWord(nextEvent) ? `, ${evtPlaceWord(nextEvent)}` : ''}
-                </p>
-                <span className="hp-week-links">
-                  <button type="button" className="hp-week-link" onClick={() => setDetailEvent(nextEvent)}>
-                    {evtRegOpen(nextEvent) ? 'Details and registration' : 'View details'}
-                  </button>
-                  {homeShown('events') && newsEvents.length > 1 && (
-                    <button type="button" className="hp-week-link" onClick={() => scrollToSection('news')}>
-                      All upcoming events
-                    </button>
-                  )}
+        <div className="hp-tw-panel">
+          {/* The next service: the time set large, a live countdown, and the
+              whole column the way to every service time and the directions. */}
+          {(() => {
+            const [hm, ap] = String(nextSvc?.time || '9:00 AM').split(' ');
+            const toVisit = homeShown('plan-visit');
+            const Col = toVisit ? 'button' : 'div';
+            return (
+              <Col
+                {...(toVisit ? { type: 'button', onClick: () => scrollToSection('plan-visit') } : {})}
+                className="hp-tw-col"
+              >
+                <span className="hp-tw-k">Next gathering</span>
+                <span className="hp-tw-time"><b>{hm}</b><small>{ap}</small></span>
+                <span className="hp-tw-name">{nextSvc ? nextSvc.name : 'Worship Service'}</span>
+                <span className="hp-tw-when">
+                  {nextSvc ? phDayLabel(nextSvc.startMs) : 'Every Sunday'} · {CHURCH_CITY.split(',')[0]}
                 </span>
-              </>
-            ) : (
-              <>
-                <h3>Nothing announced yet</h3>
-                <p>New events appear here the moment they are published. Our weekly services are always open to you.</p>
-                <button type="button" className="hp-week-link" onClick={() => askJoy('What events are coming up?')}>
-                  Ask Joy what&apos;s coming
-                </button>
-              </>
-            )}
-          </article>
+                {nextSvc && <ThisWeekCountdown startMs={nextSvc.startMs} />}
+                {toVisit && <span className="hp-tw-link">Service times and directions <i className="fas fa-arrow-right" aria-hidden="true"></i></span>}
+              </Col>
+            );
+          })()}
+
+          {/* Watching online: the whole column is the link. While a service
+              streams it says so, in red, and goes straight to it. */}
+          <a
+            className={`hp-tw-col ${liveStream ? 'is-live' : ''}`}
+            href={!liveStream ? '/midweek' : viewer ? '/sunday-service' : '/login?next=%2Fsunday-service'}
+          >
+            <span className="hp-tw-k">
+              {liveStream ? <><span className="hp-live-dot" aria-hidden="true"></span> Live now</> : 'Watch online'}
+            </span>
+            <span className={`hp-tw-play ${liveStream ? 'is-live' : ''}`} aria-hidden="true">
+              <i className={`fas ${liveStream || viewer ? 'fa-play' : 'fa-lock'}`}></i>
+            </span>
+            <span className="hp-tw-name">
+              {liveStream ? (liveStream.caption || liveStream.title || 'Our service is live') : 'Worship from anywhere'}
+            </span>
+            <span className="hp-tw-when">
+              {liveStream
+                ? (viewer ? 'Join as it happens, with the church family' : 'A free account lets you watch')
+                : (viewer ? 'The Midweek Service on video, any time' : 'The Midweek Service on video, with a free account')}
+            </span>
+            <span className="hp-tw-link">
+              {liveStream ? (viewer ? 'Join now' : 'Sign in to watch') : 'Watch the Midweek Service'}
+              {' '}<i className="fas fa-arrow-right" aria-hidden="true"></i>
+            </span>
+          </a>
+
+          {/* What is coming up: the next three events, each opening its details. */}
+          {(() => {
+            const upcoming = newsEvents.filter((e) => evtStatus(e.event_date, e.end_date) !== 'ended').slice(0, 3);
+            return (
+              <div className="hp-tw-col hp-tw-up">
+                <span className="hp-tw-k">Upcoming</span>
+                {upcoming.length ? (
+                  <ul className="hp-tw-list">
+                    {upcoming.map((e) => {
+                      const s0 = evtDate(e.event_date);
+                      const when = evtCardWhen(e);
+                      const multi = evtDayCount(e.event_date, e.end_date) > 1;
+                      // Its start time; midnight is left out, as it almost
+                      // always means no time was set.
+                      const startTime = String(when.time || '').split(' – ')[0];
+                      const meta = [
+                        multi ? when.day : s0?.toLocaleDateString('en-US', { weekday: 'long' }),
+                        startTime === '12:00 AM' ? '' : startTime,
+                        evtPlaceWord(e),
+                      ].filter(Boolean).join(' · ');
+                      const now = evtStatus(e.event_date, e.end_date) === 'ongoing';
+                      return (
+                        <li key={e.id}>
+                          <button type="button" className="hp-tw-ev" onClick={() => setDetailEvent(e)}>
+                            <span className="hp-tw-date" aria-hidden="true">
+                              <small>{s0 ? s0.toLocaleDateString('en-US', { month: 'short' }).toUpperCase() : 'TBA'}</small>
+                              <b>{s0 ? s0.getDate() : '?'}</b>
+                            </span>
+                            <span className="hp-tw-ev-t">
+                              <b>{e.title}</b>
+                              <small>{meta || 'Date to be announced'}</small>
+                            </span>
+                            <span className="hp-tw-end">
+                              {now
+                                ? <span className="hp-tw-chip is-now">Happening now</span>
+                                : evtRegOpen(e) && <span className="hp-tw-chip">Registration open</span>}
+                              <i className="fas fa-arrow-right" aria-hidden="true"></i>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="hp-tw-empty">Nothing announced yet. New events appear here the moment they are published, and our weekly services are always open to you.</p>
+                )}
+                {upcoming.length > 0 && homeShown('events') ? (
+                  <button type="button" className="hp-tw-link" onClick={() => scrollToSection('news')}>
+                    All upcoming events <i className="fas fa-arrow-right" aria-hidden="true"></i>
+                  </button>
+                ) : upcoming.length === 0 ? (
+                  <button type="button" className="hp-tw-link" onClick={() => askJoy('What events are coming up?')}>
+                    Ask Joy what&apos;s coming <i className="fas fa-arrow-right" aria-hidden="true"></i>
+                  </button>
+                ) : null}
+              </div>
+            );
+          })()}
         </div>
       </section>
       )}
@@ -2927,81 +2974,34 @@ ${eventsDigest}`;
       <div className="hp-section-dark">
         <section id="plan-visit" className="hp-section">
           <span id="services" className="hp-anchor" aria-hidden="true"></span>
-          <div className="hp-section-header hp-animate">
-            <div className="hp-divider"></div>
-            <h2>Plan Your First Visit</h2>
-            <p>New here? We would love to meet you. Here is when we gather and what to expect.</p>
-          </div>
-
-          <div className="hp-visit-grid">
-            <div className="hp-visit-panel hp-animate">
-              <h3>Weekly Gatherings</h3>
-              <ul className="hp-visit-times">
-                {SERVICE_TIMES.map((s) => {
-                  const isNext = nextSvc?.dow === s.dow;
-                  return (
-                    <li key={s.day} className={isNext ? 'is-next' : ''}>
-                      <span className="hp-visit-day">{s.day}</span>
-                      <span className="hp-visit-name">
-                        {s.name}
-                        {isNext && <em>Next</em>}
-                      </span>
-                      <span className="hp-visit-at">{s.time}</span>
-                    </li>
-                  );
-                })}
-                <li>
-                  <span className="hp-visit-day">Wednesday</span>
-                  <span className="hp-visit-name">Online Midweek Service</span>
-                  <a href="/midweek" className="hp-visit-at hp-visit-watch" title="Watch the Midweek Service on video">
-                    <i className="fas fa-circle-play" aria-hidden="true"></i> Watch
-                  </a>
-                </li>
-              </ul>
-              <p className="hp-visit-tz">All times are Philippine time (GMT+8).</p>
-            </div>
-
-            <div className="hp-visit-panel hp-animate">
-              <h3>What to Expect</h3>
-              <ol className="hp-visit-steps">
-                {VISIT_STEPS.map((step, i) => (
-                  <li key={step.title}>
-                    <span className="hp-visit-step-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-                    <div>
-                      <strong>{step.title}</strong>
-                      <p>{step.text}</p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-              <div className="hp-visit-actions">
-                <a href={DIRECTIONS_URL} target="_blank" rel="noopener noreferrer" className="hp-btn-solid">Get Directions</a>
-                <button type="button" className="hp-btn-soft" onClick={() => askJoy('I am planning my first visit. What should I know?')}>
-                  Ask Joy a Question
-                </button>
-              </div>
-            </div>
-          </div>
+          {/* Design C, "Your invitation": a visitor saves a seat at a gathering,
+              or asks the church office a question (components/home/PlanVisitInvite).
+              The office and the Head Usher see it in Dashboard > First-time Visitors. */}
+          <PlanVisitInvite viewer={viewer} churchName={brand.church} directionsUrl={DIRECTIONS_URL} />
         </section>
       </div>
       )}
 
       {/* ---- WELCOME / ABOUT + OUR PASTORS ---- */}
       {homeShown('about') && (
-      <section id="about" className="hp-section">
-        <div className="hp-section-header hp-animate">
-          <div className="hp-divider"></div>
-          <h2>Welcome Home</h2>
-          <p>A community of believers passionate about God&apos;s Word, worship, and reaching the nations</p>
-        </div>
-
-        <div className="hp-welcome-grid hp-animate">
-          <div className="hp-welcome-img-wrapper">
-            <img src="/assets/worship-service.jpg" alt="The church family in worship" loading="lazy" decoding="async" />
+      <section id="about" className="hp-section hp-wh">
+        {/* The worship photo, as tall as the welcome beside it: its top meets
+            "Welcome Home" and its bottom the buttons. */}
+        <div className="hp-wh-grid hp-animate">
+          <div className="hp-wh-photo">
+            <img src="/assets/worship-service.jpg" alt="The church family in worship" loading="lazy" decoding="async" width={1600} height={1069} />
+            <div className="hp-wh-chip">
+              <span className="hp-wh-ic" aria-hidden="true"><i className="fas fa-sun"></i></span>
+              <span>
+                <b>Every {SERVICE_TIMES[0].day}, {SERVICE_TIMES[0].time}</b>
+                <small>{CHURCH_CITY.split(',')[0]} · everyone welcome</small>
+              </span>
+            </div>
           </div>
 
-          <div className="hp-welcome-text">
-            <h3>Bringing the Joy of the Lord to Every Nation</h3>
+          <div className="hp-wh-text">
+            <span className="hp-wh-k">Welcome Home</span>
+            <h2>Bringing the Joy of the Lord to Every Nation</h2>
             <p>
               {brand.church} is a vibrant, Spirit-filled community committed to
               spreading the gospel of Jesus Christ. Under the leadership of our Senior
@@ -3021,38 +3021,93 @@ ${eventsDigest}`;
                 the love of God in an atmosphere of praise and genuine community.
               </p>
             )}
-
-            <ul className="hp-welcome-points">
-              <li>Bible-centered teaching</li>
-              <li>Spirit-filled worship</li>
-              <li>Community outreach</li>
-              <li>Youth and family ministry</li>
+            <ul className="hp-wh-points">
+              {[
+                ['fa-book-bible', 'Bible-centered teaching'],
+                ['fa-fire', 'Spirit-filled worship'],
+                ['fa-hand-holding-heart', 'Community outreach'],
+                ['fa-people-group', 'Youth and family ministry'],
+              ].map(([icon, text]) => (
+                <li key={text}><span className="hp-wh-ic" aria-hidden="true"><i className={`fas ${icon}`}></i></span>{text}</li>
+              ))}
             </ul>
+            <div className="hp-wh-btns">
+              {homeShown('plan-visit') && (
+                <button type="button" className="hp-wh-btn" onClick={() => scrollToSection('plan-visit')}>
+                  Plan your visit <i className="fas fa-arrow-right" aria-hidden="true"></i>
+                </button>
+              )}
+              {pastors.length > 0 && (
+                <button type="button" className="hp-wh-btn is-ghost" onClick={() => scrollToSection('pastors')}>
+                  Meet our pastors <i className="fas fa-arrow-down" aria-hidden="true"></i>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Only the pastors with an account marked for the website. */}
-        <div id="pastors" className="hp-leaders">
-          {pastors.length > 0 && (
-            <>
-              <div className="hp-subhead hp-animate">
-                <h3>Our Pastors</h3>
-                <p>The leaders shepherding our church family</p>
-              </div>
-              <div className="hp-pastors-grid hp-animate">
-                {pastors.map((p) => (
-                  <div className="hp-pastor-card" key={p.id || p.name}>
-                    <div className="hp-pastor-photo-wrapper">
-                      <img src={p.photo || '/assets/LOGO.png'} alt={p.name} loading="lazy" decoding="async" />
-                    </div>
-                    <h4>{p.name}</h4>
-                    <div className="hp-pastor-role">{p.title}</div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
+        {/* Our Pastors: the Senior Pastors together on one card, the pastoral
+            team beside them. Only the pastors with an account marked for the
+            website. Each opens a card with the ways to meet them. */}
+        <div id="pastors" className="hp-wh-pastors">
+          {pastors.length > 0 && (() => {
+            const seniors = pastors.filter((p) => /senior/i.test(p.title || ''));
+            const team = pastors.filter((p) => !/senior/i.test(p.title || ''));
+            // "Dr. Weldon & Dr. Dorothy Pior" when they share a surname.
+            const surname = (n) => String(n).trim().split(/\s+/).pop();
+            const seniorNames = seniors.length === 2 && surname(seniors[0].name) === surname(seniors[1].name)
+              ? `${seniors[0].name.replace(new RegExp(`\\s+${surname(seniors[0].name)}$`), '')} & ${seniors[1].name}`
+              : seniors.map((p) => p.name).join(' & ');
+            const open = (people, heading, title) => setPastorSheet({ people, heading, title });
+            return (
+              <>
+                <span className="hp-wh-k">Our Pastors</span>
+                <div className="hp-wh-pgrid hp-animate" style={{ '--hp-wh-team': Math.max(1, team.length) }}>
+                  {seniors.length > 0 && (
+                    <button
+                      type="button"
+                      className={`hp-wh-senior${team.length ? '' : ' is-alone'}`}
+                      onClick={() => open(seniors, seniorNames, seniors.length > 1 ? 'Our Senior Pastors' : seniors[0].title)}
+                    >
+                      <span className="hp-wh-duo">
+                        {seniors.map((p) => (
+                          <span className="hp-wh-ring" key={p.id || p.name}>
+                            <img src={p.photo || '/assets/LOGO.png'} alt="" loading="lazy" decoding="async" width={320} height={320} />
+                          </span>
+                        ))}
+                      </span>
+                      <span className="hp-wh-senior-text">
+                        <span className="hp-wh-role">{seniors.length > 1 ? 'Our Senior Pastors' : seniors[0].title}</span>
+                        <span className="hp-wh-name">{seniorNames}</span>
+                        <span className="hp-wh-note">Shepherding our church family together</span>
+                      </span>
+                    </button>
+                  )}
+                  {team.map((p) => (
+                    <button type="button" className="hp-wh-mini" key={p.id || p.name} onClick={() => open([p], p.name, p.title)}>
+                      <span className="hp-wh-ring">
+                        <img src={p.photo || '/assets/LOGO.png'} alt="" loading="lazy" decoding="async" width={320} height={320} />
+                      </span>
+                      <span className="hp-wh-name">{p.name}</span>
+                      <span className="hp-wh-role">{p.title}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
         </div>
+        {pastorSheet && (
+          <PastorSheet
+            people={pastorSheet.people}
+            heading={pastorSheet.heading}
+            title={pastorSheet.title}
+            service={`${SERVICE_TIMES[0].day} at ${SERVICE_TIMES[0].time}`}
+            onVisit={homeShown('plan-visit') ? () => scrollToSection('plan-visit') : null}
+            messengerUrl={MESSENGER_URL}
+            onClose={() => setPastorSheet(null)}
+          />
+        )}
       </section>
       )}
 

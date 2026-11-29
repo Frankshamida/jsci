@@ -50,6 +50,8 @@ export const POLL_MS = {
   adminOverview: 300000,
   // A Church Member's and a Ministry Member's Home (components/home), while Home is open.
   roleHome: 300000,
+  // Dashboard > First-time Visitors, while it is open: new requests.
+  visitRequests: 60000,
 };
 
 // Treat the user as idle after this long with no interaction; idle tabs stop polling.
