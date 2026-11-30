@@ -1,0 +1,48 @@
+/* ============================================
+   DASHBOARD > LIVE (components/live/LivePage)
+   The frame around the service stage (components/stage/stage.css, shared
+   with /sunday-service and /midweek): the page's head with its Sunday /
+   Midweek switch, the stage as a rounded dark card, and what goes under
+   it. The sidebar's red LIVE is at the bottom.
+   ============================================ */
+.content-section.lv-section { padding: clamp(12px, 1.6vw, 26px) clamp(12px, 2.4vw, 40px); }
+.lv-app { max-width: 1380px; margin: 0 auto; display: grid; gap: 18px; font-size: 15.5px; line-height: 1.45; }
+
+.lv-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.lv-head h2 { font-size: clamp(26px, 2.6vw, 34px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--sg-ink); }
+.lv-head p { color: var(--sg-muted); margin-top: 4px; }
+.lv-switch { display: inline-flex; padding: 4px; border-radius: 14px; background: var(--sg-card); border: 1px solid var(--sg-line); }
+.lv-switch button { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 8px 16px; border-radius: 10px; font-weight: 700; font-size: 14.5px; color: var(--sg-muted); white-space: nowrap; }
+.lv-switch button[aria-selected='true'] { background: linear-gradient(135deg, var(--sg-gold2), var(--sg-gold)); color: #1a1a2e; }
+.lv-switch-dot { color: var(--sg-live); }
+.lv-switch button[aria-selected='true'] .lv-switch-dot { color: #b3001b; }
+
+.lv-band { border-radius: 22px; padding: clamp(14px, 1.8vw, 22px); }
+.lv-under { margin-top: 10px; }
+.lv-loading { display: grid; place-items: center; max-width: 920px; }
+.lv-none { display: grid; justify-items: center; gap: 10px; padding: clamp(28px, 5vw, 56px) 16px; text-align: center; color: var(--sg-band-muted); }
+.lv-none i { font-size: 28px; color: var(--sg-gold); }
+.lv-none p { max-width: 52ch; }
+.lv-below { display: grid; gap: 26px; }
+.lv-more { border: 0; background: none; padding: 0; color: var(--sg-gold-ink); font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+
+@media (max-width: 640px) {
+  .content-section.lv-section { padding: 10px 10px 24px; }
+  .lv-switch { width: 100%; }
+  .lv-switch button { flex: 1; justify-content: center; padding: 8px 10px; }
+  .lv-band { border-radius: 18px; padding: 12px; }
+}
+
+/* ---- the sidebar: a red LIVE on the Live item while a service is live ---- */
+.lv-dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; display: inline-block; flex-shrink: 0; position: relative; }
+.lv-dot::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; animation: lv-ping 1.6s ease-out infinite; }
+@keyframes lv-ping { 0% { transform: scale(0.6); opacity: 0.8; } 100% { transform: scale(1.6); opacity: 0; } }
+.menu-live-pill { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; background: #e0253f; color: #fff; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; line-height: 1.6; flex-shrink: 0; }
+.menu-live-pill .lv-dot { width: 6px; height: 6px; color: #fff; }
+.menu-live-pill .lv-dot::after { inset: -3px; border-width: 1.5px; }
+.menu-item.active .menu-live-pill { background: #fff; color: #e0253f; }
+.menu-item.active .menu-live-pill .lv-dot { color: #e0253f; }
+.sidebar.collapsed .menu-item { position: relative; }
+.sidebar.collapsed .menu-live-pill { position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; padding: 0; font-size: 0; border: 2px solid var(--sidebar-bg, #fff); }
+.sidebar.collapsed .menu-live-pill .lv-dot { display: none; }
+@media (prefers-reduced-motion: reduce) { .lv-dot::after { animation: none; } }

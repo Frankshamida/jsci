@@ -32,6 +32,7 @@ import { usePastors } from '@/lib/usePastors';
 import { useHomeSections } from '@/components/HomeSectionsProvider';
 import PastorSheet from '@/components/home/PastorSheet';
 import PlanVisitInvite from '@/components/home/PlanVisitInvite';
+import WatchTogether from '@/components/home/WatchTogether';
 import useDeveloperWelcome from '@/components/developers/useDeveloperWelcome';
 import MeetDevelopersButton from '@/components/developers/MeetDevelopersButton';
 import {
@@ -1681,6 +1682,19 @@ export default function HomePage() {
 
   // ---- Chatbot (Joy AI Assistant) ----
   const [chatOpen, setChatOpen] = useState(false);
+  // The Super Admin can rest Joy on the homepage (Dashboard > Joy AI >
+  // Behaviour). Shown until we hear otherwise, so she never flickers in late.
+  const [joyOn, setJoyOn] = useState(true);
+  useEffect(() => {
+    let gone = false;
+    fetch('/api/joy/settings', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!gone && j?.success && j.data?.home === false) { setJoyOn(false); setChatOpen(false); }
+      })
+      .catch(() => {});
+    return () => { gone = true; };
+  }, []);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [chatMessages, setChatMessages] = useState([
@@ -2487,11 +2501,22 @@ ${eventsDigest}`;
           // cut the third event off mid-sentence.
           temperature: 0.6, max_tokens: 700,
           // The server adds whatever the church's documents say about the
-          // question (Dashboard > System Configuration > Joy's Knowledge).
+          // question (Dashboard > Joy AI), only what is For Everyone here.
           knowledge: true,
+          place: 'home',
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      // Rested by the Super Admin, or this visitor's questions for the day
+      // are used up: the server's own words, not "I'm having trouble".
+      if (data.off || res.status === 429) {
+        if (data.off) setJoyOn(false);
+        setChatMessages([...newMessages, {
+          role: 'assistant',
+          content: data.message || 'That’s all the questions I can take today. Please come back tomorrow, or contact the church office. 🙏',
+        }]);
+        return;
+      }
       const reply = data.choices?.[0]?.message?.content?.trim();
 
       if (!reply) {
@@ -2648,6 +2673,7 @@ ${eventsDigest}`;
 
           {/* Joy, in the one place every visitor looks. A question typed here
               opens the chat with the answer already on its way. */}
+          {joyOn && (
           <form
             className="hp-hero-ask"
             onSubmit={(e) => { e.preventDefault(); askJoy(heroAsk); }}
@@ -2663,6 +2689,7 @@ ${eventsDigest}`;
             />
             <button type="submit">Ask Joy</button>
           </form>
+          )}
         </div>
 
         {/* Arrows and dots steer the carousel, so a video hero has no use for
@@ -2724,31 +2751,16 @@ ${eventsDigest}`;
             );
           })()}
 
-          {/* Watching online: the whole column is the link. While a service
-              streams it says so, in red, and goes straight to it. */}
-          <a
-            className={`hp-tw-col ${liveStream ? 'is-live' : ''}`}
-            href={!liveStream ? '/midweek' : viewer ? '/sunday-service' : '/login?next=%2Fsunday-service'}
-          >
-            <span className="hp-tw-k">
-              {liveStream ? <><span className="hp-live-dot" aria-hidden="true"></span> Live now</> : 'Watch online'}
-            </span>
-            <span className={`hp-tw-play ${liveStream ? 'is-live' : ''}`} aria-hidden="true">
-              <i className={`fas ${liveStream || viewer ? 'fa-play' : 'fa-lock'}`}></i>
-            </span>
-            <span className="hp-tw-name">
-              {liveStream ? (liveStream.caption || liveStream.title || 'Our service is live') : 'Worship from anywhere'}
-            </span>
-            <span className="hp-tw-when">
-              {liveStream
-                ? (viewer ? 'Join as it happens, with the church family' : 'A free account lets you watch')
-                : (viewer ? 'The Midweek Service on video, any time' : 'The Midweek Service on video, with a free account')}
-            </span>
-            <span className="hp-tw-link">
-              {liveStream ? (viewer ? 'Join now' : 'Sign in to watch') : 'Watch the Midweek Service'}
-              {' '}<i className="fas fa-arrow-right" aria-hidden="true"></i>
-            </span>
-          </a>
+          {/* Watching online, with the Community Hub inside: a player with
+              the church family's chat drifting up its side, and a door into
+              the hub. While a service streams it says so, in red. */}
+          <WatchTogether
+            liveStream={liveStream}
+            viewer={viewer}
+            nowMs={nowMs}
+            hubOnPage={homeShown('community-hub')}
+            onSection={scrollToSection}
+          />
 
           {/* What is coming up: the next three events, each opening its details. */}
           {(() => {
@@ -2800,7 +2812,7 @@ ${eventsDigest}`;
                   <button type="button" className="hp-tw-link" onClick={() => scrollToSection('news')}>
                     All upcoming events <i className="fas fa-arrow-right" aria-hidden="true"></i>
                   </button>
-                ) : upcoming.length === 0 ? (
+                ) : upcoming.length === 0 && joyOn ? (
                   <button type="button" className="hp-tw-link" onClick={() => askJoy('What events are coming up?')}>
                     Ask Joy what&apos;s coming <i className="fas fa-arrow-right" aria-hidden="true"></i>
                   </button>
@@ -4942,7 +4954,7 @@ ${eventsDigest}`;
               <li><a href="/sunday-service">Watch Live</a></li>
               <li><a href="/midweek">Midweek Service</a></li>
               <li><a href="/ministrymobileapp">Ministry App</a></li>
-              <li><a href="#" onClick={(e) => { e.preventDefault(); askJoy(''); }}>Ask Joy</a></li>
+              {joyOn && <li><a href="#" onClick={(e) => { e.preventDefault(); askJoy(''); }}>Ask Joy</a></li>}
               {viewer ? (
                 <>
                   <li><a href="/giving/my">My Giving</a></li>
@@ -4982,6 +4994,7 @@ ${eventsDigest}`;
       </footer>
 
       {/* ---- JOY AI CHATBOT ---- */}
+      {joyOn && (
       <div className={`hp-chat ${chatOpen ? 'open' : ''}`}>
         <div className="hp-chat-window" role="dialog" aria-label="Joy AI Assistant">
           <div className="hp-chat-header">
@@ -5175,6 +5188,7 @@ ${eventsDigest}`;
           <img src="/assets/Joy_Mascot.webp" alt="Joy AI Assistant" draggable="false" loading="lazy" decoding="async" fetchPriority="low" />
         </button>
       </div>
+      )}
     </>
   );
 }

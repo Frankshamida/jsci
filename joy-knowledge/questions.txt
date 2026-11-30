@@ -1,0 +1,38 @@
+everyone | What time is the Sunday service?
+everyone | Where is the church located?
+everyone | How do I create an account?
+everyone | I forgot my password
+everyone | How do I join the praise and worship team?
+everyone | How can I give my tithes online?
+everyone | Do I need an account to donate?
+everyone | How do I register my kids for the conference?
+everyone | Can I get a refund if I cannot attend the event?
+everyone | Paano magbigay ng ikapu?
+everyone | How do I enroll in ISOM?
+everyone | Is my data sold?
+everyone | how old do I need to be to sign up
+members | Where is my ticket?
+members | How do I pay for an event with GCash?
+members | How do I change my password?
+members | Why can't I open the Community Hub?
+members | How do I report someone in chat?
+members | How do I send a prayer request?
+members | Where is my giving receipt?
+members | How do I highlight a verse?
+members | How do I create my own event?
+members | Unsaon pag-register sa event?
+leaders | How do I ask for a substitute?
+leaders | How do I file an excuse?
+leaders | How do I swap my schedule?
+leaders | How do I add songs to my lineup?
+leaders | How do I plan this month's lineups?
+leaders | How do I follow up a prayer request?
+leaders | How do I take a care note?
+leaders | How do I upload a sermon?
+leaders | How do I confirm a gift?
+leaders | How do I add a new member?
+leaders | How do I verify a new account?
+leaders | How do I create an event?
+leaders | How do I post the live stream?
+leaders | How do I answer an unanswered question?
+leaders | How do I download the ministry app?

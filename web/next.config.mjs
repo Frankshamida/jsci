@@ -51,6 +51,11 @@ const DASHBOARD_SECTIONS = [
   'sermons',
   'joyful-cares',
   'give',
+  // Dashboard > Live: the Sunday Service live and every past service. /live
+  // itself is the old address of /sunday-service (src/app/live).
+  'live-services',
+  // Dashboard > Joy AI (Admins, the Super Admin).
+  'joy-ai',
 ];
 
 const nextConfig = {

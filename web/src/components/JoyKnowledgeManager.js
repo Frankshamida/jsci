@@ -1,17 +1,20 @@
 'use client';
 
-// Dashboard > System Configuration > Joy's Knowledge (Super Admin only).
+// Dashboard > Joy AI > Knowledge (an Admin or the Super Admin;
+// components/joy/JoyAiPage).
 //
-// Documents Joy, the assistant on the public home page, answers from: drop a
-// PDF, Word or text file (or write a note), and when a visitor asks something
-// the matching parts are given to her with the question. Each document can be
-// switched off without deleting it, opened to see the text Joy actually got
-// out of it, or removed. "Try it" shows which parts a question would find, so
-// the admin can check a document is being used before a visitor relies on it.
+// Documents Joy answers from, on the homepage and in the dashboard: drop a
+// PDF, Word or text file (or write a note), and when someone asks something
+// the matching parts are given to her with the question. Each document is
+// for an audience - Everyone (the homepage too), Members or Leaders (lib/joyAi
+// AUDIENCES) - and can be switched off without deleting it, opened to see the
+// text Joy actually got out of it, or removed. "Try it" shows which parts a
+// question would find (Joy AI's Overview has Test Joy, which answers too).
 // Server side: src/app/api/joy-knowledge, src/lib/joyKnowledge.js.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { linkMeta, linkPlatform } from '@/lib/linkMeta';
+import { AUDIENCES } from '@/lib/joyAi';
 
 const API = '/api/joy-knowledge';
 const ACCEPT = '.pdf,.docx,.txt,.md,.csv';
@@ -32,7 +35,12 @@ const dayLabel = (iso) => {
     : '';
 };
 
-export default function JoyKnowledgeManager({ actorId }) {
+const AUDIENCE_LABEL = Object.fromEntries(AUDIENCES.map((a) => [a.key, a.label]));
+const nextAudience = (a) => AUDIENCES[(AUDIENCES.findIndex((x) => x.key === a) + 1) % AUDIENCES.length].key;
+
+// uses: { docId: times Joy used it in the last 30 days } (Joy AI's Overview).
+// showTest: the "Try it" search under the list.
+export default function JoyKnowledgeManager({ actorId, uses = null, showTest = true, onChange }) {
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [setupNote, setSetupNote] = useState('');
@@ -53,6 +61,7 @@ export default function JoyKnowledgeManager({ actorId }) {
   const [testQ, setTestQ] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResults, setTestResults] = useState(null);
+  const [audience, setAudience] = useState('members'); // for what is added next
   const fileInput = useRef(null);
 
   const load = useCallback(async () => {
@@ -100,6 +109,7 @@ export default function JoyKnowledgeManager({ actorId }) {
       try {
         const form = new FormData();
         form.append('actorId', actorId);
+        form.append('audience', audience);
         form.append('file', file);
         const res = await fetch(API, { method: 'POST', body: form });
         const json = await res.json().catch(() => ({}));
@@ -114,6 +124,7 @@ export default function JoyKnowledgeManager({ actorId }) {
       }
     }
     load();
+    onChange?.();
   };
 
   const onDrop = (e) => {
@@ -131,7 +142,7 @@ export default function JoyKnowledgeManager({ actorId }) {
       const res = await fetch(API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actorId, title: noteTitle, text: noteText }),
+        body: JSON.stringify({ actorId, title: noteTitle, text: noteText, audience }),
       });
       const json = await res.json().catch(() => ({}));
       if (res.status === 503) setSetupNote(json.message);
@@ -173,7 +184,7 @@ export default function JoyKnowledgeManager({ actorId }) {
       const res = await fetch(API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actorId, kind: 'link', url: linkUrl, title: linkTitle, about: linkAbout }),
+        body: JSON.stringify({ actorId, kind: 'link', url: linkUrl, title: linkTitle, about: linkAbout, audience }),
       });
       const json = await res.json().catch(() => ({}));
       if (res.status === 503) setSetupNote(json.message);
@@ -191,18 +202,21 @@ export default function JoyKnowledgeManager({ actorId }) {
     }
   };
 
-  const toggle = async (doc) => {
+  const toggle = (doc) => patchDoc(doc, { is_active: !doc.is_active });
+  const cycleAudience = (doc) => patchDoc(doc, { audience: nextAudience(doc.audience || 'everyone') });
+  const patchDoc = async (doc, change) => {
     setBusyId(doc.id);
     setNotice(null);
     try {
       const res = await fetch(API, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actorId, id: doc.id, is_active: !doc.is_active }),
+        body: JSON.stringify({ actorId, id: doc.id, ...change }),
       });
       const json = await res.json().catch(() => ({}));
       if (!json.success) throw new Error(json.message || 'Could not save that change.');
       setDocs((list) => list.map((d) => (d.id === doc.id ? json.data : d)));
+      onChange?.();
     } catch (err) {
       setNotice({ type: 'error', text: err.message });
     } finally {
@@ -270,8 +284,8 @@ export default function JoyKnowledgeManager({ actorId }) {
         <div>
           <h3><i className="fas fa-book-open"></i> Joy&apos;s Knowledge</h3>
           <p>
-            Give Joy, the assistant on the public home page, documents to answer from: a church
-            handbook, ministry guides, ISOM details, frequently asked questions.
+            Documents Joy answers from, on the homepage and in the dashboard: a church handbook,
+            how-to guides for each role, ministry guides, ISOM details, frequently asked questions.
           </p>
         </div>
         {activeCount > 0 && (
@@ -280,9 +294,20 @@ export default function JoyKnowledgeManager({ actorId }) {
       </div>
 
       <p className="jk-warn">
-        Joy can repeat anything in these documents to any visitor. Leave out private information
-        such as members&apos; phone numbers, addresses or giving records.
+        Joy can repeat anything in a document to everyone it is for. A document for Everyone is
+        public. Leave out private information such as members&apos; phone numbers, addresses,
+        account numbers or giving records.
       </p>
+
+      <div className="jk-aud" role="group" aria-label="Who Joy may use what you add next for">
+        <span>Add for</span>
+        {AUDIENCES.map((a) => (
+          <button key={a.key} type="button" className={`jk-aud-btn is-${a.key}`} aria-pressed={audience === a.key} onClick={() => setAudience(a.key)} title={a.hint}>
+            {a.label}
+          </button>
+        ))}
+        <small>{AUDIENCES.find((a) => a.key === audience)?.hint}</small>
+      </div>
 
       {setupNote && <p className="hero-cfg-empty">{setupNote}</p>}
 
@@ -421,12 +446,23 @@ export default function JoyKnowledgeManager({ actorId }) {
                   <small>
                     {[
                       `${doc.chunk_count} ${doc.chunk_count === 1 ? 'section' : 'sections'}`,
+                      uses ? `used ${uses[doc.id] || 0} ${uses[doc.id] === 1 ? 'time' : 'times'} in 30 days` : null,
                       sizeLabel(doc.file_size),
                       `added ${dayLabel(doc.created_at)}${doc.uploaded_by_name ? ` by ${doc.uploaded_by_name}` : ''}`,
                     ].filter(Boolean).join(' · ')}
                   </small>
                 )}
               </div>
+              <button
+                type="button"
+                className={`jk-aud-btn is-${doc.audience || 'everyone'}`}
+                disabled={busyId === doc.id}
+                onClick={() => cycleAudience(doc)}
+                title="Who Joy may use it for. Click to change."
+                aria-label={`For ${AUDIENCE_LABEL[doc.audience || 'everyone']}. Change who it is for`}
+              >
+                {AUDIENCE_LABEL[doc.audience || 'everyone']}
+              </button>
               <label className="jk-switch" title={doc.is_active ? 'Joy uses this document' : 'Joy ignores this document'}>
                 <input type="checkbox" checked={doc.is_active} disabled={busyId === doc.id} onChange={() => toggle(doc)} />
                 <span className="jk-switch-track" aria-hidden="true"></span>
@@ -452,7 +488,7 @@ export default function JoyKnowledgeManager({ actorId }) {
         ))}
       </div>
 
-      <div className="jk-test">
+      {showTest && <div className="jk-test">
         <h4>Try it</h4>
         <p>Type a question a visitor might ask to see which parts of your documents Joy would read before answering.</p>
         <form onSubmit={runTest}>
@@ -479,7 +515,7 @@ export default function JoyKnowledgeManager({ actorId }) {
             ))}
           </ol>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

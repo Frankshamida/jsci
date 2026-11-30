@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getUserRoles, splitSubRole, ROLES } from '@/lib/permissions';
 import {
-  VISIT_LIMITS, VISIT_STATUSES, VISITS_MIGRATION_NOTE, HEAD_USHER, canHandleVisits, contactProblem, upcomingGatherings, gatheringDay,
+  VISIT_LIMITS, VISIT_STATUSES, VISITS_MIGRATION_NOTE, HEAD_USHER, canHandleVisits, contactProblem, checkName, checkQuestion, upcomingGatherings, gatheringDay,
 } from '@/lib/visitRequests';
 
 export const dynamic = 'force-dynamic';
@@ -99,7 +99,8 @@ export async function POST(request) {
   const kind = body.kind === 'question' ? 'question' : 'seat';
   const name = line(body.name, VISIT_LIMITS.name);
   const contact = line(body.contact, VISIT_LIMITS.contact);
-  if (!name) return bad('Please tell us your name.', 400, { field: 'name' });
+  const nProblem = checkName(name);
+  if (nProblem) return bad(nProblem.msg, 400, { field: 'name' });
   const cProblem = contactProblem(contact);
   if (cProblem) return bad(cProblem, 400, { field: 'contact' });
 
@@ -113,7 +114,8 @@ export async function POST(request) {
     Object.assign(row, { service_name: g.name, service_date: g.ymd, service_time: g.time, people, with_kids: !!body.kids });
   } else {
     const question = para(body.question, VISIT_LIMITS.question);
-    if (!question) return bad('What would you like to ask?', 400, { field: 'question' });
+    const qProblem = checkQuestion(question);
+    if (qProblem) return bad(qProblem.msg, 400, { field: 'question' });
     row.question = question;
   }
 

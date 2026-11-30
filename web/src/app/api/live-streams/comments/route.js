@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabaseAdmin } from '@/lib/supabase';
+import { checkWords } from '@/lib/chat';
+import { checkWatcher } from '@/lib/watchAccess';
+
+const COMMENT_MAX = 1000;
 
 // GET - Fetch comments for a live stream (with replies nested)
 export async function GET(request) {
@@ -64,15 +68,39 @@ export async function GET(request) {
   }
 }
 
-// POST - Add a comment or reply
+// POST - Add a comment or reply. The name and picture are the account's own
+// (read here, not taken from the browser), a deactivated account cannot
+// comment, and unkind or harmful words are not posted (lib/chat checkWords,
+// the Chat's own check).
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { stream_id, user_id, user_name, user_picture, content, parent_id } = body;
+    const { stream_id, user_id, parent_id } = body;
+    const content = String(body.content || '').trim().slice(0, COMMENT_MAX);
 
     if (!stream_id || !user_id || !content) {
       return NextResponse.json({ error: 'stream_id, user_id, and content are required' }, { status: 400 });
     }
+
+    const access = await checkWatcher(user_id, 'Please sign in to join the chat.');
+    if (!access.ok) return NextResponse.json(access.body, { status: access.status });
+
+    const words = checkWords(content);
+    if (words) {
+      return NextResponse.json({
+        error: words === 'harmful' ? 'CARE' : 'UNKIND',
+        message: words === 'harmful'
+          ? 'This was not posted in the public chat. If you are going through something heavy, a Pastor would love to talk with you privately in Chat.'
+          : 'Please keep the chat kind. Your comment was not posted.',
+      }, { status: 422 });
+    }
+
+    const { data: who } = await supabaseAdmin
+      .from('users')
+      .select('firstname, lastname, profile_picture')
+      .eq('id', user_id)
+      .maybeSingle();
+    const user_name = [who?.firstname, who?.lastname].filter(Boolean).join(' ').trim() || 'Member';
 
     const { data, error } = await supabase
       .from('live_stream_comments')
@@ -80,7 +108,7 @@ export async function POST(request) {
         stream_id,
         user_id,
         user_name,
-        user_picture,
+        user_picture: who?.profile_picture || null,
         content,
         parent_id: parent_id || null,
       }])

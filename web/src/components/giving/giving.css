@@ -549,25 +549,6 @@ body.dark-mode .gv-input { color-scheme: dark; }
 .gv-ends { margin: 10px 0 0; font-size: 0.84rem; color: var(--gv-muted); }
 .gv-closed-note { margin: 16px 0 0; color: var(--gv-muted); }
 
-/* ---- Tithes & Offering, on the Sunday Service page ---- */
-.gv-tithes {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-top: 22px;
-  padding: 16px 18px;
-  border-radius: 16px;
-  border: 1px solid var(--gv-line);
-  background: var(--gv-card);
-  box-shadow: var(--gv-shadow);
-  scroll-margin-top: 96px;
-}
-.gv-tithes-heart { width: 44px; height: auto; flex-shrink: 0; }
-.gv-tithes-text { flex: 1; min-width: 0; }
-.gv-tithes h3 { margin: 0; font-size: 1.05rem; font-weight: 800; color: var(--gv-head); }
-.gv-tithes p { margin: 2px 0 0; font-size: 0.88rem; line-height: 1.45; color: var(--gv-muted); }
-.gv-tithes .gv-btn { padding: 11px 28px; }
-
 /* ---- Receipt and My giving ---- */
 .gv-receipt { padding: 30px 32px 32px; }
 .gv-receipt-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--gv-line); }
@@ -625,8 +606,6 @@ body.dark-mode .gv-input { color-scheme: dark; }
   .gv-two { grid-template-columns: minmax(0, 1fr); }
   .gv-gallery-thumbs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .gv-drive-body { padding: 16px; }
-  .gv-tithes { flex-wrap: wrap; }
-  .gv-tithes .gv-btn { flex: 1 1 100%; }
   .gv-receipt { padding: 22px 18px 24px; }
   .gv-stats { grid-template-columns: minmax(0, 1fr); }
   .gv-table thead { display: none; }

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { limit, tooManyRequests } from '@/lib/rateLimiter';
+import { clientIp, limit, tooManyRequests } from '@/lib/rateLimiter';
 import { groqChat, groqConfigured } from '@/lib/groq';
-import { knowledgeLinks, knowledgePrompt, searchKnowledge } from '@/lib/joyKnowledge';
+import { askJoy, joyAsker, readJoySettings } from '@/lib/joyAiServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,30 +58,40 @@ export async function POST(request) {
       return NextResponse.json({ success: false, message: 'Nothing to ask.' }, { status: 400 });
     }
 
-    // Joy on the home page asks for the church's own documents (Dashboard >
-    // System Configuration > Joy's Knowledge). The sections that match the
-    // visitor's question are added to her instructions here, on the server, so
-    // the documents themselves never reach the browser. Nothing found, or the
-    // tables not there yet: she answers as she always did.
-    if (body?.knowledge === true) {
-      try {
-        const asked = messages.filter((m) => m.role === 'user');
-        const question = asked[asked.length - 1]?.content || '';
-        const context = asked[asked.length - 2]?.content || '';
-        const sections = await searchKnowledge(question, { context });
-        const extra = knowledgePrompt(sections, await knowledgeLinks());
-        if (extra) {
-          const sys = messages.findIndex((m) => m.role === 'system');
-          if (sys >= 0) messages[sys] = { ...messages[sys], content: messages[sys].content + extra };
-          else messages.unshift({ role: 'system', content: extra.trim() });
-        }
-      } catch (err) {
-        console.warn('[AI chat] knowledge lookup skipped:', err.message);
-      }
-    }
-
     const temperature = Math.min(2, Math.max(0, Number(body?.temperature ?? 0.7) || 0));
     const maxTokens = Math.min(MAX_TOKENS_CEILING, Math.max(1, Number(body?.max_tokens ?? body?.maxTokens ?? 800) || 800));
+
+    // Joy (the homepage and the dashboard) asks for the church's own
+    // documents: lib/joyAiServer finds the sections the asker may read, tells
+    // her who is asking (in the dashboard), applies Dashboard > Joy AI's
+    // settings, and counts the question - or keeps it, without a name, when
+    // she was unsure. The documents themselves never reach the browser.
+    if (body?.knowledge === true) {
+      const place = body.place === 'dashboard' ? 'dashboard' : 'home';
+      const settings = await readJoySettings();
+      if (place === 'home' ? !settings.home : !settings.dash) {
+        return NextResponse.json({ success: false, off: true, message: 'Joy is resting for now. Please contact the church office.' }, { status: 403 });
+      }
+      const user = place === 'dashboard' ? await joyAsker(body.actorId) : null;
+      if (place === 'dashboard' && !user) {
+        return NextResponse.json({ success: false, message: 'Please sign in again.' }, { status: 401 });
+      }
+      // A person's day: by account in the dashboard, by address on the homepage.
+      const who = user ? `u:${user.id}` : `ip:${clientIp(request)}`;
+      const day = await limit(`joy:day:${who}`, user ? settings.perDay : settings.perDay * 3, 24 * 60 * 60 * 1000, { shared: true });
+      if (!day.allowed) {
+        return tooManyRequests(day.retryAfterSec, 'That’s all the questions I can take from you today. Please come back tomorrow, or ask the church office.');
+      }
+      const out = await askJoy({
+        messages, place, user, page: String(body.page || '').slice(0, 40), useNotes: body.useNotes !== false, temperature, maxTokens,
+      });
+      return NextResponse.json({
+        success: true,
+        model: out.model,
+        unsure: out.unsure,
+        choices: [{ message: { role: 'assistant', content: out.text } }],
+      });
+    }
 
     const { text, model } = await groqChat({ messages, temperature, maxTokens });
 

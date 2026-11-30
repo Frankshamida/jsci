@@ -4995,7 +4995,8 @@ body.dark-mode .hp-ps-x { background: rgba(255, 255, 255, 0.08); }
   max-width: 1200px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.45fr);
+  /* The middle column holds Watch online's player (components/home/WatchTogether). */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.4fr);
   border-radius: 22px;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.95);
@@ -5082,33 +5083,6 @@ body.dark-mode .hp-ps-x { background: rgba(255, 255, 255, 0.08); }
   text-decoration: none;
 }
 .hp-tw-link i { font-size: 0.8em; transition: transform 0.2s ease; }
-.hp-tw-play {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  margin: 4px 0 2px;
-  border: 1.5px solid rgba(201, 152, 11, 0.7);
-  color: var(--primary);
-  font-size: 1.25rem;
-  background: radial-gradient(circle, rgba(255, 195, 0, 0.16), transparent 70%);
-  transition: transform 0.25s ease;
-}
-.hp-tw-play .fa-play { margin-left: 3px; }
-:is(a, button).hp-tw-col:hover .hp-tw-play { transform: scale(1.06); }
-.hp-tw-play.is-live { border-color: #ef4444; color: #ef4444; }
-.hp-tw-play.is-live::after {
-  content: '';
-  position: absolute;
-  inset: -7px;
-  border-radius: 50%;
-  border: 1.5px solid #ef4444;
-  opacity: 0.5;
-  animation: hpTwRing 1.8s ease-out infinite;
-}
-@keyframes hpTwRing { from { transform: scale(0.9); opacity: 0.6; } to { transform: scale(1.25); opacity: 0; } }
 .hp-tw-list { list-style: none; margin: 2px 0 0; padding: 0; align-self: stretch; display: flex; flex-direction: column; }
 .hp-tw-list li + li { border-top: 1px solid rgba(26, 26, 46, 0.08); }
 .hp-tw-ev {
@@ -5157,8 +5131,7 @@ body.dark-mode .hp-tw-col { color: #fff; }
 body.dark-mode .hp-tw-k,
 body.dark-mode .hp-tw-cd,
 body.dark-mode .hp-tw-link,
-body.dark-mode .hp-tw-date small,
-body.dark-mode .hp-tw-play { color: var(--accent); }
+body.dark-mode .hp-tw-date small { color: var(--accent); }
 body.dark-mode .hp-tw-k::after { background: linear-gradient(90deg, rgba(255, 195, 0, 0.45), transparent); }
 body.dark-mode .hp-tw-cd { border-color: rgba(255, 195, 0, 0.35); }
 body.dark-mode .hp-tw-time small,
@@ -5169,9 +5142,7 @@ body.dark-mode .hp-tw-end { color: #b5b5c0; }
 body.dark-mode .hp-tw-list li + li { border-top-color: rgba(255, 255, 255, 0.08); }
 body.dark-mode .hp-tw-chip { background: rgba(0, 184, 148, 0.16); color: #5fe0b8; }
 body.dark-mode .hp-tw-chip.is-now { color: #fca5a5; }
-body.dark-mode .hp-tw-col.is-live .hp-tw-k,
-body.dark-mode .hp-tw-play.is-live { color: #f87171; }
-body.dark-mode .hp-tw-play.is-live { border-color: #f87171; }
+body.dark-mode .hp-tw-col.is-live .hp-tw-k { color: #f87171; }
 
 /* A tablet: the two short columns side by side, Upcoming across beneath. */
 @media (max-width: 1024px) {
@@ -5189,8 +5160,7 @@ body.dark-mode .hp-tw-play.is-live { border-color: #f87171; }
   .hp-tw-end i { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hp-tw-play.is-live::after { animation: none; }
-  .hp-tw-col, .hp-tw-ev, .hp-tw-play, .hp-tw-link i, .hp-tw-end i { transition: none; }
+  .hp-tw-col, .hp-tw-ev, .hp-tw-link i, .hp-tw-end i { transition: none; }
 }
 
 /* ---- Event cards: the pill and the "View Details" line lost their icons ---- */

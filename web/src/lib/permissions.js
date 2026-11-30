@@ -463,6 +463,7 @@ export function getSidebarMenu(role) {
   if (getDashboardType(role) === 'super-admin') {
     return [
       { id: 'home', icon: 'fas fa-tachometer-alt', label: 'Dashboard', section: 'home' },
+      { id: 'live', icon: 'fas fa-tower-broadcast', label: 'Live', section: 'live' },
       { id: 'joyful-cares', icon: 'fas fa-hands-holding-circle', label: 'Joyful Cares', section: 'joyful-cares' },
       { id: 'users', icon: 'fas fa-users-cog', label: 'User Management', section: 'user-management' },
       { id: 'roles', icon: 'fas fa-shield-alt', label: 'Roles & Permissions', section: 'roles-permissions' },
@@ -489,6 +490,7 @@ export function getSidebarMenu(role) {
       { id: 'reports', icon: 'fas fa-chart-bar', label: 'Reports', section: 'reports' },
       { id: 'permissions-control', icon: 'fas fa-toggle-on', label: 'Permissions Control', section: 'permissions-control' },
       { id: 'system', icon: 'fas fa-cogs', label: 'System Config', section: 'system-config' },
+      { id: 'joy-ai', icon: 'fas fa-wand-magic-sparkles', label: 'Joy AI', section: 'joy-ai' },
       { id: 'isom', icon: 'fas fa-graduation-cap', label: 'ISOM Management', section: 'isom-management' },
       { id: 'isom-inquiries', icon: 'fas fa-user-graduate', label: 'ISOM Inquiries', section: 'isom-inquiries' },
       { id: 'giving', icon: 'fas fa-hand-holding-heart', label: 'Giving', section: 'giving-management' },
@@ -509,6 +511,7 @@ export function getSidebarMenu(role) {
   // ============================================
   return [
     { id: 'home', icon: 'fas fa-home', label: 'Home', section: 'home' },
+    { id: 'live', icon: 'fas fa-tower-broadcast', label: 'Live', section: 'live' },
     { id: 'joyful-cares', icon: 'fas fa-hands-holding-circle', label: 'Joyful Cares', section: 'joyful-cares' },
     { id: 'schedule', icon: 'fas fa-calendar-week', label: 'Weekly Schedule', section: 'weekly-schedule' },
     { id: 'praise-worship', icon: 'fas fa-hands-praying', label: 'Praise & Worship', section: 'praise-worship' },
@@ -539,6 +542,7 @@ export function getSidebarMenu(role) {
     { id: 'isom-inquiries', icon: 'fas fa-user-graduate', label: 'ISOM Inquiries', section: 'isom-inquiries' },
     { id: 'giving', icon: 'fas fa-hand-holding-heart', label: 'Giving', section: 'giving-management' },
     { id: 'payment-methods', icon: 'fas fa-money-check-dollar', label: 'Mode of Payment', section: 'payment-methods' },
+    { id: 'joy-ai', icon: 'fas fa-wand-magic-sparkles', label: 'Joy’s Knowledge', section: 'joy-ai' },
     { id: 'profile', icon: 'fas fa-user', label: 'My Profile', section: 'my-profile' },
   ];
 }
@@ -565,6 +569,9 @@ const SUPER_ADMIN_ONLY = { roles: [] };
 
 export const SECTION_ACCESS = {
   'home': { roles: EVERYONE },
+  // Dashboard > Live: the Sunday Service live, and every past service to watch
+  // again (components/live). Every role with a dashboard, Guests included.
+  'live': { roles: EVERYONE },
   'my-profile': { roles: EVERYONE },
   'events': { roles: EVERYONE },
   'announcements': { roles: EVERYONE },
@@ -600,6 +607,9 @@ export const SECTION_ACCESS = {
   // The website's "Meet the Developers" window: its developers and words
   // (components/developers/DevelopersManager, /api/developers) - Admin (and Super Admin)
   'developers': { roles: [ROLES.ADMIN] },
+  // Dashboard > Joy AI (components/joy/JoyAiPage): Joy's documents and the
+  // questions she couldn't answer - Admin; how she behaves - the Super Admin.
+  'joy-ai': { roles: [ROLES.ADMIN] },
   // First-time visitors from "Plan Your First Visit" (components/visitors/
   // VisitRequests, /api/visit-requests) - the office and the Head Usher
   'visit-requests': { roles: [ROLES.ADMIN], positions: ['Head Usher'] },
@@ -696,6 +706,8 @@ export const FEATURE_CONTROLS = {
   'sidebar.live_streams': { label: 'Social Media', category: 'Sidebar Sections', icon: 'fas fa-broadcast-tower', description: 'Show Social Media (the Sunday Service live streams and the Midweek Service videos) in sidebar (Admin only)' },
   'sidebar.recordings': { label: 'Recordings', category: 'Sidebar Sections', icon: 'fas fa-microphone-alt', description: 'Show Recordings in sidebar' },
   'sidebar.accommodation': { label: 'Accommodation', category: 'Sidebar Sections', icon: 'fas fa-bed', description: 'Show Accommodation (event rooms) in sidebar' },
+  'sidebar.joy_ai': { label: 'Joy AI / Joy’s Knowledge', category: 'Sidebar Sections', icon: 'fas fa-wand-magic-sparkles', description: 'Show Joy AI (Joy’s documents and the questions she couldn’t answer) in sidebar (Admin only)' },
+  'sidebar.live': { label: 'Live', category: 'Sidebar Sections', icon: 'fas fa-tower-broadcast', description: 'Show Live (the Sunday Service live, with its chat, and every past Sunday and Midweek Service) in sidebar' },
   'sidebar.profile': { label: 'My Profile', category: 'Sidebar Sections', icon: 'fas fa-user', description: 'Show My Profile in sidebar' },
 
   // --- Profile ---
@@ -861,6 +873,8 @@ export const SIDEBAR_FEATURE_MAP = {
   'my-created-events': 'sidebar.user_events',
   'user-events-oversight': 'sidebar.user_events',
   'my-profile': 'sidebar.profile',
+  'live': 'sidebar.live',
+  'joy-ai': 'sidebar.joy_ai',
 };
 
 /**

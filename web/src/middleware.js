@@ -47,7 +47,7 @@ const RULES = [
   // Each call spends Groq tokens.
   {
     name: 'ai',
-    match: (p) => p.startsWith('/api/ai/') || p === '/api/moderate' || p === '/api/lyrics',
+    match: (p) => p.startsWith('/api/ai/') || p === '/api/joy/test' || p === '/api/events/joy-draft' || p === '/api/moderate' || p === '/api/lyrics',
     max: 30,
     windowMs: MINUTE,
     shared: true,

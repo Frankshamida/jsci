@@ -184,20 +184,21 @@ async function loadIndex() {
 
   // The url column came in a later version of the migration; a database
   // without it still serves its documents, just no links.
-  let { data: docs, error } = await supabaseAdmin
-    .from(KNOWLEDGE_DOCS).select('id, title, file_type, url').eq('is_active', true);
-  if (error && /url/.test(error.message || '')) {
-    ({ data: docs, error } = await supabaseAdmin
-      .from(KNOWLEDGE_DOCS).select('id, title, file_type').eq('is_active', true));
-  }
+  // So did audience (supabase/migrations/joy_ai.sql): before it, every
+  // document is for everyone, as it always was.
+  const read = (fields) => supabaseAdmin.from(KNOWLEDGE_DOCS).select(fields).eq('is_active', true);
+  let { data: docs, error } = await read('id, title, file_type, url, audience');
+  if (error && /audience/.test(error.message || '')) ({ data: docs, error } = await read('id, title, file_type, url'));
+  if (error && /url/.test(error.message || '')) ({ data: docs, error } = await read('id, title, file_type'));
   if (error) throw error;
+  const audienceOf = new Map((docs || []).map((d) => [d.id, d.audience || 'everyone']));
 
   // Links are not searched: there are only ever a handful, and Joy is given
   // all of them every time (see knowledgePrompt), so "where can I watch?" finds
   // the YouTube channel even when the question shares no word with its title.
   const links = (docs || [])
     .filter((d) => d.file_type === 'link' && d.url)
-    .map((d) => ({ id: d.id, title: d.title, url: d.url }));
+    .map((d) => ({ id: d.id, title: d.title, url: d.url, audience: audienceOf.get(d.id) }));
   const titles = new Map((docs || []).filter((d) => d.file_type !== 'link').map((d) => [d.id, d.title]));
   const chunks = [];
   if (titles.size > 0) {
@@ -223,7 +224,7 @@ async function loadIndex() {
     const tf = new Map();
     words.forEach((w) => tf.set(w, (tf.get(w) || 0) + 1));
     tf.forEach((_, w) => df.set(w, (df.get(w) || 0) + 1));
-    return { ...c, title, tf, len: words.length || 1 };
+    return { ...c, title, audience: audienceOf.get(c.doc_id) || 'everyone', tf, len: words.length || 1 };
   });
   const avgLen = rows.reduce((n, r) => n + r.len, 0) / (rows.length || 1);
 
@@ -244,14 +245,20 @@ async function loadIndex() {
 }
 
 // The church's links that are switched on, for Joy's instructions.
-export async function knowledgeLinks() {
-  return (await loadIndex()).links;
+// `audiences`: only the links for those (lib/joyAi audiencesFor); all of
+// them when it is not given.
+export async function knowledgeLinks(audiences = null) {
+  const { links } = await loadIndex();
+  return audiences ? links.filter((l) => audiences.includes(l.audience || 'everyone')) : links;
 }
 
 // The best few sections for a question, most relevant first. `context` is the
 // visitor's previous message, which counts for half: "what about the
 // second one?" means little on its own.
-export async function searchKnowledge(question, { context = '', max = 4, maxChars = 5000 } = {}) {
+//
+// `audiences`: only sections of documents meant for those (a visitor reads
+// what is for everyone). Not given: every document, as the admins' search.
+export async function searchKnowledge(question, { context = '', max = 4, maxChars = 5000, audiences = null } = {}) {
   const weights = new Map();
   tokenize(question).forEach((w) => weights.set(w, 1));
   tokenize(context).forEach((w) => { if (!weights.has(w)) weights.set(w, 0.5); });
@@ -265,6 +272,7 @@ export async function searchKnowledge(question, { context = '', max = 4, maxChar
   const asked = [...weights.keys()].filter((w) => weights.get(w) === 1);
   const scored = [];
   for (const row of index.rows) {
+    if (audiences && !audiences.includes(row.audience || 'everyone')) continue;
     let score = 0;
     let matched = 0;
     weights.forEach((weight, w) => {
@@ -287,7 +295,7 @@ export async function searchKnowledge(question, { context = '', max = 4, maxChar
   for (const { row, score } of scored) {
     if (out.length >= max) break;
     if (used + row.content.length > maxChars && out.length > 0) break;
-    out.push({ id: row.id, docId: row.doc_id, title: row.title, content: row.content, score: Math.round(score * 100) / 100 });
+    out.push({ id: row.id, docId: row.doc_id, idx: row.idx, title: row.title, audience: row.audience || 'everyone', content: row.content, score: Math.round(score * 100) / 100 });
     used += row.content.length;
   }
   return out;

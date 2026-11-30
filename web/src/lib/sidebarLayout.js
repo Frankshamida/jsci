@@ -66,7 +66,7 @@ const g = (key, ids, extra = {}) => ({ key, ...GROUPS[key], ...extra, ids });
 
 export const SIDEBAR_LAYOUTS = {
   'super-admin': {
-    pinned: ['home'],
+    pinned: ['home', 'live'],
     groups: [
       g('people', ['users', 'ministries', 'attendance', 'visitors', 'joyful-cares']),
       g('worship', ['schedule', 'lineup', 'praise-worship', 'song-playlist', 'meetings', 'recordings']),
@@ -76,17 +76,17 @@ export const SIDEBAR_LAYOUTS = {
       g('community', ['community', 'messages']),
       g('isom', ['isom', 'isom-inquiries']),
       g('reports', ['reports', 'audit', 'cloudinary-usage']),
-      g('system', ['roles', 'permissions-control', 'system', 'terms-conditions']),
+      g('system', ['joy-ai', 'roles', 'permissions-control', 'system', 'terms-conditions']),
       g('resources', ['bible', 'assistant']),
     ],
   },
   admin: {
-    pinned: ['home'],
+    pinned: ['home', 'live'],
     groups: [
       g('people', ['users', 'ministries', 'attendance', 'visitors', 'isom-inquiries']),
       g('events', ['events', 'community-events', 'rfid', 'accommodation', 'my-created-events', 'user-events-oversight']),
       g('giving', [...GIVING_IDS, 'payment-methods', ...GIVE_IDS]),
-      g('publishing', ['announcements', 'news', 'sermons', 'live-stream-mgmt', 'developers']),
+      g('publishing', ['announcements', 'news', 'sermons', 'live-stream-mgmt', 'developers', 'joy-ai']),
       g('worship', ['schedule', 'lineup', 'praise-worship', 'song-playlist', 'meetings', 'recordings']),
       g('community', ['community', 'messages']),
       g('reports', ['reports'], { label: 'Reports' }),
@@ -94,7 +94,7 @@ export const SIDEBAR_LAYOUTS = {
     ],
   },
   pastor: {
-    pinned: ['home', 'joyful-cares'],
+    pinned: ['home', 'live', 'joyful-cares'],
     groups: [
       g('worship', ['sermons', 'schedule', 'praise-worship', 'song-playlist', 'lineup', 'meetings', 'recordings'],
         { label: 'Preaching & Worship', icon: 'fas fa-book-bible' }),
@@ -107,7 +107,7 @@ export const SIDEBAR_LAYOUTS = {
     ],
   },
   ministry: {
-    pinned: ['home', 'schedule'],
+    pinned: ['home', 'live', 'schedule'],
     groups: [
       g('worship', ['praise-worship', 'lineup', 'song-playlist', 'meetings', 'recordings', 'visitors'], { label: 'My Ministry' }),
       g('church', ['announcements', 'events', 'community-events', 'sermons', 'my-created-events']),
@@ -118,7 +118,7 @@ export const SIDEBAR_LAYOUTS = {
     ],
   },
   member: {
-    pinned: ['home'],
+    pinned: ['home', 'live'],
     groups: [
       g('church', ['announcements', 'events', 'community-events', 'sermons', 'schedule', 'recordings', 'my-created-events']),
       g('community', ['community', 'messages']),
@@ -127,13 +127,13 @@ export const SIDEBAR_LAYOUTS = {
       g('reports', ['reports'], { label: 'Reports' }),
     ],
   },
-  // A Guest: what they may open, the services to watch, and the Community Hub
-  // shown locked until the church welcomes them as a member.
+  // A Guest: what they may open, Live (the services to watch, which used to
+  // be the two links out to /sunday-service and /midweek), and the Community
+  // Hub shown locked until the church welcomes them as a member.
   guest: {
-    pinned: ['home', 'events', 'announcements'],
+    pinned: ['home', 'live', 'events', 'announcements'],
     groups: [
       g('giving', GIVE_IDS, { label: 'Give' }),
-      g('watch', ['watch:sunday', 'watch:midweek']),
       g('community', ['hub:members']),
       g('resources', ['bible']),
     ],
@@ -143,6 +143,8 @@ export const SIDEBAR_LAYOUTS = {
 // Where a page goes when the layout does not list it: the first of these
 // groups the layout has. 'pin' puts it under Home.
 const USUAL_GROUPS = {
+  live: ['pin'],
+  'joy-ai': ['system', 'publishing'],
   'joyful-cares': ['people', 'pin'],
   users: ['people'], ministries: ['people'], attendance: ['people'], visitors: ['people', 'worship'], roles: ['system', 'people'],
   schedule: ['worship', 'church'], lineup: ['worship', 'church'], 'praise-worship': ['worship', 'church'],

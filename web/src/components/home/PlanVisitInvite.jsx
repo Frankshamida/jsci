@@ -10,15 +10,21 @@
 // The invitation and the note are drawn in the same place (one hidden), so
 // the box keeps its size whichever shows; a long name stays on one line,
 // its font made smaller to fit. Under the invitation, a row of chairs fills
-// with people, the middle seat(s) saved for the visitor (seatScene.js).
+// with people, the middle seat(s) saved for the visitor; asking a question
+// turns it into the church office, whose helper listens while they type and
+// says what a field needs (seatScene.js). Fields are checked a moment after
+// typing stops; the server runs the same checks (lib/visitRequests).
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SERVICE_TIMES } from '@/lib/serviceTimes';
-import { VISIT_LIMITS, contactProblem, nextOfEach, gatheringDay } from '@/lib/visitRequests';
+import { VISIT_LIMITS, checkName, checkContact, checkQuestion, nextOfEach, gatheringDay } from '@/lib/visitRequests';
 import { createSeatScene } from './seatScene';
 import './planVisit.css';
 
 const FIT_MIN = 15;
+// A field is checked this long after the visitor stops typing in it (the helper listens meanwhile).
+const CHECK_AFTER_MS = 850;
+const CHECKS = { name: checkName, contact: checkContact, question: checkQuestion };
 const first = (n) => String(n || '').trim().split(/\s+/)[0];
 
 // A thin line icon (the set the design was drawn with).
@@ -58,21 +64,25 @@ function Art() {
   );
 }
 
-// The row of chairs under the invitation (seatScene.js draws and moves it;
-// React only tells it what changed, so a walk is never redrawn halfway).
-function SeatScene({ people, name, asking, day, cheer }) {
+// The scene under the invitation: the row of chairs, or the church office when
+// asking a question (seatScene.js draws and moves it; React only tells it what
+// changed, so a walk or a note in flight is never redrawn halfway).
+function SeatScene({ cheer, noteSent, ...state }) {
   const hostRef = useRef(null);
   const sceneRef = useRef(null);
   const latest = useRef(null);
-  latest.current = { people, name, asking, day };
+  latest.current = state;
   useEffect(() => {
     const scene = createSeatScene(hostRef.current, () => latest.current);
     sceneRef.current = scene;
     scene.sync();
     return () => { scene.destroy(); sceneRef.current = null; };
   }, []);
-  useEffect(() => { sceneRef.current?.sync(); }, [people, name, asking]);
+  const { people, name, asking, typing, askDone, okF, lastF } = state;
+  const sayKey = JSON.stringify(state.say || {});
+  useEffect(() => { sceneRef.current?.sync(); }, [people, name, asking, typing, askDone, okF, lastF, sayKey, state.question, state.contact]);
   useEffect(() => { if (cheer) sceneRef.current?.celebrate(); }, [cheer]);
+  useEffect(() => { if (noteSent) sceneRef.current?.sendNote(); }, [noteSent]);
   return <div ref={hostRef} />;
 }
 
@@ -109,6 +119,15 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
   const [serverError, setServerError] = useState('');
   const [done, setDone] = useState(null); // { kind, gathering, name, contact, people, kids }
   const [cheer, setCheer] = useState(0); // a seat saved: the row cheers
+  const [noteSent, setNoteSent] = useState(0); // a question sent: the note glides to the office desk
+  // What the church-office helper says: a line per field that needs something,
+  // which field spoke last, a field just filled in well, and whether they're typing.
+  const [say, setSay] = useState({});
+  const [lastF, setLastF] = useState(null);
+  const [okF, setOkF] = useState(null);
+  const [typing, setTyping] = useState(false);
+  const typingTimer = useRef(null);
+  const values = useRef({});
   const cardsRef = useRef(null);
   const formRef = useRef(null);
   const ids = useId().replace(/:/g, '');
@@ -155,17 +174,59 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
 
   const clearError = (f) => setErrors((e) => (e[f] ? { ...e, [f]: undefined } : e));
   const asking = mode === 'ask';
+  values.current = { name, contact, question, mode, done };
+  useEffect(() => () => clearTimeout(typingTimer.current), []);
+
+  // A moment after the visitor stops typing in a field, check just that field:
+  // its message shows (or clears) and the helper says it. An empty field is not
+  // nagged until they press Send.
+  const liveCheck = (f) => {
+    const v = values.current;
+    if (v.done || (f === 'question' && v.mode !== 'ask')) return;
+    const text = String(v[f] || '').trim();
+    const r = text ? CHECKS[f](text) : null;
+    setOkF(null);
+    if (r) {
+      setErrors((e) => ({ ...e, [f]: r.msg }));
+      setSay((m) => ({ ...m, [f]: r.say }));
+      setLastF(f);
+    } else {
+      clearError(f);
+      setSay((m) => { const n = { ...m }; delete n[f]; return n; });
+      if (text) setOkF(f);
+    }
+  };
+  // Typing in name, contact or question: clear that field's message, let the
+  // helper listen, and check it after a pause.
+  const edit = (f, value, set) => {
+    set(value);
+    values.current = { ...values.current, [f]: value };
+    clearError(f);
+    setSay((m) => { if (!m[f]) return m; const n = { ...m }; delete n[f]; return n; });
+    if (done) return;
+    setOkF(null);
+    setTyping(true);
+    clearTimeout(typingTimer.current);
+    typingTimer.current = setTimeout(() => { setTyping(false); liveCheck(f); }, CHECK_AFTER_MS);
+  };
   const shownName = (done?.name ?? name).trim();
   const q = question.trim();
 
   const send = async () => {
     const e = {};
-    if (!name.trim()) e.name = 'Please tell us your name.';
-    const cp = contactProblem(contact);
-    if (cp) e.contact = cp;
-    if (asking && !q) e.question = 'What would you like to ask?';
+    const said = {};
+    const fields = asking ? ['name', 'contact', 'question'] : ['name', 'contact'];
+    fields.forEach((f) => {
+      const r = CHECKS[f]({ name, contact, question }[f]);
+      if (r) { e[f] = r.msg; said[f] = r.say; }
+    });
     if (!asking && !gathering) e.slot = 'Pick a gathering.';
+    clearTimeout(typingTimer.current);
+    setTyping(false);
     setErrors(e);
+    setSay(said);
+    setLastF(Object.keys(said)[0] || null);
+    setOkF(null);
     setServerError('');
     if (Object.keys(e).length) {
       formRef.current?.querySelector('[aria-invalid="true"]')?.focus();
@@ -182,12 +243,13 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        if (json.field && json.field !== 'people') setErrors({ [json.field]: json.message });
+        if (json.field && json.field !== 'people') { setErrors({ [json.field]: json.message }); setSay({ [json.field]: json.message }); setLastF(json.field); }
         else setServerError(json.message || 'Your request could not be sent. Please try again.');
         return;
       }
-      setDone({ kind: mode, gathering, name: name.trim(), contact: contact.trim(), people, kids });
-      if (!asking) setCheer((c) => c + 1);
+      setDone({ kind: asking ? 'question' : 'seat', gathering, name: name.trim(), contact: contact.trim(), people, kids });
+      if (asking) setNoteSent((c) => c + 1);
+      else setCheer((c) => c + 1);
     } catch {
       setServerError('No connection. Check your internet and try again.');
     } finally {
@@ -199,6 +261,8 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
     setDone(null);
     setQuestion('');
     setErrors({});
+    setSay({});
+    setOkF(null);
   };
 
   const fieldProps = (f) => ({ id: `${ids}-${f}`, 'aria-invalid': !!errors[f], 'aria-describedby': errors[f] ? `${ids}-${f}-err` : undefined });
@@ -245,7 +309,8 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
               {done && done.kind === 'question' && <span className="pv-stamp">SENT</span>}
             </div>
           </div>
-          <SeatScene people={people} name={shownName} asking={asking} day={(done?.gathering || gathering)?.day} cheer={cheer} />
+          <SeatScene people={people} name={shownName} asking={asking} day={(done?.gathering || gathering)?.day} cheer={cheer} noteSent={noteSent}
+            contact={contact} question={question} typing={typing} askDone={done?.kind === 'question'} say={say} lastF={lastF} okF={okF} />
         </div>
 
         {/* ---- The form, or what happens next ---- */}
@@ -283,8 +348,8 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
               <h2 className="pv-h2">{asking ? 'Ask us anything' : 'Let us save you a seat'}</h2>
 
               <div className="pv-seg" role="group" aria-label="What would you like to do?">
-                <button type="button" aria-pressed={!asking} onClick={() => { setMode('seat'); setErrors({}); setServerError(''); }}><Ic n="seat" />Save me a seat</button>
-                <button type="button" aria-pressed={asking} onClick={() => { setMode('ask'); setErrors({}); setServerError(''); }}><Ic n="ask" />Ask a question</button>
+                <button type="button" aria-pressed={!asking} onClick={() => { setMode('seat'); setErrors({}); setSay({}); setOkF(null); setServerError(''); }}><Ic n="seat" />Save me a seat</button>
+                <button type="button" aria-pressed={asking} onClick={() => { setMode('ask'); setErrors({}); setSay({}); setOkF(null); setServerError(''); }}><Ic n="ask" />Ask a question</button>
               </div>
 
               {!asking && (
@@ -305,7 +370,7 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
               <label className="pv-fld" htmlFor={`${ids}-name`}>
                 Your name
                 <input {...fieldProps('name')} type="text" value={name} maxLength={VISIT_LIMITS.name} placeholder="Juan Dela Cruz" autoComplete="name"
-                  onChange={(e) => { setName(e.target.value); clearError('name'); }} />
+                  onChange={(e) => edit('name', e.target.value, setName)} />
                 <Err f="name" />
               </label>
 
@@ -315,8 +380,8 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
                     <label className="pv-fld" htmlFor={`${ids}-contact`}>
                       Mobile or email
                       <input {...fieldProps('contact')} type="text" inputMode="email" value={contact} maxLength={VISIT_LIMITS.contact} placeholder="09XX XXX XXXX" autoComplete="tel"
-                        onChange={(e) => { setContact(e.target.value); clearError('contact'); }} />
-                      {errors.contact ? <Err f="contact" /> : <small>Only to confirm your visit.</small>}
+                        onChange={(e) => edit('contact', e.target.value, setContact)} />
+                      {errors.contact ? <Err f="contact" /> : <small>11-digit mobile or email, only to confirm.</small>}
                     </label>
                     <div className="pv-fld" role="group" aria-label="How many are coming">
                       How many?
@@ -334,13 +399,13 @@ export default function PlanVisitInvite({ viewer, churchName = 'Joyful Sound Chu
                   <label className="pv-fld" htmlFor={`${ids}-contact`}>
                     Mobile or email
                     <input {...fieldProps('contact')} type="text" inputMode="email" value={contact} maxLength={VISIT_LIMITS.contact} placeholder="09XX XXX XXXX or you@email.com" autoComplete="email"
-                      onChange={(e) => { setContact(e.target.value); clearError('contact'); }} />
-                    {errors.contact ? <Err f="contact" /> : <small>So we can reply.</small>}
+                      onChange={(e) => edit('contact', e.target.value, setContact)} />
+                    {errors.contact ? <Err f="contact" /> : <small>11-digit mobile (09XX XXX XXXX) or email.</small>}
                   </label>
                   <label className="pv-fld" htmlFor={`${ids}-question`}>
                     Your question
                     <textarea {...fieldProps('question')} rows={4} value={question} maxLength={VISIT_LIMITS.question} placeholder="Is there parking? Is there a kids’ class?"
-                      onChange={(e) => { setQuestion(e.target.value); clearError('question'); }} />
+                      onChange={(e) => edit('question', e.target.value, setQuestion)} />
                     <Err f="question" />
                   </label>
                 </>

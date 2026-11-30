@@ -1,0 +1,323 @@
+/* This Week's "Watch online" column on the home page
+   (components/home/WatchTogether): a player with the church family's chat
+   drifting up its side, and a door into the Community Hub. The column, the
+   kicker and the bottom link come from home.css (.hp-tw-col, .hp-tw-k,
+   .hp-tw-link); this file is everything inside. */
+
+.hp-tw-col.hp-wt { gap: 12px; }
+.hp-wt-together {
+  margin-left: -6px;
+  color: #b8860b;
+  opacity: 0;
+  animation: hpWtIn 0.9s ease 1.2s forwards;
+}
+@keyframes hpWtIn { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+
+/* ---- The player ---- */
+.hp-wt-screen {
+  --wt-speed: 9s;  /* one chat line's trip up the screen */
+  --wt-rs: 4.8s;   /* one reaction's float */
+  position: relative;
+  display: block;
+  align-self: stretch;
+  height: 176px;
+  border-radius: 14px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #1a140a;
+  color: #fff;
+  text-decoration: none;
+}
+.hp-wt.is-live .hp-wt-screen { --wt-speed: 6s; --wt-rs: 3.4s; }
+.hp-wt-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 42% 30%;
+  transform-origin: 60% 40%;
+  animation: hpWtDrift 24s ease-in-out infinite alternate;
+}
+@keyframes hpWtDrift { from { transform: scale(1.03); } to { transform: scale(1.14) translate(-2%, -2%); } }
+/* Darker at the top for the chip and at the bottom for the title. */
+.hp-wt-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(12, 9, 4, 0.38) 0%, rgba(12, 9, 4, 0) 30%, rgba(12, 9, 4, 0.08) 52%, rgba(12, 9, 4, 0.8) 100%);
+}
+
+.hp-wt-chip {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 12, 6, 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.hp-wt-chip b { font-weight: 800; letter-spacing: 0.1em; }
+.hp-wt-chip .hp-live-dot { width: 7px; height: 7px; }
+.hp-wt-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+.hp-wt-play {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  z-index: 2;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -40px; /* a little left of centre: the chat has the right */
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  font-size: 1rem;
+  transition: transform 0.3s ease, background 0.3s ease;
+}
+.hp-wt-play .fa-play { margin-left: 3px; }
+.hp-wt-screen:hover .hp-wt-play { transform: scale(1.08); background: rgba(255, 255, 255, 0.28); }
+.hp-wt-lock {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #1a1a2e;
+  font-size: 0.55rem;
+  box-shadow: 0 0 0 2px rgba(18, 14, 8, 0.55);
+}
+
+/* The chat, drifting up the right side and fading out at the top. */
+.hp-wt-stream {
+  position: absolute;
+  right: 10px;
+  top: 40px;
+  bottom: 10px;
+  width: 118px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to top, #000 60%, transparent);
+  mask-image: linear-gradient(to top, #000 60%, transparent);
+}
+.hp-wt-msg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  opacity: 0;
+  animation: hpWtRise var(--wt-speed) linear infinite;
+  /* Started part-way, a quarter of a trip apart, so the screen is never empty. */
+  animation-delay: calc(var(--wt-i) * var(--wt-speed) / -4);
+}
+@keyframes hpWtRise {
+  0% { opacity: 0; transform: translateY(16px); }
+  7% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 1; transform: translateY(-128px); }
+}
+.hp-wt-bubble {
+  padding: 4px 8px;
+  border-radius: 10px 10px 10px 3px;
+  background: rgba(255, 255, 255, 0.93);
+  color: #1a1a2e;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.45);
+}
+/* Almost readable; a little more so when you point at it. */
+.hp-wt-blur { display: inline-block; filter: blur(2.6px); transition: filter 0.5s ease; }
+.hp-wt-screen:hover .hp-wt-blur { filter: blur(1.3px); }
+.hp-wt-lines { display: flex; flex-direction: column; gap: 3px; padding: 6px 9px; }
+.hp-wt-lines i { display: block; width: 50px; height: 4px; border-radius: 2px; background: rgba(26, 26, 46, 0.22); }
+.hp-wt-lines i + i { width: 32px; background: rgba(26, 26, 46, 0.14); }
+.hp-wt-float {
+  position: absolute;
+  right: var(--wt-x);
+  bottom: 0;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  opacity: 0;
+  animation: hpWtFloat var(--wt-rs) ease-out infinite;
+  animation-delay: calc(var(--wt-i) * var(--wt-rs) / -3);
+}
+@keyframes hpWtFloat {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  14% { opacity: 1; transform: translate(-3px, -14px) scale(1); }
+  100% { opacity: 0; transform: translate(6px, -112px) scale(0.85); }
+}
+
+/* The title and the week, over the bottom of the photo. */
+.hp-wt-cap {
+  position: absolute;
+  left: 14px;
+  right: 134px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.hp-wt-title {
+  font-size: 1.06rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hp-wt-week {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+}
+.hp-wt-days { display: flex; gap: 2px; }
+.hp-wt-day {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.55rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.72);
+}
+.hp-wt-day.is-on { background: var(--accent); color: #1a1a2e; }
+.hp-wt-day.is-today { box-shadow: 0 0 0 1.5px #fff; }
+
+/* ---- Avatars: the chat's, and the door's little crowd ---- */
+.hp-wt-face {
+  --wt-ring: #fff9ea;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--wt-tint, #ebc060);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.72rem;
+  box-shadow: 0 0 0 2px var(--wt-ring);
+}
+.hp-wt-face.is-small { width: 16px; height: 16px; font-size: 0.45rem; box-shadow: none; }
+.hp-wt-face.is-church { background: #fff; }
+.hp-wt-face img { width: 20px; height: 20px; object-fit: contain; }
+
+/* ---- The door into the Community Hub ---- */
+.hp-wt-door {
+  position: relative;
+  overflow: hidden;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 48px;
+  padding: 9px 10px 9px 9px;
+  border-radius: 14px;
+  border: 1px solid rgba(201, 152, 11, 0.38);
+  background: #fff9ea;
+  color: #1a1a2e;
+  text-decoration: none;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+}
+.hp-wt-door:hover {
+  border-color: rgba(201, 152, 11, 0.85);
+  box-shadow: 0 12px 26px -16px rgba(146, 108, 21, 0.6);
+  transform: translateY(-1px);
+}
+.hp-wt-door:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.hp-wt-faces { display: flex; }
+.hp-wt-faces .hp-wt-face + .hp-wt-face { margin-left: -9px; transition: margin-left 0.3s ease; }
+.hp-wt-door:hover .hp-wt-face + .hp-wt-face { margin-left: -2px; }
+.hp-wt-door-t { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.hp-wt-door-t b { font-size: 0.88rem; font-weight: 700; line-height: 1.25; }
+.hp-wt-door-t small { font-size: 0.76rem; line-height: 1.3; color: #6b6b76; }
+.hp-wt-go {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(201, 152, 11, 0.38);
+  color: var(--primary);
+  font-size: 0.72rem;
+  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+.hp-wt-door:hover .hp-wt-go { background: var(--primary); border-color: var(--primary); color: #fff; }
+/* A soft light passing over the door every few seconds. */
+.hp-wt-glint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -45%;
+  width: 38%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+  transform: skewX(-18deg);
+  animation: hpWtGlint 7s ease-in-out 2s infinite;
+  pointer-events: none;
+}
+@keyframes hpWtGlint { 0%, 80% { left: -45%; } 100% { left: 135%; } }
+
+.hp-wt.is-live .hp-wt-watch { color: #dc2626; }
+
+/* ---- Dark mode ---- */
+body.dark-mode .hp-wt-together { color: #ffd95a; }
+body.dark-mode .hp-wt-door { background: rgba(255, 195, 0, 0.06); border-color: rgba(255, 195, 0, 0.3); color: #fff; }
+body.dark-mode .hp-wt-door:hover { border-color: rgba(255, 195, 0, 0.7); box-shadow: 0 12px 26px -16px rgba(0, 0, 0, 0.8); }
+body.dark-mode .hp-wt-door-t small { color: #b5b5c0; }
+body.dark-mode .hp-wt-go { border-color: rgba(255, 195, 0, 0.3); color: var(--accent); }
+body.dark-mode .hp-wt-door:hover .hp-wt-go { background: var(--accent); border-color: var(--accent); color: #1a1a2e; }
+body.dark-mode .hp-wt-faces .hp-wt-face { --wt-ring: #1f1d29; }
+body.dark-mode .hp-wt-glint { background: linear-gradient(100deg, transparent, rgba(255, 195, 0, 0.16), transparent); }
+body.dark-mode .hp-wt.is-live .hp-wt-watch { color: #f87171; }
+
+/* Phones and tablets: the photo holds still. Its drift under the frosted
+   chip and play button repaints the blur on every frame. */
+@media (max-width: 768px) {
+  .hp-wt-photo { animation: none; transform: scale(1.04); }
+}
+@media (max-width: 640px) {
+  .hp-wt-screen { height: 172px; }
+  .hp-wt-stream { width: 112px; }
+  .hp-wt-cap { right: 126px; }
+}
+
+/* Reduced motion: a still screen, the chat stacked where it would drift. */
+@media (prefers-reduced-motion: reduce) {
+  .hp-wt-photo, .hp-wt-glint { animation: none; }
+  .hp-wt-together { animation: none; opacity: 1; }
+  .hp-wt-float { display: none; }
+  .hp-wt-stream { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end; gap: 6px; }
+  .hp-wt-msg { position: static; opacity: 1; animation: none; }
+  .hp-wt-play, .hp-wt-door, .hp-wt-go, .hp-wt-blur, .hp-wt-faces .hp-wt-face + .hp-wt-face { transition: none; }
+}

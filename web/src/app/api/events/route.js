@@ -4,8 +4,10 @@ import { SLOT_HOLDING_STATUSES } from '@/lib/eventSlots';
 import { cacheInvalidate, cached } from '@/lib/serverCache';
 import { uploadBufferToCloudinary } from '@/lib/cloudinary';
 
-// Only these roles may create/edit/delete events.
-const EVENT_MANAGER_ROLES = ['Admin', 'Super Admin'];
+// Only these roles may create/edit/delete events. Pastors open Events
+// Management too (lib/permissions.js SECTION_ACCESS 'events-management'), and
+// the capstone's List of Modules has them creating church events (E2).
+const EVENT_MANAGER_ROLES = ['Pastor', 'Admin', 'Super Admin'];
 
 // ---- Caching the list ----
 //
@@ -55,7 +57,7 @@ async function logEventAudit(actor, action, eventId, details) {
   } catch { /* audit logging is non-fatal */ }
 }
 
-const FORBIDDEN = () => NextResponse.json({ success: false, message: 'Access denied. Only Admins and Super Admins can manage events.' }, { status: 403 });
+const FORBIDDEN = () => NextResponse.json({ success: false, message: 'Access denied. Only Pastors, Admins and Super Admins can manage events.' }, { status: 403 });
 
 // Parse a request as JSON or multipart form-data (with optional image file).
 // Returns { fields, imageUrl } where imageUrl is set if an image file was uploaded.

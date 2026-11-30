@@ -12,6 +12,11 @@ import { normalizeUid, isPlausibleUid, formatUid, sameCard, wedgeCapture, WEDGE_
 import { sameAddon } from '@/lib/addons';
 import { exemptCreditLeft, extraNetFee } from '@/lib/exemption';
 import { receiptOf } from '@/lib/receipt';
+import { PH_PROVINCES } from '@/lib/phPlaces';
+import EventsBoard from '@/components/events/EventsBoard';
+import { EventStepRail, EventStepBanner, EventPreviewCard, EventJoyNotes, EventJoyDraft, JoySuggestBtn, JoySuggestRow, JoyMark, EventReview, makeEventPoster, formFeeText, formWhenText } from '@/components/events/EventEditorParts';
+import { EVENT_STEP_META, eventChecks, eventStepOf, checksForStep, errorCount, isoDay, shortDay, wallDate } from '@/lib/eventChecks';
+import { eventStats, parseIdea, draftFromIdea, titleIdeas, describeEvent, suggestionsFor, stepNotes, kindOfText, warmerText, shorterText, withTagalog, joyGroupOf, JOY_GROUP_STEP } from '@/lib/eventJoy';
 import { publishQrDisplay, announceQrDisplayEvent } from '@/lib/qrDisplay';
 import { announceDeskChange, followDeskChanges } from '@/lib/deskSync';
 import { publishMealsDisplay, MEAL_LINE_BUSY, mealForNow } from '@/lib/mealsDisplay';
@@ -20,10 +25,13 @@ import { POLL_MS, useSmartPoll } from '@/lib/pollingConfig';
 import { printReport, buildPrintHtml, buildXlsx, buildDocx, buildCsv, downloadBlob, safeFilename } from '@/lib/exportDoc';
 import { buildPdf, loadLogoJpeg } from '@/lib/pdfWriter';
 import ChatApp from '@/components/chat/ChatApp';
+import LivePage from '@/components/live/LivePage';
 import JoyGuide from '@/components/joy/JoyGuide';
 import SmartImage from '@/components/SmartImage';
 import AnimatedNumber from '@/components/AnimatedNumber';
 import VerifyFindModal from '@/components/eventDesk/VerifyFindModal';
+import { EventsHeader, EventsBrowse, EventsTickets } from '@/components/events/MemberEvents';
+import BibleReader from '@/components/bible/BibleReader';
 import AgeGroupPicker from '@/components/AgeGroupPicker';
 import GuardianPicker from '@/components/GuardianPicker';
 import RegisteredNameMatches from '@/components/RegisteredNameMatches';
@@ -76,7 +84,7 @@ import { reviewPayments, recordSource } from '@/lib/paymentReview';
 import { publicEventSlugFor } from '@/lib/eventPublic';
 import { eventDayForToday, eventTodayKey, guessDoorCheckIn, localDateKey } from '@/lib/eventFormat';
 import { isImageProof, isPdfProof, proofFileName } from '@/lib/proofFile';
-import JoyKnowledgeManager from '@/components/JoyKnowledgeManager';
+import JoyAiPage from '@/components/joy/JoyAiPage';
 import NewsManager from '@/components/NewsManager';
 import SocialMedia from '@/components/social/SocialMedia';
 import GivingAdmin from '@/components/giving/admin/GivingAdmin';
@@ -283,21 +291,12 @@ const claimDeskRecorded = (desk, who, dayNumber) => {
 // Offered under the Province field so the same province is always spelled the
 // same way - the events list groups on this, and "Cebu" and "cebu province"
 // would read as two places. Typing something not on the list is still allowed.
-const PH_PROVINCES = [
-  'Abra', 'Agusan del Norte', 'Agusan del Sur', 'Aklan', 'Albay', 'Antique', 'Apayao', 'Aurora',
-  'Basilan', 'Bataan', 'Batanes', 'Batangas', 'Benguet', 'Biliran', 'Bohol', 'Bukidnon', 'Bulacan',
-  'Cagayan', 'Camarines Norte', 'Camarines Sur', 'Camiguin', 'Capiz', 'Catanduanes', 'Cavite', 'Cebu',
-  'Cotabato', 'Davao de Oro', 'Davao del Norte', 'Davao del Sur', 'Davao Occidental', 'Davao Oriental',
-  'Dinagat Islands', 'Eastern Samar', 'Guimaras', 'Ifugao', 'Ilocos Norte', 'Ilocos Sur', 'Iloilo',
-  'Isabela', 'Kalinga', 'La Union', 'Laguna', 'Lanao del Norte', 'Lanao del Sur', 'Leyte',
-  'Maguindanao del Norte', 'Maguindanao del Sur', 'Marinduque', 'Masbate', 'Metro Manila',
-  'Misamis Occidental', 'Misamis Oriental', 'Mountain Province', 'Negros Occidental', 'Negros Oriental',
-  'Northern Samar', 'Nueva Ecija', 'Nueva Vizcaya', 'Occidental Mindoro', 'Oriental Mindoro',
-  'Palawan', 'Pampanga', 'Pangasinan', 'Quezon', 'Quirino', 'Rizal', 'Romblon', 'Samar', 'Sarangani',
-  'Siquijor', 'Sorsogon', 'South Cotabato', 'Southern Leyte', 'Sultan Kudarat', 'Sulu', 'Surigao del Norte',
-  'Surigao del Sur', 'Tarlac', 'Tawi-Tawi', 'Zambales', 'Zamboanga del Norte', 'Zamboanga del Sur',
-  'Zamboanga Sibugay',
-];
+// The list lives in lib/phPlaces, shared with Joy's event drafts (lib/eventJoy).
+
+// Joy's state in Create Event: what she filled (marks: group -> { prev, val }),
+// what she read the event as, the open Suggest, and Undo all.
+const EMPTY_EVT_JOY = { marks: {}, kind: null, group: null, ages: '', aiTitles: [], result: null, open: null, busy: null, undo: null };
+
 
 // ============================================
 // CONSTANTS
@@ -312,7 +311,7 @@ const AI_CHAT_URL = '/api/ai/chat';
 // Known dashboard sections reachable via clean URLs (e.g. /bible-reader).
 // Any other/unknown path resolves to 'home' so the content is never blank.
 const VALID_SECTIONS = new Set([
-  'accommodation',
+  'accommodation', 'live', 'joy-ai',
   'home', 'announcements', 'announcements-management', 'attendance-management', 'audit-logs',
   'bible-reader', 'cloudinary-usage', 'community-events', 'community-hub', 'create-lineup',
   'daily-quote', 'developers', 'events', 'events-management', 'giving-management', 'isom-management', 'social-media',
@@ -324,7 +323,8 @@ const VALID_SECTIONS = new Set([
 // A section whose clean URL is not its own name. /accommodation is the
 // attendees' own Find your room page (src/app/accommodation), so the
 // Accommodation section the desk works in lives at /accommodation-desk.
-const SECTION_PATHS = { accommodation: 'accommodation-desk' };
+// Live is /live-services: /live is the old address of /sunday-service.
+const SECTION_PATHS = { accommodation: 'accommodation-desk', live: 'live-services' };
 const PATH_SECTIONS = Object.fromEntries(Object.entries(SECTION_PATHS).map(([section, path]) => [path, section]));
 // A section's earlier name, from an old link or bookmark: Live & Videos
 // (/live-stream-management) is Social Media (/social-media) now.
@@ -590,130 +590,6 @@ const PENDING_TRIVIA_QUESTIONS = [
   { question: 'What language was most of the Old Testament written in?', options: ['Greek', 'Latin', 'Hebrew', 'Aramaic'], correct: 2, explanation: 'The Old Testament was primarily written in Hebrew, with some portions in Aramaic.' },
   { question: 'Who walked on water with Jesus?', options: ['John', 'James', 'Peter', 'Andrew'], correct: 2, explanation: 'Peter walked on water toward Jesus, but began to sink when he took his eyes off Jesus (Matthew 14:29-30)!' },
 ];
-
-// Bible book -> chapter count mapping
-const BIBLE_BOOKS = {
-  'Genesis':50,'Exodus':40,'Leviticus':27,'Numbers':36,'Deuteronomy':34,'Joshua':24,'Judges':21,'Ruth':4,
-  '1 Samuel':31,'2 Samuel':24,'1 Kings':22,'2 Kings':25,'1 Chronicles':29,'2 Chronicles':36,'Ezra':10,
-  'Nehemiah':13,'Esther':10,'Job':42,'Psalms':150,'Proverbs':31,'Ecclesiastes':12,'Song of Solomon':8,
-  'Isaiah':66,'Jeremiah':52,'Lamentations':5,'Ezekiel':48,'Daniel':12,'Hosea':14,'Joel':3,'Amos':9,
-  'Obadiah':1,'Jonah':4,'Micah':7,'Nahum':3,'Habakkuk':3,'Zephaniah':3,'Haggai':2,'Zechariah':14,'Malachi':4,
-  'Matthew':28,'Mark':16,'Luke':24,'John':21,'Acts':28,'Romans':16,'1 Corinthians':16,'2 Corinthians':13,
-  'Galatians':6,'Ephesians':6,'Philippians':4,'Colossians':4,'1 Thessalonians':5,'2 Thessalonians':3,
-  '1 Timothy':6,'2 Timothy':4,'Titus':3,'Philemon':1,'Hebrews':13,'James':5,'1 Peter':5,'2 Peter':3,
-  '1 John':5,'2 John':1,'3 John':1,'Jude':1,'Revelation':22,
-};
-
-const OLD_TESTAMENT_BOOKS = [
-  'Genesis','Exodus','Leviticus','Numbers','Deuteronomy','Joshua','Judges','Ruth',
-  '1 Samuel','2 Samuel','1 Kings','2 Kings','1 Chronicles','2 Chronicles','Ezra',
-  'Nehemiah','Esther','Job','Psalms','Proverbs','Ecclesiastes','Song of Solomon',
-  'Isaiah','Jeremiah','Lamentations','Ezekiel','Daniel','Hosea','Joel','Amos',
-  'Obadiah','Jonah','Micah','Nahum','Habakkuk','Zephaniah','Haggai','Zechariah','Malachi',
-];
-
-const NEW_TESTAMENT_BOOKS = [
-  'Matthew','Mark','Luke','John','Acts','Romans','1 Corinthians','2 Corinthians',
-  'Galatians','Ephesians','Philippians','Colossians','1 Thessalonians','2 Thessalonians',
-  '1 Timothy','2 Timothy','Titus','Philemon','Hebrews','James','1 Peter','2 Peter',
-  '1 John','2 John','3 John','Jude','Revelation',
-];
-
-// Verse count per chapter for each book (accurate per KJV canon)
-const VERSES_PER_CHAPTER = {
-  'Genesis':[31,25,24,26,32,22,24,22,29,32,32,20,18,24,21,16,27,33,38,18,34,24,20,67,34,35,46,22,35,43,55,32,20,31,29,43,36,30,23,23,57,38,34,34,28,34,31,22,33,26],
-  'Exodus':[22,25,22,31,23,30,25,32,35,29,10,51,22,31,27,36,16,27,25,26,36,31,33,18,40,37,21,43,46,38,18,35,23,35,35,38,29,31,43,38],
-  'Leviticus':[17,16,17,35,19,30,38,36,24,20,47,8,59,57,33,34,16,30,37,27,24,33,44,23,55,46,34],
-  'Numbers':[54,34,51,49,31,27,89,26,23,36,35,16,33,45,41,50,13,32,22,29,35,41,30,25,18,65,23,31,40,16,54,42,56,29,34,13],
-  'Deuteronomy':[46,37,29,49,33,25,26,20,29,22,32,32,18,29,23,22,20,22,21,20,23,30,25,22,19,19,26,68,29,20,30,52,29,12],
-  'Joshua':[18,24,17,24,15,27,26,35,27,43,23,24,33,15,63,10,18,28,51,9,45,34,16,33],
-  'Judges':[36,23,31,24,31,40,25,35,57,18,40,15,25,20,20,31,13,31,30,48,25],
-  'Ruth':[22,23,18,22],
-  '1 Samuel':[28,36,21,22,12,21,17,22,27,27,15,25,23,52,35,23,58,30,24,43,15,23,28,18,34,40,44,13,22],
-  '2 Samuel':[27,32,39,12,25,23,29,18,13,19,27,31,39,33,37,23,29,33,43,26,22,51,39,25],
-  '1 Kings':[53,46,28,34,18,38,51,66,28,29,43,33,34,31,34,34,24,46,21,43,29,53],
-  '2 Kings':[18,25,27,44,27,33,20,29,37,36,21,21,25,29,38,20,41,37,37,21,26,20,37,20,30],
-  '1 Chronicles':[54,55,24,43,26,81,40,40,44,14,47,40,14,17,29,43,27,17,19,8,30,19,32,31,31,32,34,21,30],
-  '2 Chronicles':[17,18,17,22,14,42,22,18,31,19,23,16,22,15,19,14,19,34,11,37,20,12,21,27,28,23,9,27,36,27,21,33,25,33,27,23],
-  'Ezra':[11,70,13,24,17,22,28,36,15,44],
-  'Nehemiah':[11,20,32,23,19,19,73,18,38,39,36,47,31],
-  'Esther':[22,23,15,17,14,14,10,17,32,3],
-  'Job':[22,13,26,21,27,30,21,22,35,22,20,25,28,22,35,22,16,21,29,29,34,30,17,25,6,14,23,28,25,31,40,22,33,37,16,33,24,41,30,24,34,17],
-  'Psalms':[6,12,8,8,12,10,17,9,20,18,7,8,6,7,5,11,15,50,14,9,13,31,6,10,22,12,14,9,11,12,24,11,22,22,28,12,40,22,13,17,13,11,5,26,17,11,9,14,20,23,19,9,6,7,23,13,11,11,17,12,8,12,11,10,13,20,7,35,36,5,24,20,28,23,10,12,20,72,13,19,16,8,18,12,13,17,7,18,52,17,16,15,5,23,11,13,12,9,9,5,8,28,22,35,45,48,43,13,31,7,10,10,9,8,18,19,2,29,176,7,8,9,4,8,5,6,5,6,8,8,3,18,3,3,21,26,9,8,24,13,10,7,12,15,21,10,20,14,9,6],
-  'Proverbs':[33,22,35,27,23,35,27,36,18,32,31,28,25,35,33,33,28,24,29,30,31],
-  'Ecclesiastes':[18,26,22,16,20,12,29,17,18,20,10,14],
-  'Song of Solomon':[17,17,11,16,16,13,13,14],
-  'Isaiah':[31,22,26,6,30,13,25,22,21,34,16,6,22,32,9,14,14,7,25,6,17,25,18,23,12,21,13,29,24,33,9,20,24,17,10,22,38,22,8,31,29,25,28,28,25,13,15,22,26,11,23,15,12,17,13,12,21,14,21,22,11,12,19,12,25,24],
-  'Jeremiah':[19,37,25,31,31,30,34,22,26,25,23,17,27,22,21,21,27,23,15,18,14,30,40,10,38,24,22,17,32,24,40,44,26,22,19,32,21,28,18,16,18,22,13,30,5,28,7,47,39,46,64,34],
-  'Lamentations':[22,22,66,22,22],
-  'Ezekiel':[28,10,27,17,17,14,27,18,11,22,25,28,23,23,8,63,24,32,14,49,32,31,49,27,17,21,36,26,21,26,18,32,33,31,15,38,28,23,29,49,26,20,27,31,25,24,23,35],
-  'Daniel':[21,49,30,37,31,28,28,27,27,21,45,13],
-  'Hosea':[11,23,5,19,15,11,16,14,17,15,12,14,16,9],
-  'Joel':[20,32,21],
-  'Amos':[15,16,15,13,27,14,17,14,15],
-  'Obadiah':[21],
-  'Jonah':[17,10,10,11],
-  'Micah':[16,13,12,13,15,16,20],
-  'Nahum':[15,13,19],
-  'Habakkuk':[17,20,19],
-  'Zephaniah':[18,15,20],
-  'Haggai':[15,23],
-  'Zechariah':[21,13,10,14,11,15,14,23,17,12,17,14,9,21],
-  'Malachi':[14,17,18,6],
-  'Matthew':[25,23,17,25,48,34,29,34,38,42,30,50,58,36,39,28,27,35,30,34,46,46,39,51,46,75,66,20],
-  'Mark':[45,28,35,41,43,56,37,38,50,52,33,44,37,72,47,20],
-  'Luke':[80,52,38,44,39,49,50,56,62,42,54,59,35,35,32,31,37,43,48,47,38,71,56,53],
-  'John':[51,25,36,54,47,71,53,59,41,42,57,50,38,31,27,33,26,40,42,31,25],
-  'Acts':[26,47,26,37,42,15,60,40,43,48,30,25,52,28,41,40,34,28,41,38,40,30,35,27,27,32,44,31],
-  'Romans':[32,29,31,25,21,23,25,39,33,21,36,21,14,23,33,27],
-  '1 Corinthians':[31,16,23,21,13,20,40,13,27,33,34,31,13,40,58,10],
-  '2 Corinthians':[24,17,18,18,21,18,16,24,15,18,33,21,14],
-  'Galatians':[24,21,29,31,26,18],
-  'Ephesians':[23,22,21,32,33,24],
-  'Philippians':[30,30,21,23],
-  'Colossians':[29,23,25,18],
-  '1 Thessalonians':[10,20,13,18,28],
-  '2 Thessalonians':[12,17,18],
-  '1 Timothy':[20,15,16,16,25,21],
-  '2 Timothy':[18,26,17,22],
-  'Titus':[16,15,15],
-  'Philemon':[25],
-  'Hebrews':[14,18,19,16,14,20,28,13,28,39,40,29,25],
-  'James':[27,26,18,17,20],
-  '1 Peter':[25,25,22,19,14],
-  '2 Peter':[21,22,18],
-  '1 John':[10,29,24,21,21],
-  '2 John':[13],
-  '3 John':[14],
-  'Jude':[25],
-  'Revelation':[20,29,22,11,14,17,17,13,21,11,19,17,18,20,8,21,18,24,21,15,27,21],
-};
-
-// Simple markdown renderer for Bible answers
-function renderMarkdown(text) {
-  if (!text) return null;
-  const lines = text.split('\n');
-  const elements = [];
-  let key = 0;
-  for (let line of lines) {
-    // Bold: **text**
-    let processed = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    // Italic: *text*
-    processed = processed.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>');
-    if (line.startsWith('### ')) {
-      elements.push(<h4 key={key++} className="bible-ans-heading" dangerouslySetInnerHTML={{ __html: processed.slice(4) }} />);
-    } else if (line.startsWith('## ')) {
-      elements.push(<h3 key={key++} className="bible-ans-heading" dangerouslySetInnerHTML={{ __html: processed.slice(3) }} />);
-    } else if (/^\d+\.\s/.test(line)) {
-      elements.push(<div key={key++} className="bible-ans-list-item" dangerouslySetInnerHTML={{ __html: processed }} />);
-    } else if (line.trim() === '') {
-      elements.push(<div key={key++} style={{ height: 8 }} />);
-    } else {
-      elements.push(<p key={key++} className="bible-ans-para" dangerouslySetInnerHTML={{ __html: processed }} />);
-    }
-  }
-  return elements;
-}
 
 const PASTORS = [
   { name: 'Dr. Weldon Pior', title: 'Senior Pastor', photo: '/assets/dr-weldon-pior.png' },
@@ -1458,7 +1334,6 @@ export default function DashboardPage() {
 
   // Bible verse
   const [dailyVerse, setDailyVerse] = useState({ verse: 'Loading verse of the day...', reference: 'Loading...', explanation: '' });
-  const [bibleVersion, setBibleVersion] = useState('NIV');
 
   // Schedules
   const [scheduleData, setScheduleData] = useState([]);
@@ -1574,18 +1449,6 @@ export default function DashboardPage() {
   const [lifeVerseRef, setLifeVerseRef] = useState('');
   const [lifeVerseVersion, setLifeVerseVersion] = useState('NIV');
   const [lifeVerseLoading, setLifeVerseLoading] = useState(false);
-
-  // Bible Reader
-  const [bibleBook, setBibleBook] = useState('Genesis');
-  const [bibleChapter, setBibleChapter] = useState(1);
-  const [bibleVerse, setBibleVerse] = useState('');
-  const [bibleText, setBibleText] = useState('');
-  const [bibleQuestion, setBibleQuestion] = useState('');
-  const [bibleAnswer, setBibleAnswer] = useState('');
-  const [highlightPopup, setHighlightPopup] = useState({ visible: false, x: 0, y: 0, text: '' });
-  const [directScripture, setDirectScripture] = useState('');
-  const [answerCopied, setAnswerCopied] = useState(false);
-  const bibleTextRef = useRef(null);
 
   // Daily Quote
   const [dailyQuote, setDailyQuote] = useState({ quote: 'Loading...', author: '' });
@@ -1785,7 +1648,6 @@ export default function DashboardPage() {
   // member who does not already hold a slot - one they hold answers it.
   const [memberRepJoining, setMemberRepJoining] = useState(true);
   const [memberDupNames, setMemberDupNames] = useState([]);         // names already registered for this event (lower-cased)
-  const [openGroupQr, setOpenGroupQr] = useState({});               // which attendee's QR is open on a group receipt
   // "Pay Now" modal — for registrations that were free at signup but now require payment
   const [payNowModal, setPayNowModal] = useState(null); // { reg, event }
   const [payNowForm, setPayNowForm] = useState({ paymentMethod: '', paymentReference: '' });
@@ -2217,6 +2079,11 @@ export default function DashboardPage() {
   const initialEventFormRef = useRef(null); // snapshot taken when the editor opens, for the dirty-check
   const [showEventLeaveConfirm, setShowEventLeaveConfirm] = useState(false); // Save Draft / Discard / Keep Editing
   const [eventFieldErrors, setEventFieldErrors] = useState({}); // { title, description, image, eventDate } -> true when invalid
+  // Create / Edit Event: steps the admin has tried to leave (their errors
+  // show), steps opened (the rail ticks them), and Joy's work on the form.
+  const [eventTried, setEventTried] = useState([]);
+  const [eventVisited, setEventVisited] = useState([0]);
+  const [evtJoy, setEvtJoy] = useState(EMPTY_EVT_JOY);
   // User-Created Events (enabled by admin)
   const [userEvents, setUserEvents] = useState([]);
   const [userEventForm, setUserEventForm] = useState({ title: '', description: '', eventType: 'Event', eventDate: '', endDate: '', location: '' });
@@ -2358,6 +2225,11 @@ export default function DashboardPage() {
   // Message button), and the number on the sidebar's Chat item.
   const [chatIntent, setChatIntent] = useState(null);
   const [chatBadge, setChatBadge] = useState(0);
+  // Dashboard > Live (components/live/LivePage): is a service live now (the
+  // red LIVE on its sidebar item)?
+  const [liveNow, setLiveNow] = useState(false);
+  // Dashboard > Joy AI: questions Joy couldn't answer, waiting (its sidebar number).
+  const [joyOpenQs, setJoyOpenQs] = useState(0);
 
   // ============================================
   // RFID CARD READER
@@ -3099,10 +2971,6 @@ export default function DashboardPage() {
       document.documentElement.classList.add('dark-mode');
     }
 
-    // Load saved Bible version preference
-    const savedVersion = localStorage.getItem('bibleVersionPref');
-    if (savedVersion) setBibleVersion(savedVersion);
-
     // Load saved life verse version preference
     const savedLifeVerseVer = localStorage.getItem('lifeVerseVersionPref');
     if (savedLifeVerseVer) setLifeVerseVersion(savedLifeVerseVer);
@@ -3354,6 +3222,7 @@ export default function DashboardPage() {
     if (!data.exists) {
       // Account was deleted by admin
       setAccountDeleted(true);
+      sessionStorage.removeItem(`sh-joy:convo:${userData.id}`);
       sessionStorage.removeItem('userData');
       localStorage.removeItem('userData');
       return;
@@ -3528,7 +3397,8 @@ export default function DashboardPage() {
   const showSection = (sectionId) => {
     const isGuestRole = userRole === 'Guest';
     // Giving needs no verified account (the public pages never asked for one).
-    if (!isVerified && !isGuestRole && sectionId !== 'home' && sectionId !== 'give') {
+    // Neither does Live: the public service pages only ask for an account.
+    if (!isVerified && !isGuestRole && sectionId !== 'home' && sectionId !== 'give' && sectionId !== 'live') {
       showToast('🔒 Please wait for account verification to access this feature', 'warning');
       return;
     }
@@ -4503,6 +4373,23 @@ export default function DashboardPage() {
     const json = await res.json().catch(() => ({}));
     if (json.success) setChatBadge(json.data.total || 0);
   }, POLL_MS.chatSummary, { enabled: !!userData?.id });
+
+  // The red LIVE on the sidebar's Live item: is a Sunday Service live now?
+  // A CDN-cached read; the Live page tells it at once when it knows sooner.
+  useSmartPoll(async () => {
+    const res = await fetch('/api/live-streams/public');
+    if (!res.ok) throw new Error('live');
+    const list = await res.json().catch(() => []);
+    setLiveNow(Array.isArray(list) && list.length > 0);
+  }, POLL_MS.liveBadge, { enabled: !!userData?.id });
+
+  // The number on Joy AI in the sidebar, for an Admin or the Super Admin.
+  const canTeachJoy = canGoTo('joy-ai');
+  useSmartPoll(async () => {
+    const res = await fetch(`/api/joy/unanswered?actorId=${encodeURIComponent(userData.id)}&count=1`, { cache: 'no-store' });
+    const json = await res.json().catch(() => ({}));
+    if (json.success) setJoyOpenQs(json.data?.open || 0);
+  }, POLL_MS.joyUnanswered, { enabled: !!userData?.id && canTeachJoy });
 
   // The latest loadAttendance, for callbacks that outlive a render (the RFID scan).
   const loadAttendanceRef = useRef(null);
@@ -6051,9 +5938,13 @@ export default function DashboardPage() {
     setEventGcashQrFile(null);
     setEventFieldErrors({});
     setEventMerchItems([]);
+    setEventTried([]);
+    setEventVisited([0]);
+    setEvtJoy(EMPTY_EVT_JOY);
   };
 
-  const EVENT_STEPS = ['Basic Info & Visibility', 'Schedule & Location', 'Registration', 'Pricing & Payment', 'Merchandise'];
+  // Basics, When & where, Registration, Pricing, Merchandise, Review (lib/eventChecks).
+  const EVENT_STEPS = EVENT_STEP_META.map((st) => st.title);
   const EVENT_AUDIENCE_ROLES = [ROLES.GUEST, ROLES.CHURCH_MEMBER, ROLES.MINISTRY_MEMBER, ROLES.PASTOR];
 
   // "1 day 3 hours", "45 mins", etc. — shown next to the schedule fields once both ends are set.
@@ -6319,41 +6210,235 @@ export default function DashboardPage() {
       .reduce((sum, a) => sum + addonFeeFor({ fee: a.fee, tierFees: a.tierFees }, dearest), 0);
   };
 
+  // ---- Create / Edit Event: one set of rules (lib/eventChecks) ----
+  // Checked live as the form changes. A step's errors show once the admin has
+  // tried to leave it (Next, or jumping ahead in the steps) or to publish;
+  // warnings show as soon as there is something to warn about.
+  const evtLive = useMemo(() => eventChecks({
+    form: eventForm,
+    hasImage: !!(eventImagePreview || eventImageFile || editingEvent?.image_url),
+    merch: eventMerchItems,
+    events,
+    editingId: editingEvent?.id || null,
+    now: new Date(),
+  }), [eventForm, eventImagePreview, eventImageFile, editingEvent, eventMerchItems, events]);
+  const evtShown = (k) => eventTried.includes(eventStepOf(k)) || !!eventFieldErrors[k];
+  const evtBad = (k) => !!(evtLive[k] && evtLive[k].e && evtShown(k));
+  const applyEventFix = (k) => {
+    const fix = evtLive[k] && evtLive[k].fix;
+    if (!fix) return;
+    setEventForm((f) => {
+      const next = { ...f, ...(fix.patch || {}) };
+      return fix.sessions ? withEventSessions(next, fix.sessions) : next;
+    });
+  };
+  // The line under a field: its error once shown, or its warning (with a
+  // one-tap fix when there is one). Empty fields only warn once tried.
+  const evtMsg = (k) => {
+    const v = evtLive[k];
+    if (!v) return null;
+    if (v.e) return evtShown(k) ? <p className="evx-msg e" role="alert"><i className="fas fa-circle-exclamation"></i><span>{v.e}</span></p> : null;
+    if ((k === 'loc_province' || k === 'refundPolicy') && !eventTried.includes(eventStepOf(k))) return null;
+    return (
+      <p className="evx-msg w">
+        <i className="fas fa-triangle-exclamation"></i>
+        <span>{v.w}{v.fix && <> <button type="button" className="evx-fix" onClick={() => applyEventFix(k)}>{v.fix.label}</button></>}</span>
+      </p>
+    );
+  };
+
   const validateEventStep = (step) => {
-    const errors = {};
-    if (step === 0) {
-      if (!eventForm.title.trim()) errors.title = true;
-      if (!eventForm.description || !eventForm.description.trim()) errors.description = true;
-      if (!eventImageFile && !eventImagePreview && !editingEvent?.image_url) errors.image = true;
-    }
-    if (step === 1 && !eventForm.eventDate) errors.eventDate = true;
-    // Every session needs a finish, or the schedule reads as a single time.
-    if (step === 1 && (eventForm.sessions || []).some((s) => s.startDate && (!s.endDate || !s.endTime))) {
-      errors.sessionEnd = true;
-    }
-    // `min` on the input only constrains the native picker - a typed value can
-    // still land before the start, which would store a negative-length event.
-    if (step === 1 && eventForm.eventDate && eventForm.endDate
-        && new Date(eventForm.endDate).getTime() < new Date(eventForm.eventDate).getTime()) {
-      errors.endDate = true;
-    }
-    if (step === 2 && eventForm.registrationRequired) {
-      if (!eventForm.maxParticipants) errors.maxParticipants = true;
-      if (!eventForm.registrationStartDate) errors.registrationStartDate = true;
-      if (!eventForm.registrationDeadline) errors.registrationDeadline = true;
-    }
-    setEventFieldErrors(errors);
-    if (Object.keys(errors).length > 0) {
-      showToast('Please complete the required fields highlighted in red', 'danger');
+    setEventTried((t) => (t.includes(step) ? t : [...t, step]));
+    const errs = checksForStep(evtLive, step).filter(([, v]) => v.e);
+    setEventFieldErrors(Object.fromEntries(errs.map(([k]) => [k, true])));
+    if (errs.length) {
+      setTimeout(() => document.querySelector('.evx-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
       return false;
     }
     return true;
   };
 
+  // Next checks the step it leaves. Jumping ahead in the steps is allowed (what
+  // was typed is never lost) and marks the step left as tried, so its problems
+  // show in the steps and in Review.
   const goToEventStep = (step) => {
-    if (step > eventStep && !validateEventStep(eventStep)) return;
-    setEventStep(Math.max(0, Math.min(EVENT_STEPS.length - 1, step)));
+    const to = Math.max(0, Math.min(EVENT_STEPS.length - 1, step));
+    if (to === eventStep + 1 && !validateEventStep(eventStep)) return;
+    if (to > eventStep) setEventTried((t) => (t.includes(eventStep) ? t : [...t, eventStep]));
+    setEventVisited((v) => (v.includes(to) ? v : [...v, to]));
+    setEventStep(to);
+    setTimeout(() => {
+      const el = document.querySelector('.evx-main');
+      if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 30);
   };
+  const gotoEventField = (k) => {
+    const st = eventStepOf(k);
+    if (st !== eventStep) { setEventVisited((v) => (v.includes(st) ? v : [...v, st])); setEventStep(st); }
+    setTimeout(() => {
+      const el = document.querySelector(`[data-evk="${k}"]`) || document.querySelector('.evx-main');
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const input = el.querySelector && el.querySelector('input:not([type="checkbox"]):not([type="file"]), textarea, select');
+      if (input) input.focus({ preventScroll: true });
+    }, 80);
+  };
+  const publishFromReview = () => {
+    setEventTried([0, 1, 2, 3, 4]);
+    const n = errorCount(evtLive);
+    if (n) { showToast(`Fix ${n} thing${n === 1 ? '' : 's'} first. Joy listed ${n === 1 ? 'it' : 'them'} above.`, 'danger'); return; }
+    handleEventSubmit();
+  };
+
+  // ---- Joy in Create Event (lib/eventJoy, /api/events/joy-draft) ----
+  // A field Joy filled keeps a dashed gold edge, with Keep and Undo, while it
+  // still holds what she put there; typing over it ends that by itself.
+  const evtStats = useMemo(() => eventStats(events, new Date()), [events]);
+  const joyCtx = () => ({ kind: evtJoy.kind || kindOfText(`${eventForm.title} ${eventForm.description}`).key, group: evtJoy.group, ages: evtJoy.ages });
+  const joyMarksAfter = (marks, patch) => {
+    const next = { ...marks };
+    Object.keys(patch).forEach((field) => {
+      const g = joyGroupOf(field);
+      const m = next[g] ? { prev: { ...next[g].prev }, val: { ...next[g].val } } : { prev: {}, val: {} };
+      if (!(field in m.prev)) m.prev[field] = eventForm[field];
+      m.val[field] = patch[field];
+      next[g] = m;
+    });
+    return next;
+  };
+  const joyApply = (patch) => {
+    setEvtJoy((j) => ({ ...j, marks: joyMarksAfter(j.marks, patch) }));
+    setEventForm((f) => {
+      const next = { ...f, ...patch };
+      return patch.sessions ? withEventSessions(next, patch.sessions) : next;
+    });
+  };
+  const joyActive = (g) => {
+    const m = evtJoy.marks[g];
+    if (!m) return false;
+    if (g === 'image') return !!m.val.preview && eventImagePreview === m.val.preview;
+    if (g === 'merch') return JSON.stringify(eventMerchItems.map((x) => x.name)) === JSON.stringify(m.val.names);
+    return Object.keys(m.val).every((f) => JSON.stringify(eventForm[f]) === JSON.stringify(m.val[f]));
+  };
+  const joyKeep = (g) => setEvtJoy((j) => { const marks = { ...j.marks }; delete marks[g]; return { ...j, marks }; });
+  const joyUndo = (g) => {
+    const m = evtJoy.marks[g];
+    if (!m) return;
+    if (g === 'image') { setEventImageFile(m.prev.file || null); setEventImagePreview(m.prev.preview || ''); }
+    else if (g === 'merch') setEventMerchItems(m.prev.items || []);
+    else {
+      setEventForm((f) => {
+        const next = { ...f, ...m.prev };
+        return 'sessions' in m.prev ? withEventSessions(next, m.prev.sessions) : next;
+      });
+    }
+    joyKeep(g);
+  };
+  const joyCls = (g) => (joyActive(g) ? ' evx-joy' : '');
+  const joyMark = (g) => <JoyMark k={g} active={joyActive(g)} onKeep={joyKeep} onUndo={joyUndo} />;
+  const joyStepCounts = Object.keys(evtJoy.marks).filter(joyActive).reduce((c, g) => {
+    const st = JOY_GROUP_STEP[g]; if (st != null) c[st] = (c[st] || 0) + 1; return c;
+  }, {});
+  const joyPoster = async (form, kind) => {
+    const file = await makeEventPoster(form, kind, siteBrand?.church || '');
+    const url = URL.createObjectURL(file);
+    setEvtJoy((j) => ({
+      ...j,
+      marks: { ...j.marks, image: { prev: j.marks.image ? j.marks.image.prev : { file: eventImageFile, preview: eventImagePreview }, val: { preview: url } } },
+    }));
+    setEventImageFile(file);
+    setEventImagePreview(url);
+  };
+  const joyAddMerch = (names) => {
+    const items = names.map((n, i) => ({ id: `merch-joy-${Date.now()}-${i}`, name: n, file: null, previewUrl: '', existingImageUrl: '' }));
+    const next = [...eventMerchItems, ...items];
+    setEvtJoy((j) => ({
+      ...j,
+      marks: { ...j.marks, merch: { prev: { items: j.marks.merch ? j.marks.merch.prev.items : eventMerchItems }, val: { names: next.map((x) => x.name) } } },
+    }));
+    setEventMerchItems(next);
+  };
+  // One line in, every step filled. The AI reads the line and writes the
+  // words; the dates, seats, registration window and prices are worked out
+  // here (lib/eventJoy) and checked by the same rules as anything typed. With
+  // the AI off or failing, Joy still drafts from the words alone.
+  const joyDraftEvent = async (text) => {
+    const now = new Date();
+    let idea = parseIdea(text, now, events);
+    let titles = []; let description = ''; let ai = false;
+    try {
+      const res = await fetch('/api/events/joy-draft', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actorId: userData?.id, mode: 'draft', text, today: isoDay(now), venues: evtStats.venues.map((v) => v.venue) }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (j.success && j.data) {
+        ai = true;
+        const got = Object.fromEntries(Object.entries(j.data.idea || {}).filter(([, v]) => v != null && v !== '' && v !== false));
+        idea = { ...idea, ...got, guessedDate: got.startDate ? false : idea.guessedDate };
+        titles = j.data.titles || [];
+        description = j.data.description || '';
+      }
+    } catch { /* Joy drafts from the words alone */ }
+    const d = draftFromIdea(idea, { now, stats: evtStats, events });
+    const title = titles[0] || titleIdeas({ kind: d.kind, group: d.group, startDate: d.patch.sessions[0].startDate, text }, now)[0];
+    const patch = { ...d.patch, title };
+    const formAfter = withEventSessions({ ...eventForm, ...patch }, patch.sessions);
+    patch.description = description || describeEvent(formAfter, d);
+    const before = { form: eventForm, file: eventImageFile, preview: eventImagePreview, merch: eventMerchItems, marks: evtJoy.marks };
+    joyApply(patch);
+    let count = Object.keys(patch).filter((k) => k !== 'hasFee' && k !== 'registrationRequired').length;
+    if (d.merch.length && !eventMerchItems.some((m) => String(m.name || '').trim())) { joyAddMerch(d.merch); count += 1; }
+    if ((!eventImageFile && !eventImagePreview && !editingEvent?.image_url) || evtJoy.marks.image) {
+      try { await joyPoster({ ...formAfter, description: patch.description }, d.kind); count += 1; } catch { /* the poster is optional */ }
+    }
+    setEvtJoy((j) => ({ ...j, kind: d.kind, group: d.group, ages: d.ages, aiTitles: titles, result: { count, notes: d.notes, ai }, undo: j.undo || before }));
+  };
+  const joyUndoAll = () => {
+    const u = evtJoy.undo;
+    if (!u) return;
+    setEventForm(u.form); setEventImageFile(u.file); setEventImagePreview(u.preview); setEventMerchItems(u.merch);
+    setEvtJoy((j) => ({ ...j, marks: u.marks, result: null, undo: null, aiTitles: [] }));
+  };
+  const joyOptions = (k) => suggestionsFor(k, eventForm, { stats: evtStats, ...joyCtx(), aiTitles: evtJoy.aiTitles });
+  const joyPick = async (k, o) => {
+    if (o.patch) joyApply(o.patch);
+    else if (o.sessions) joyApply({ sessions: o.sessions });
+    else if (o.merch) joyAddMerch([o.merch]);
+    else if (o.poster) {
+      setEvtJoy((j) => ({ ...j, busy: k }));
+      try { await joyPoster(eventForm, joyCtx().kind); } catch (err) { showToast(err.message, 'danger'); }
+    } else if (o.ai) {
+      setEvtJoy((j) => ({ ...j, busy: k }));
+      const ctx = joyCtx();
+      const base = String(eventForm.description || '').trim() || describeEvent(eventForm, ctx);
+      const local = o.ai === 'write' ? describeEvent(eventForm, ctx) : o.ai === 'warmer' ? warmerText(base) : o.ai === 'shorter' ? shorterText(base) : withTagalog(base);
+      let text = '';
+      try {
+        const res = await fetch('/api/events/joy-draft', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            actorId: userData?.id, mode: 'rewrite', style: o.ai, text: eventForm.description,
+            facts: {
+              Name: eventForm.title, When: formWhenText(eventForm),
+              Where: [eventForm.location, eventForm.loc_city].filter(Boolean).join(', '),
+              Seats: eventForm.registrationRequired ? eventForm.maxParticipants : 'no sign-up needed',
+              Fee: formFeeText(eventForm),
+              'Register by': eventForm.registrationDeadline ? shortDay(wallDate(eventForm.registrationDeadline)) : '',
+            },
+          }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (j.success) text = j.data.description;
+      } catch { /* the words without the AI */ }
+      joyApply({ description: text || local });
+    }
+    setEvtJoy((j) => ({ ...j, open: null, busy: null }));
+  };
+  const joySugBtn = (k) => <JoySuggestBtn k={k} open={evtJoy.open} onToggle={(v) => setEvtJoy((j) => ({ ...j, open: v }))} />;
+  const joySugRow = (k) => (evtJoy.open === k
+    ? <JoySuggestRow k={k} open={evtJoy.open} options={joyOptions(k)} onPick={joyPick} busyKey={evtJoy.busy} />
+    : null);
 
   // Open the full-page event editor for creating (evt=null) or editing an event
   const openEventEditor = (evt = null) => {
@@ -6415,6 +6500,9 @@ export default function DashboardPage() {
     })));
     setEventStep(0);
     setEventFieldErrors({});
+    setEventTried([]);
+    setEventVisited(evt ? [0, 1, 2, 3, 4] : [0]);
+    setEvtJoy(EMPTY_EVT_JOY);
     setShowEventForm(true);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -12650,128 +12738,32 @@ Examples:
     return name.split(' ').map(n => n[0]).join('').toUpperCase();
   };
 
-  // BIBLE READER & CHAT (from original)
+  // BIBLE READER (components/bible/BibleReader)
   // ============================================
-  const loadBibleChapter = async (book, chapter, verse, version) => {
-    const b = book || bibleBook;
-    const c = chapter || bibleChapter;
-    const v = verse || bibleVerse;
-    const ver = version || bibleVersion;
-    setBibleText('Loading...');
-    setBibleAnswer('');
-    const verseReq = v ? ` verse ${v}` : '';
-    const versionLabel = BIBLE_VERSIONS.find(bv => bv.value === ver)?.fullName || ver;
-    try {
-      const res = await fetch(AI_CHAT_URL, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ role: 'system', content: `You are a Bible text provider. Provide the full text of the requested Bible chapter or verse. Use the ${versionLabel} translation. Include verse numbers. If the translation is Cebuano, provide the Cebuano version (Ang Pulong Sa Dios or similar). If Tagalog, provide the Tagalog version (Ang Salita ng Dios or similar). Be accurate to the requested translation.` }, { role: 'user', content: `Provide the full text of ${b} chapter ${c}${verseReq} in the ${versionLabel} translation.` }], temperature: 0.1, max_tokens: 4000 }),
-      });
-      const data = await res.json();
-      const content = data?.choices?.[0]?.message?.content;
-      setBibleText(content || 'Error loading chapter. Please try again.');
-    } catch { setBibleText('Error loading chapter. Please try again.'); }
+  // Share > "Share to Community Hub": the verse goes into the Hub's composer,
+  // for the member to add their own words and post - nothing is posted for them.
+  const shareToCommunityHub = (text) => {
+    setNewPostContent(text);
+    showSection('community-hub');
   };
-
-  // Get verse count for a specific book and chapter
-  const getVerseCount = (book, chapter) => {
-    const chapters = VERSES_PER_CHAPTER[book];
-    if (!chapters || chapter < 1 || chapter > chapters.length) return 30; // fallback
-    return chapters[chapter - 1];
-  };
-
-  // Direct scripture lookup: e.g. "Ephesians 6:1" or "1 John 3:16"
-  const loadDirectScripture = () => {
-    if (!directScripture.trim()) return;
-    const match = directScripture.trim().match(/^(\d?\s?[A-Za-z\s]+?)\s+(\d+)(?::(\d+(?:-\d+)?))?$/i);
-    if (!match) { setBibleText('Invalid format. Try: "Ephesians 6:1" or "John 3:16-17"'); return; }
-    const bookName = match[1].trim();
-    const chap = parseInt(match[2]);
-    const verse = match[3] || '';
-    // Find matching book
-    const found = Object.keys(BIBLE_BOOKS).find(b => b.toLowerCase() === bookName.toLowerCase());
-    if (!found) { setBibleText(`Book "${bookName}" not found. Check spelling.`); return; }
-    setBibleBook(found);
-    setBibleChapter(chap);
-    setBibleVerse(verse);
-    loadBibleChapter(found, chap, verse);
-  };
-
-  const askBibleQuestionHandler = async () => {
-    if (!bibleQuestion.trim()) return;
-    setBibleAnswer('Thinking...');
-    setAnswerCopied(false);
-    const versionLabel = BIBLE_VERSIONS.find(bv => bv.value === bibleVersion)?.fullName || bibleVersion;
-    try {
-      const res = await fetch(AI_CHAT_URL, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ role: 'system', content: `Answer questions about ${bibleBook} ${bibleChapter} (${versionLabel} translation). Be biblical and insightful. Use markdown headings (**Context:**, **Meaning:**, **Application:**). Keep it well structured.` }, { role: 'user', content: bibleQuestion }], temperature: 0.7, max_tokens: 1000 }),
-      });
-      const data = await res.json();
-      const content = data?.choices?.[0]?.message?.content;
-      setBibleAnswer(content || 'Error. Please try again.');
-    } catch { setBibleAnswer('Error. Please try again.'); }
-  };
-
-  const copyBibleAnswer = () => {
-    if (!bibleAnswer) return;
-    navigator.clipboard.writeText(bibleAnswer).then(() => {
-      setAnswerCopied(true);
-      setTimeout(() => setAnswerCopied(false), 2000);
-    });
-  };
-
-  // Highlight-to-Ask: detect text selection in Bible text
-  useEffect(() => {
-    const handleSelection = (e) => {
-      // Don't dismiss popup if clicking the Ask button itself
-      if (e.target.closest && e.target.closest('.highlight-ask-btn')) return;
-      const selection = window.getSelection();
-      const selectedText = selection?.toString().trim();
-      if (selectedText && bibleTextRef.current && bibleTextRef.current.contains(selection.anchorNode)) {
-        const range = selection.getRangeAt(0);
-        const rect = range.getBoundingClientRect();
-        const parentRect = bibleTextRef.current.getBoundingClientRect();
-        setHighlightPopup({
-          visible: true,
-          x: rect.left - parentRect.left + rect.width / 2,
-          y: rect.top - parentRect.top - 10,
-          text: selectedText,
-        });
-      } else if (!selectedText) {
-        // Only hide if there's no selection at all
-        setTimeout(() => {
-          const sel = window.getSelection();
-          if (!sel || !sel.toString().trim()) {
-            setHighlightPopup(prev => prev.visible ? { ...prev, visible: false } : prev);
-          }
-        }, 200);
-      }
-    };
-    document.addEventListener('mouseup', handleSelection);
-    document.addEventListener('touchend', handleSelection);
-    return () => {
-      document.removeEventListener('mouseup', handleSelection);
-      document.removeEventListener('touchend', handleSelection);
-    };
-  }, []);
-
-  const askHighlightedText = () => {
-    if (!highlightPopup.text) return;
-    const question = `Explain this scripture: "${highlightPopup.text}"`;
-    setBibleQuestion(question);
-    setHighlightPopup({ visible: false, x: 0, y: 0, text: '' });
-    window.getSelection()?.removeAllRanges();
-    setAnswerCopied(false);
-    setBibleAnswer('Thinking...');
-    const versionLabel = BIBLE_VERSIONS.find(bv => bv.value === bibleVersion)?.fullName || bibleVersion;
-    fetch(AI_CHAT_URL, {
+  // Share > "Set as my life verse": the profile's life verse, as My Profile saves it.
+  const setLifeVerseFromReader = async (ref) => {
+    const res = await fetch('/api/profile/update', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'system', content: `Answer questions about ${bibleBook} ${bibleChapter} (${versionLabel} translation). Be biblical and insightful. Use markdown headings (**Context:**, **Meaning:**, **Application:**). Keep it well structured.` }, { role: 'user', content: question }], temperature: 0.7, max_tokens: 1000 }),
-    }).then(r => r.json()).then(data => {
-      setBibleAnswer(data?.choices?.[0]?.message?.content || 'Error. Please try again.');
-    }).catch(() => setBibleAnswer('Error. Please try again.'));
+      body: JSON.stringify({ email: userData.email, life_verse: ref }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!data.success) throw new Error(data.message || 'Could not save your life verse.');
+    const updated = { ...userData, life_verse: ref };
+    setUserData(updated);
+    setProfileForm((prev) => ({ ...prev, life_verse: ref }));
+    sessionStorage.setItem('userData', JSON.stringify(updated));
+    localStorage.setItem('userData', JSON.stringify(updated));
+    fetchLifeVerse(ref, lifeVerseVersion);
   };
 
+  // DAILY QUOTE
+  // ============================================
   const fetchDailyQuote = async () => {
     try {
       const res = await fetch(AI_CHAT_URL, {
@@ -13319,6 +13311,8 @@ Examples:
   const confirmLogout = () => {
     // Signing back in on this tab is a new visit: open the start dashboard again.
     sessionStorage.removeItem(`dashboardStarted:${userData?.id}`);
+    // Joy's conversation lasts until you sign out (components/joy/JoyGuide).
+    sessionStorage.removeItem(`sh-joy:convo:${userData?.id}`);
     sessionStorage.removeItem('userData'); localStorage.removeItem('userData'); router.replace('/login');
   };
 
@@ -22669,7 +22663,7 @@ ${row('Change', rc.change, 'change')}
     : sidebarMenu;
   const sidebarEntries = buildSidebar(sidebarLayoutKey(userData, userRole), fullMenu);
   // Counts a closed dropdown still shows on its heading.
-  const sidebarBadges = { messages: chatBadge, events: eventsBellCount, 'giving:gifts': givingPending };
+  const sidebarBadges = { messages: chatBadge, events: eventsBellCount, 'giving:gifts': givingPending, 'joy-ai': joyOpenQs };
 
   // Any role the account holds will do (a Pastor who is also a Song Leader
   // still runs the lineup).
@@ -22929,7 +22923,16 @@ ${row('Change', rc.change, 'change')}
       {/* Toast */}
       <Toast toast={toastMessage} onClose={closeToast} />
       {/* Joy, in the corner of every dashboard page (components/joy/JoyGuide). */}
-      {userData?.id && <JoyGuide section={activeSection} viewer={userData} churchName={siteBrand?.church} />}
+      {userData?.id && (
+        <JoyGuide
+          section={activeSection}
+          viewer={userData}
+          churchName={siteBrand?.church}
+          onGo={showSection}
+          canOpen={canGoTo}
+          isLeader={canTeachJoy}
+        />
+      )}
 
       {/* Account Deleted Overlay */}
       {accountDeleted && (
@@ -23188,7 +23191,7 @@ ${row('Change', rc.change, 'change')}
               const isGuestRole = userRole === 'Guest';
               const renderItem = (item) => {
                 // Give is open before verification, like Home (see showSection).
-                const isLocked = !isVerified && !isGuestRole && item.section !== 'home' && item.section !== 'give';
+                const isLocked = !isVerified && !isGuestRole && item.section !== 'home' && item.section !== 'give' && item.section !== 'live';
                 const active = isItemActive(item, activeSection, { give: giveTab, giving: givingTab });
                 // A Guest's extras: a page outside the dashboard (href), or
                 // the Community Hub, shown locked until they are a member.
@@ -23220,8 +23223,14 @@ ${row('Change', rc.change, 'change')}
                     <span className="menu-icon"><i className={item.icon}></i></span>
                     <span className="menu-label">{item.label}</span>
                     {item.memberOnly && <span className="menu-members"><i className="fas fa-lock" aria-hidden="true"></i> Members</span>}
+                    {item.section === 'live' && liveNow && (
+                      <span className="menu-live-pill" title="A service is live now"><span className="lv-dot" aria-hidden="true"></span>LIVE</span>
+                    )}
                     {item.section === 'messages' && unreadCount > 0 && (
                       <span className="notification-badge">{unreadCount}</span>
+                    )}
+                    {item.section === 'joy-ai' && joyOpenQs > 0 && (
+                      <span className="notification-badge" title="Questions Joy couldn't answer">{joyOpenQs > 99 ? '99+' : joyOpenQs}</span>
                     )}
                     {item.id === 'giving:gifts' && givingPending > 0 && (
                       <span className="notification-badge" title="Gifts waiting to be confirmed">{givingPending > 99 ? '99+' : givingPending}</span>
@@ -24353,16 +24362,17 @@ ${row('Change', rc.change, 'change')}
               </div>
             ) : (
               !showEventForm && (
-                <>
-                  <h2 className="section-title" style={{ margin: '0 0 12px' }}>Events</h2>
-                  <div className="evt-tabs">
-                    <button className={`evt-tab ${eventsTab === 'all' ? 'active' : ''}`} onClick={() => setEventsTab('all')}><i className="fas fa-calendar"></i> All Events</button>
-                    <button className={`evt-tab ${eventsTab === 'mine' ? 'active' : ''}`} onClick={() => { setEventsTab('mine'); loadMyRegistrations(); }}>
-                      <i className="fas fa-ticket"></i> My Registrations {myRegistrations.length > 0 && <span className="evt-tab-count">{myRegistrations.length}</span>}
-                      {myRegPaymentDueCount > 0 && <span className="evt-tab-alert" title="Payment now required"><i className="fas fa-bell"></i> {myRegPaymentDueCount}</span>}
-                    </button>
-                  </div>
-                </>
+                <EventsHeader
+                  tab={eventsTab}
+                  onTab={(t) => { setEventsTab(t); if (t === 'mine') loadMyRegistrations(); }}
+                  // Bookings still to come: the tickets a member can use.
+                  ticketCount={myRegCards.filter((c) => {
+                    const ev = (c.kind === 'group' ? c.rows[0] : c.reg)?.event || {};
+                    const end = evtMs(ev.end_date) ?? evtMs(ev.event_date);
+                    return !(end && end < Date.now());
+                  }).length}
+                  payDue={myRegPaymentDueCount}
+                />
               )
             )}
 
@@ -27719,35 +27729,52 @@ ${row('Change', rc.change, 'change')}
             )}
 
             {showEventForm && !eventRegsModal && (
-              <div className="form-card evt-editor-page" style={{ marginBottom: 20, padding: 22, background: 'var(--bg-card)', borderRadius: 14, boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                <div className="evt-editor-head">
-                  <button className="evt-back-btn" onClick={requestCloseEventForm}><i className="fas fa-arrow-left"></i> Back to Events</button>
-                  <h3 style={{ margin: 0 }}>{editingEvent ? 'Edit Event' : 'Create Event'}</h3>
+              <div className="evx-c">
+              <div className="evx">
+                {/* Steps (and, below them, the homepage card) on the left;
+                    components/events/EventEditorParts. */}
+                <div className="evx-left">
+                  <EventStepRail
+                    step={eventStep}
+                    onStep={goToEventStep}
+                    checks={evtLive}
+                    tried={eventTried}
+                    visited={eventVisited}
+                    joyCounts={joyStepCounts}
+                    title={editingEvent ? 'Edit event' : 'New event'}
+                    onBack={requestCloseEventForm}
+                    saving={eventSaving}
+                  />
+                  <div className="evx-side">
+                    <EventPreviewCard form={eventForm} imageUrl={eventImagePreview || editingEvent?.image_url || ''} />
+                    <EventJoyNotes notes={stepNotes(eventStep, eventForm, { stats: evtStats, events, editingId: editingEvent?.id || null })} />
+                  </div>
                 </div>
-                <p style={{ marginTop: -6, marginBottom: 14, fontSize: '0.85rem', opacity: 0.7 }}>
-                  <i className="fas fa-globe"></i> Upcoming events appear in the <strong>News &amp; Upcoming Events</strong> section of the public homepage.
-                </p>
-
-                {/* ---- Stepper indicator ---- */}
-                <div className="evt-stepper">
-                  {EVENT_STEPS.map((label, i) => (
-                    <div key={label} className={`evt-step-item ${i === eventStep ? 'active' : ''} ${i < eventStep ? 'done' : ''}`} onClick={() => goToEventStep(i)}>
-                      <div className="evt-step-dot">{i < eventStep ? <i className="fas fa-check"></i> : i + 1}</div>
-                      <span className="evt-step-label">{label}</span>
-                      {i < EVENT_STEPS.length - 1 && <div className="evt-step-line" />}
-                    </div>
-                  ))}
+              <div className="form-card evt-editor-page evx-main">
+                <div className="evx-head">
+                  <div>
+                    <p className="of">Step {eventStep + 1} of {EVENT_STEPS.length}</p>
+                    <h2>{EVENT_STEP_META[eventStep].title}</h2>
+                    <p>{EVENT_STEP_META[eventStep].sub}</p>
+                  </div>
+                  <span className="evx-where"><i className="fas fa-globe"></i> Upcoming events appear in News &amp; Upcoming Events on the homepage.</span>
                 </div>
+                {eventStep < 5 && eventTried.includes(eventStep) && (
+                  <EventStepBanner items={checksForStep(evtLive, eventStep).filter(([, v]) => v.e)} onGoto={gotoEventField} />
+                )}
 
                 <div className="evt-step-body">
                   {/* ===== Step 1: Basic Info & Visibility ===== */}
+                  {eventStep === 0 && !editingEvent && (
+                    <EventJoyDraft onDraft={joyDraftEvent} onUndo={joyUndoAll} result={evtJoy.result} />
+                  )}
                   {eventStep === 0 && (
                     <div className="evt-step-panel evt-basic-split">
                       {/* LEFT: poster, shown at the true 1080x1380 upload ratio */}
                       <div className="evt-basic-poster">
-                        <div className="form-group">
-                          <label>Picture *</label>
-                          <div className={`evt-picture-preview ${eventFieldErrors.image ? 'evt-field-error' : ''}`}>
+                        <div className={`form-group${joyCls('image')}`} data-evk="image">
+                          <div className="evx-lab"><label>Picture *</label>{joySugBtn('image')}</div>
+                          <div className={`evt-picture-preview ${evtBad('image') ? 'evt-field-error' : ''}`}>
                             {(eventImagePreview || editingEvent?.image_url)
                               ? <img src={eventImagePreview || editingEvent?.image_url} alt="Event poster preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                               : <div className="evt-picture-empty"><i className="fas fa-image"></i><span>1080 &times; 1380</span></div>}
@@ -27762,32 +27789,32 @@ ${row('Change', rc.change, 'change')}
                             )}
                           </div>
                           <div className="evt-picture-hint">JPG/PNG, up to 5MB. Recommended 1080&times;1380.</div>
-                          {eventFieldErrors.image && <div className="evt-field-error-msg">A picture is required.</div>}
+                          {joySugRow('image')}{evtMsg('image')}{joyMark('image')}
                         </div>
                       </div>
 
                       {/* RIGHT: details */}
                       <div className="evt-basic-fields">
-                        <div className="form-group">
-                          <label>Title *</label>
+                        <div className={`form-group${joyCls('title')}`} data-evk="title">
+                          <div className="evx-lab"><label>Title *</label>{joySugBtn('title')}</div>
                           <input
-                            className={`form-control ${eventFieldErrors.title ? 'evt-field-error' : ''}`}
+                            className={`form-control ${evtBad('title') ? 'evt-field-error' : ''}`}
                             style={{ padding: '10px 15px' }}
                             value={eventForm.title}
                             onChange={(e) => { setEventForm({ ...eventForm, title: e.target.value }); if (eventFieldErrors.title) setEventFieldErrors((er) => ({ ...er, title: false })); }}
                           />
-                          {eventFieldErrors.title && <div className="evt-field-error-msg">Title is required.</div>}
+                          {joySugRow('title')}{evtMsg('title')}{joyMark('title')}
                         </div>
-                        <div className="form-group">
-                          <label>Description *</label>
+                        <div className={`form-group${joyCls('description')}`} data-evk="description">
+                          <div className="evx-lab"><label>Description *</label>{joySugBtn('description')}</div>
                           <textarea
-                            className={`form-control ${eventFieldErrors.description ? 'evt-field-error' : ''}`}
+                            className={`form-control ${evtBad('description') ? 'evt-field-error' : ''}`}
                             style={{ padding: '10px 15px' }}
                             rows={6}
                             value={eventForm.description}
                             onChange={(e) => { setEventForm({ ...eventForm, description: e.target.value }); if (eventFieldErrors.description) setEventFieldErrors((er) => ({ ...er, description: false })); }}
                           />
-                          {eventFieldErrors.description && <div className="evt-field-error-msg">Description is required.</div>}
+                          {joySugRow('description')}{evtMsg('description')}{joyMark('description')}
                         </div>
 
                         <div className="evt-basic-divider"></div>
@@ -27823,6 +27850,7 @@ ${row('Change', rc.change, 'change')}
                             {eventForm.allowedRoles.length === 0 && <span className="evt-muted" style={{ fontSize: '0.8rem' }}>Select at least one role, or switch to &quot;All Roles&quot;.</span>}
                           </div>
                         )}
+                        <div data-evk="allowedRoles">{evtMsg('allowedRoles')}{joyMark('audience')}</div>
                       </div>
                     </div>
                   )}
@@ -27831,20 +27859,20 @@ ${row('Change', rc.change, 'change')}
                   {eventStep === 1 && (
                     <div className="evt-step-panel">
                       <div className="evt-when-row">
-                        <div className="form-group">
-                          <label>Start Date &amp; Time *</label>
+                        <div className={`form-group${joyCls('sessions')}`} data-evk="eventDate">
+                          <div className="evx-lab"><label>Start Date &amp; Time *</label>{joySugBtn('startTime')}</div>
                           <DateTimePicker
                             date={firstSession().startDate}
                             time={firstSession().startTime}
                             min={datePartOf(nowLocalDatetimeString())}
                             onDate={(v) => setEventStart('date', v)}
                             onTime={(v) => setEventStart('time', v)}
-                            invalid={!!eventFieldErrors.eventDate}
+                            invalid={evtBad('eventDate')}
                           />
-                          {eventFieldErrors.eventDate && <div className="evt-field-error-msg">Start date is required.</div>}
+                          {joySugRow('startTime')}{evtMsg('eventDate')}
                         </div>
 
-                        <div className="form-group">
+                        <div className={`form-group${joyCls('sessions')}`} data-evk="endDate">
                           <label>End Date &amp; Time</label>
                           <DateTimePicker
                             date={firstSession().endDate}
@@ -27852,9 +27880,9 @@ ${row('Change', rc.change, 'change')}
                             min={firstSession().startDate || datePartOf(nowLocalDatetimeString())}
                             onDate={(v) => setEventEnd('date', v)}
                             onTime={(v) => setEventEnd('time', v)}
-                            invalid={!!eventFieldErrors.endDate}
+                            invalid={evtBad('endDate')}
                           />
-                          {eventFieldErrors.endDate && <div className="evt-field-error-msg">End must be after the start.</div>}
+                          {evtMsg('endDate')}
                         </div>
 
                         <div className="form-group">
@@ -27888,6 +27916,7 @@ ${row('Change', rc.change, 'change')}
                           </div>
                         </div>
 
+                        <div data-evk="sessionEnd">{evtMsg('sessionEnd')}{evtMsg('sessionOrder')}{joyMark('sessions')}</div>
                         {eventFieldErrors.sessionEnd && (
                           <div className="evt-field-error-msg" style={{ marginBottom: 10 }}>
                             Every session needs an end date and time &mdash; attendees see &quot;10:00 AM &ndash; 6:30 PM&quot;, not just the start.
@@ -28007,7 +28036,7 @@ ${row('Change', rc.change, 'change')}
                         </div>
 
                         <div className="evt-loc-side">
-                          <div className="form-group"><label>Venue Name / Notes</label><input className="form-control" style={{ padding: '10px 15px' }} value={eventForm.location} onChange={(e) => setEventForm({ ...eventForm, location: e.target.value })} placeholder="e.g. Family Park Cebu, Main Hall" /></div>
+                          <div className={`form-group${joyCls('location')}`} data-evk="location"><div className="evx-lab"><label>Venue Name / Notes</label>{joySugBtn('location')}</div><input className={`form-control ${evtBad('location') ? 'evt-field-error' : ''}`} style={{ padding: '10px 15px' }} value={eventForm.location} onChange={(e) => setEventForm({ ...eventForm, location: e.target.value })} placeholder="e.g. Family Park Cebu, Main Hall" />{joySugRow('location')}{evtMsg('location')}{joyMark('location')}</div>
 
                           {/* Dropping a pin fills these in, but the map cannot
                               always answer for a province: a highly-urbanised
@@ -28036,6 +28065,7 @@ ${row('Change', rc.change, 'change')}
                               <datalist id="evt-province-list">
                                 {PH_PROVINCES.map((prov) => <option key={prov} value={prov} />)}
                               </datalist>
+                              {evtMsg('loc_province')}
                             </div>
                           </div>
 
@@ -28074,44 +28104,44 @@ ${row('Change', rc.change, 'change')}
                       </label>
                       {eventForm.registrationRequired && (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 15 }}>
-                          <div className="form-group">
-                            <label>Max Participants *</label>
+                          <div className={`form-group${joyCls('maxParticipants')}`} data-evk="maxParticipants">
+                            <div className="evx-lab"><label>Max Participants *</label>{joySugBtn('maxParticipants')}</div>
                             <input
                               type="number" min="1"
-                              className={`form-control ${eventFieldErrors.maxParticipants ? 'evt-field-error' : ''}`}
+                              className={`form-control ${evtBad('maxParticipants') ? 'evt-field-error' : ''}`}
                               style={{ padding: '10px 15px' }}
                               value={eventForm.maxParticipants}
                               onChange={(e) => { setEventForm({ ...eventForm, maxParticipants: e.target.value }); if (eventFieldErrors.maxParticipants) setEventFieldErrors((er) => ({ ...er, maxParticipants: false })); }}
                             />
-                            {eventFieldErrors.maxParticipants && <div className="evt-field-error-msg">Max participants is required.</div>}
+                            {joySugRow('maxParticipants')}{evtMsg('maxParticipants')}{joyMark('maxParticipants')}
                           </div>
-                          <div className="form-group">
+                          <div className={`form-group${joyCls('regWindow')}`} data-evk="registrationStartDate">
                             <label>Registration Opens *</label>
                             <input
                               type="datetime-local"
-                              className={`form-control ${eventFieldErrors.registrationStartDate ? 'evt-field-error' : ''}`}
+                              className={`form-control ${evtBad('registrationStartDate') ? 'evt-field-error' : ''}`}
                               style={{ padding: '10px 15px' }}
                               min={nowLocalDatetimeString()}
                               max={eventForm.eventDate || undefined}
                               value={eventForm.registrationStartDate}
                               onChange={(e) => { setEventForm({ ...eventForm, registrationStartDate: e.target.value }); if (eventFieldErrors.registrationStartDate) setEventFieldErrors((er) => ({ ...er, registrationStartDate: false })); }}
                             />
-                            {eventFieldErrors.registrationStartDate && <div className="evt-field-error-msg">Registration open date is required.</div>}
+                            {evtMsg('registrationStartDate')}
                           </div>
-                          <div className="form-group">
-                            <label>Registration Deadline *</label>
+                          <div className={`form-group${joyCls('regWindow')}`} data-evk="registrationDeadline">
+                            <div className="evx-lab"><label>Registration Deadline *</label>{joySugBtn('registrationDeadline')}</div>
                             <input
                               type="datetime-local"
-                              className={`form-control ${eventFieldErrors.registrationDeadline ? 'evt-field-error' : ''}`}
+                              className={`form-control ${evtBad('registrationDeadline') ? 'evt-field-error' : ''}`}
                               style={{ padding: '10px 15px' }}
                               min={eventForm.registrationStartDate || nowLocalDatetimeString()}
                               max={eventForm.eventDate || undefined}
                               value={eventForm.registrationDeadline}
                               onChange={(e) => { setEventForm({ ...eventForm, registrationDeadline: e.target.value }); if (eventFieldErrors.registrationDeadline) setEventFieldErrors((er) => ({ ...er, registrationDeadline: false })); }}
                             />
-                            {eventFieldErrors.registrationDeadline
-                              ? <div className="evt-field-error-msg">Registration deadline is required.</div>
-                              : eventForm.eventDate && <div className="evt-field-hint">Must be on or before the event date ({formatDateTime(eventForm.eventDate)}).</div>}
+                            {joySugRow('registrationDeadline')}
+                            {evtMsg('registrationDeadline') || (eventForm.eventDate && <div className="evt-field-hint">Must be on or before the event date ({formatDateTime(eventForm.eventDate)}).</div>)}
+                            {joyMark('regWindow')}
                           </div>
                         </div>
                       )}
@@ -28139,9 +28169,11 @@ ${row('Change', rc.change, 'change')}
                             onChange={(e) => setEventForm({ ...eventForm, contactNumber: onlyDigits(e.target.value) })}
                             placeholder="09XXXXXXXXX"
                           />
-                          {eventForm.contactNumber && !isValidPhMobile(eventForm.contactNumber) && (
-                            <div className="evt-field-hint">11 digits starting with 09.</div>
-                          )}
+                          <div data-evk="contactNumber">
+                            {evtShown('contactNumber') ? evtMsg('contactNumber') : (eventForm.contactNumber && !isValidPhMobile(eventForm.contactNumber) && (
+                              <div className="evt-field-hint">11 digits starting with 09.</div>
+                            ))}
+                          </div>
                         </div>
                         <div className="form-group">
                           <label>Contact Person <em style={{ fontStyle: 'normal', fontWeight: 500, color: 'var(--text-muted, #999)' }}>(optional)</em></label>
@@ -28178,10 +28210,11 @@ ${row('Change', rc.change, 'change')}
                         <span>Allow payment on the day of the event (walk-in / on-site)</span>
                       </label>
                       {eventForm.allowOnsitePayment && (
-                        <div className="form-group" style={{ maxWidth: 260, marginBottom: 14 }}>
+                        <div className="form-group" style={{ maxWidth: 260, marginBottom: 14 }} data-evk="onsitePrice">
                           <label>On-Site / Walk-in Price (PHP) *</label>
                           <input type="number" min="0" className="form-control" style={{ padding: '10px 15px' }} value={eventForm.onsitePrice} onChange={(e) => setEventForm({ ...eventForm, onsitePrice: e.target.value })} />
                           <div className="evt-field-hint">Charged to attendees who pay in person at the event instead of registering online.</div>
+                          {evtMsg('onsitePrice')}
                         </div>
                       )}
 
@@ -28337,15 +28370,16 @@ ${row('Change', rc.change, 'change')}
                           </div>
 
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 15 }}>
-                            <div className="form-group">
-                              <label>{eventFormHasTiers() ? 'Registration Fee (fallback)' : 'Registration Fee (PHP) *'}</label>
-                              <input type="number" min="0" className="form-control" style={{ padding: '10px 15px' }} value={eventForm.registrationFee} onChange={(e) => setEventForm({ ...eventForm, registrationFee: e.target.value })} />
+                            <div className={`form-group${joyCls('fee')}`} data-evk="registrationFee">
+                              <div className="evx-lab"><label>{eventFormHasTiers() ? 'Registration Fee (fallback)' : 'Registration Fee (PHP) *'}</label>{joySugBtn('registrationFee')}</div>
+                              <input type="number" min="0" className={`form-control ${evtBad('registrationFee') ? 'evt-field-error' : ''}`} style={{ padding: '10px 15px' }} value={eventForm.registrationFee} onChange={(e) => setEventForm({ ...eventForm, registrationFee: e.target.value })} />
                               {eventFormHasTiers() && <div className="evt-field-hint">The age groups above decide what each person pays.</div>}
+                              {joySugRow('registrationFee')}{evtMsg('registrationFee')}{evtMsg('priceTiers')}{joyMark('fee')}
                             </div>
-                            <div className="form-group"><label>Early Bird Price (optional)</label><input type="number" min="0" className="form-control" style={{ padding: '10px 15px' }} value={eventForm.earlyBirdPrice} onChange={(e) => setEventForm({ ...eventForm, earlyBirdPrice: e.target.value })} /></div>
+                            <div className={`form-group${joyCls('earlyBird')}`} data-evk="earlyBirdPrice"><div className="evx-lab"><label>Early Bird Price (optional)</label>{joySugBtn('earlyBirdPrice')}</div><input type="number" min="0" className={`form-control ${evtBad('earlyBirdPrice') ? 'evt-field-error' : ''}`} style={{ padding: '10px 15px' }} value={eventForm.earlyBirdPrice} onChange={(e) => setEventForm({ ...eventForm, earlyBirdPrice: e.target.value })} />{joySugRow('earlyBirdPrice')}{evtMsg('earlyBirdPrice')}{joyMark('earlyBird')}</div>
                           </div>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 15 }}>
-                            <div className="form-group"><label>Early Bird Deadline</label><input type="datetime-local" className="form-control" style={{ padding: '10px 15px' }} value={eventForm.earlyBirdDeadline} onChange={(e) => setEventForm({ ...eventForm, earlyBirdDeadline: e.target.value })} /></div>
+                            <div className={`form-group${joyCls('earlyBird')}`} data-evk="earlyBirdDeadline"><label>Early Bird Deadline</label><input type="datetime-local" className={`form-control ${evtBad('earlyBirdDeadline') ? 'evt-field-error' : ''}`} style={{ padding: '10px 15px' }} value={eventForm.earlyBirdDeadline} onChange={(e) => setEventForm({ ...eventForm, earlyBirdDeadline: e.target.value })} />{evtMsg('earlyBirdDeadline')}</div>
                             <div className="form-group">
                               <label>Payment Deadline</label>
                               <div className="evt-dt evt-dt-readonly">
@@ -28361,11 +28395,12 @@ ${row('Change', rc.change, 'change')}
                               <div className="evt-field-hint">Payment is due when registration closes &mdash; change it in <strong>Registration</strong>.</div>
                             </div>
                           </div>
-                          <div className="form-group"><label>Payment Instructions</label><textarea className="form-control" style={{ padding: '10px 15px' }} rows={2} value={eventForm.paymentInstructions} onChange={(e) => setEventForm({ ...eventForm, paymentInstructions: e.target.value })} placeholder="e.g. Send payment then upload your receipt." /></div>
-                          <div className="form-group"><label>Refund Policy (optional)</label><input className="form-control" style={{ padding: '10px 15px' }} value={eventForm.refundPolicy} onChange={(e) => setEventForm({ ...eventForm, refundPolicy: e.target.value })} /></div>
+                          <div className={`form-group${joyCls('paymentInstructions')}`} data-evk="paymentInstructions"><div className="evx-lab"><label>Payment Instructions</label>{joySugBtn('paymentInstructions')}</div><textarea className="form-control" style={{ padding: '10px 15px' }} rows={2} value={eventForm.paymentInstructions} onChange={(e) => setEventForm({ ...eventForm, paymentInstructions: e.target.value })} placeholder="e.g. Send payment then upload your receipt." />{joySugRow('paymentInstructions')}{joyMark('paymentInstructions')}</div>
+                          <div className={`form-group${joyCls('refundPolicy')}`} data-evk="refundPolicy"><div className="evx-lab"><label>Refund Policy (optional)</label>{joySugBtn('refundPolicy')}</div><input className="form-control" style={{ padding: '10px 15px' }} value={eventForm.refundPolicy} onChange={(e) => setEventForm({ ...eventForm, refundPolicy: e.target.value })} />{joySugRow('refundPolicy')}{evtMsg('refundPolicy')}{joyMark('refundPolicy')}</div>
 
                           {/* Channels come from the shared Mode of Payment page - tick the
                               ones this event accepts and the account details follow along. */}
+                          <div data-evk="paymentMethods">{evtMsg('paymentMethods')}</div>
                           <div className="evt-pick-block">
                             <div className="evt-pick-label">
                               <i className="fas fa-wallet"></i>
@@ -28472,6 +28507,7 @@ ${row('Change', rc.change, 'change')}
                       {/* Optional paid questions. These work on a free event too -
                           picking one simply makes that attendee's total non-zero. */}
                       <div className="evt-config-title" style={{ marginTop: 18 }}><i className="fas fa-circle-question"></i> Add-On Questions</div>
+                      <div data-evk="addons">{evtMsg('addons')}{joyMark('addons')}</div>
                       <p className="evt-muted" style={{ marginTop: -4, marginBottom: 12, fontSize: '0.85rem' }}>
                         Ask something extra that costs extra &mdash; e.g. <em>&quot;Do you want accommodation?&quot;</em> for ₱200.
                         Attendees tick the ones they want while registering and the fees are added to their total.
@@ -28591,6 +28627,8 @@ ${row('Change', rc.change, 'change')}
                       <p className="evt-muted" style={{ marginTop: -4, marginBottom: 14, fontSize: '0.85rem' }}>
                         Optional — add items attendees can buy alongside this event (e.g. shirts, tumblers).
                       </p>
+                      <div className="evx-lab" data-evk="merch"><span className="evx-muted" style={{ fontSize: '0.8rem' }}>Joy has ideas from your past events.</span>{joySugBtn('merch')}</div>
+                      {joySugRow('merch')}{evtMsg('merch')}{joyMark('merch')}
 
                       {eventMerchItems.map((item) => (
                         <div key={item.id} className="evt-merch-item">
@@ -28621,24 +28659,55 @@ ${row('Change', rc.change, 'change')}
                       </button>
                     </div>
                   )}
+                  {/* ===== Step 6: Review - Joy's check of everything ===== */}
+                  {eventStep === 5 && (
+                    <EventReview
+                      form={eventForm}
+                      checks={evtLive}
+                      merch={eventMerchItems}
+                      payCount={(eventForm.paymentMethodIds || []).length}
+                      joyCount={Object.keys(evtJoy.marks).filter(joyActive).length}
+                      onKeepAll={() => setEvtJoy((j) => ({ ...j, marks: {} }))}
+                      onGoto={gotoEventField}
+                      onFix={applyEventFix}
+                      onStep={(i) => goToEventStep(i)}
+                    />
+                  )}
                 </div>
 
-                <div className="evt-step-footer" style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+                <div className="evx-foot">
                   {eventStep > 0 && (
-                    <button type="button" className="btn-secondary" onClick={() => goToEventStep(eventStep - 1)} disabled={eventSaving}>
+                    <button type="button" className="evx-btn" onClick={() => goToEventStep(eventStep - 1)} disabled={eventSaving}>
                       <i className="fas fa-arrow-left"></i> Back
                     </button>
                   )}
-                  <div style={{ flex: 1 }} />
-                  <button type="button" className="btn-secondary" onClick={requestCloseEventForm} disabled={eventSaving}>Cancel</button>
+                  <span className="sp"></span>
+                  {/* A published event is saved with Save changes; Save draft
+                      would take it off the homepage. */}
+                  {!(editingEvent && editingEvent.is_published !== false) && (
+                    <button type="button" className="evx-btn" onClick={saveEventDraftAndClose} disabled={eventSaving}>
+                      {eventSaving ? 'Saving…' : 'Save draft'}
+                    </button>
+                  )}
                   {eventStep < EVENT_STEPS.length - 1 ? (
-                    <button type="button" className="btn-primary" onClick={() => goToEventStep(eventStep + 1)}>
-                      Next <i className="fas fa-arrow-right"></i>
+                    <button type="button" className="evx-btn evx-btn-p" onClick={() => goToEventStep(eventStep + 1)}>
+                      Next: {EVENT_STEP_META[eventStep + 1].title} <i className="fas fa-arrow-right"></i>
                     </button>
                   ) : (
-                    <button className="btn-primary" onClick={() => handleEventSubmit()} disabled={eventSaving}><i className={`fas ${eventSaving ? 'fa-spinner fa-spin' : 'fa-save'}`}></i> {eventSaving ? 'Saving...' : (editingEvent ? 'Update' : 'Create')}</button>
+                    <button type="button" className="evx-btn evx-btn-p" onClick={publishFromReview} disabled={eventSaving}>
+                      <i className={`fas ${eventSaving ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>{' '}
+                      {eventSaving ? 'Saving…' : (editingEvent ? 'Save changes' : (eventForm.isPublished ? 'Publish event' : 'Save, hidden'))}
+                    </button>
                   )}
                 </div>
+              </div>
+                {/* The homepage card again, as a third column on very wide
+                    screens and under the form on narrow ones. */}
+                <div className="evx-side">
+                    <EventPreviewCard form={eventForm} imageUrl={eventImagePreview || editingEvent?.image_url || ''} />
+                    <EventJoyNotes notes={stepNotes(eventStep, eventForm, { stats: evtStats, events, editingId: editingEvent?.id || null })} />
+                  </div>
+              </div>
               </div>
             )}
 
@@ -28679,780 +28748,84 @@ ${row('Change', rc.change, 'change')}
               });
               const eventStatus = eventStatusOf;
 
-              // Every province with an event, and how many - built from the rows
-              // this user can see, so the counts always match the list.
-              const provinceOptions = (() => {
-                const counts = new Map();
-                visible.forEach((evt) => {
-                  const name = provinceLabel(evt);
-                  if (!name) return;
-                  counts.set(name, (counts.get(name) || 0) + 1);
-                });
-                return [...counts.entries()]
-                  .map(([name, count]) => ({ name, count }))
-                  .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-              })();
-
-              // What an event is looked up by: its name, its blurb, or where it
-              // is being held.
-              const eventMatchesSearch = (evt, q) => [
-                evt.title, evt.description, evt.location,
-                evt.loc_city, evt.loc_province, evt.loc_barangay, provinceLabel(evt),
-              ].some((v) => String(v || '').toLowerCase().includes(q));
-
-              const shown = (() => {
-                const q = eventSearch.trim().toLowerCase();
-                let rows = visible;
-                if (eventStatusFilter !== 'all') {
-                  rows = rows.filter((evt) => {
-                    const cls = eventStatus(evt).cls;
-                    // "Past" is the one label that does not match its class name.
-                    if (eventStatusFilter === 'past') return cls === 'completed';
-                    return cls === eventStatusFilter;
-                  });
-                }
-                if (eventProvinceFilter !== 'all') {
-                  rows = rows.filter((evt) => provinceLabel(evt) === eventProvinceFilter);
-                }
-                if (eventDateFilter !== 'all') {
-                  // An event is "in" a window if any part of it falls there, so
-                  // a two-day event that starts on the 31st still shows next month.
-                  const now = new Date();
-                  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-                  const [from, to] = eventDateFilter === 'week'
-                    ? [dayStart, new Date(dayStart.getTime() + 7 * 86400000)]
-                    : eventDateFilter === 'month'
-                      ? [new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth() + 1, 1)]
-                      : [new Date(now.getFullYear(), now.getMonth() + 1, 1), new Date(now.getFullYear(), now.getMonth() + 2, 1)];
-                  rows = rows.filter((evt) => {
-                    if (!evt.event_date) return false;
-                    const start = new Date(evt.event_date);
-                    const end = evt.end_date ? new Date(evt.end_date) : start;
-                    return start < to && end >= from;
-                  });
-                }
-                if (q) rows = rows.filter((evt) => eventMatchesSearch(evt, q));
-                return rows;
-              })();
-              // Filtering can leave the phone cards on a page that no longer
-              // exists; clamping here rather than resetting keeps it simple.
-              const cardPages = Math.max(1, Math.ceil(shown.length / eventCardPageSize));
-              const cardPage = Math.min(eventCardPage, cardPages);
-              const eventsFiltered = eventStatusFilter !== 'all' || eventProvinceFilter !== 'all' || eventDateFilter !== 'all' || eventSearch.trim() !== '';
-
-              // The bar above both admin views. One component, so List and Grid
-              // are narrowed the same way.
-              const eventFilterBar = (
-                <div className={`evt-filters ${eventFiltersOpen ? '' : 'evt-filters-closed'}`}>
-                  <div className="evt-search-row">
-                  <div className="evt-search">
-                    <i className="fas fa-magnifying-glass"></i>
-                    {/* A browser offers a saved email to any box it cannot place,
-                        and an unnamed one it can never place. Naming it and
-                        turning autofill off is what stops the address book
-                        appearing over a list that is only being filtered. The
-                        two data- attributes say the same thing to LastPass and
-                        Dashlane, which ignore autoComplete. */}
-                    <input
-                      type="search"
-                      name="event-search"
-                      autoComplete="new-password"
-                      data-lpignore="true"
-                      data-form-type="other"
-                      value={eventSearch}
-                      onChange={(e) => setEventSearch(e.target.value)}
-                      placeholder="Search events, venue or location"
-                      aria-label="Search events"
-                    />
-                    {eventSearch && (
-                      <button type="button" onClick={() => setEventSearch('')} title="Clear search"><i className="fas fa-xmark"></i></button>
-                    )}
-                  </div>
-                  {/* Phones only: shows or hides the row of filter pills. */}
-                  <button
-                    type="button"
-                    className={`evt-filter-toggle ${eventFiltersOpen ? 'on' : ''}`}
-                    onClick={() => setEventFiltersOpen((v) => !v)}
-                    aria-expanded={eventFiltersOpen}
-                    title={eventFiltersOpen ? 'Hide filters' : 'Show filters'}
-                  ><i className="fas fa-sliders"></i></button>
-                  </div>
-                  <div className="evt-filter-row">
-                  <FilterSelect
-                    value={eventStatusFilter}
-                    onChange={setEventStatusFilter}
-                    ariaLabel="Filter events by status"
-                    options={[
-                      { value: 'all', label: `All statuses (${visible.length})` },
-                      { value: 'upcoming', label: 'Upcoming' },
-                      { value: 'ongoing', label: 'Ongoing' },
-                      { value: 'past', label: 'Past events' },
-                      { value: 'draft', label: 'Drafts' },
-                    ]}
-                  />
-                  <FilterSelect
-                    value={eventProvinceFilter}
-                    onChange={setEventProvinceFilter}
-                    ariaLabel="Filter events by province"
-                    options={[
-                      { value: 'all', label: `All provinces (${provinceOptions.length})` },
-                      ...provinceOptions.map((prov) => ({ value: prov.name, label: `${prov.name} (${prov.count})` })),
-                    ]}
-                  />
-                  <div className="evt-date-select">
-                    <i className="fas fa-calendar-days"></i>
-                    <FilterSelect
-                      value={eventDateFilter}
-                      onChange={setEventDateFilter}
-                      ariaLabel="Filter events by date"
-                      options={[
-                        { value: 'all', label: 'Date' },
-                        { value: 'week', label: 'Next 7 days' },
-                        { value: 'month', label: 'This month' },
-                        { value: 'nextmonth', label: 'Next month' },
-                      ]}
-                    />
-                  </div>
-                  </div>
-                  {eventsFiltered && (
-                    <span className="evt-filter-count">
-                      {shown.length} of {visible.length}
-                      <button
-                        type="button"
-                        onClick={() => { setEventStatusFilter('all'); setEventProvinceFilter('all'); setEventDateFilter('all'); setEventSearch(''); }}
-                        title="Clear filters"
-                      ><i className="fas fa-xmark"></i></button>
-                    </span>
-                  )}
-                </div>
-              );
-
-              if (visible.length === 0) return <p className="events-empty-msg">No events found.</p>;
-
-              // Members see exciting poster cards; admins get the management table
+              // Members get Browse Events (components/events/MemberEvents): one
+              // search bar, "Next up", and an agenda beside a calendar. Admins
+              // keep the management list and grid below.
               if (!isAdmin) {
-                const renderPoster = (evt) => {
-                  const st = eventStatus(evt);
-                  const isPast = st.cls === 'completed';
-                  const registered = myRegIds.has(evt.id);
-                  const canJoin = !isPast && evt.registration_required !== false && evt.is_published !== false && (!evt.allowed_roles || evt.allowed_roles.length === 0 || evt.allowed_roles.includes(userRole));
-                  return (
-                    <div key={evt.id} className={`evt-poster ${isPast ? 'past' : ''}`} onClick={() => setEventDetail(evt)} title="View details">
-                      <div className="evt-poster-img">
-                        {evt.image_url
-                          ? <img src={evt.image_url} alt={evt.title} loading="lazy" />
-                          : <div className="evt-poster-ph"><i className="fas fa-calendar-day"></i></div>}
-                        <span className={`evt-poster-status evt-tstatus-${st.cls}`}>{st.label}</span>
-                        <span className={`evt-poster-fee ${evt.has_fee ? 'paid' : 'free'}`}>{evt.has_fee ? eventFeeLabel(evt).toUpperCase() : 'FREE'}</span>
-                        <div className="evt-poster-shine"></div>
-                        <div className="evt-poster-view"><i className="fas fa-circle-info"></i> View Details</div>
-                      </div>
-                      <div className="evt-poster-body">
-                        <h4 className="evt-poster-title">{evt.title}</h4>
-                        <div className="evt-poster-meta"><i className="fas fa-calendar-check"></i> {formatEventDateTime(evt.event_date)}</div>
-                        {(evt.location || evt.loc_city) && <div className="evt-poster-meta"><i className="fas fa-location-dot"></i> {[evt.location, evt.loc_city].filter(Boolean).join(', ')}</div>}
-                        <div className="evt-poster-actions" onClick={(e) => e.stopPropagation()}>
-                          {isPast ? (
-                            <span className="evt-poster-locked"><i className="fas fa-calendar-xmark"></i> Event Ended</span>
-                          ) : registered ? (
-                            <>
-                              <span className="evt-poster-registered"><i className="fas fa-check-circle"></i> Registered</span>
-                              {/* Holding a slot is not the end of it: a member can
-                                  come back and book a group. Their own place is
-                                  taken, so only that door is left open. */}
-                              {canJoin && isVerified && (
-                                <button className="evt-poster-map" title="Register a group" aria-label="Register a group" onClick={() => openRegChoice(evt)}>
-                                  <i className="fas fa-user-group"></i>
-                                </button>
-                              )}
-                            </>
-                          ) : canJoin ? (
-                            <button className="evt-poster-btn" onClick={() => openRegChoice(evt)}><i className="fas fa-user-plus"></i> Join Now</button>
-                          ) : (
-                            <span className="evt-poster-locked"><i className="fas fa-lock"></i> {evt.allowed_roles?.length ? `${evt.allowed_roles.join(', ')} only` : 'Closed'}</span>
-                          )}
-                          {!isPast && evt.latitude && evt.longitude && (
-                            <a className="evt-poster-map" href={`https://www.google.com/maps/dir/?api=1&destination=${evt.latitude},${evt.longitude}`} target="_blank" rel="noreferrer" title="Directions" onClick={(e) => e.stopPropagation()}><i className="fas fa-directions"></i></a>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                };
-
-                const upcoming = visible.filter((evt) => eventStatus(evt).cls !== 'completed');
-                const past = visible.filter((evt) => eventStatus(evt).cls === 'completed');
-
                 return (
-                  <>
-                    <h3 className="evt-group-title"><i className="fas fa-calendar-check"></i> Upcoming Events</h3>
-                    {upcoming.length ? (
-                      <div className="evt-poster-grid">{upcoming.map(renderPoster)}</div>
-                    ) : (
-                      <p className="events-empty-msg">No upcoming events right now.</p>
-                    )}
-
-                    {past.length > 0 && (
-                      <>
-                        <h3 className="evt-group-title evt-group-title-past"><i className="fas fa-calendar-xmark"></i> Past Events</h3>
-                        <div className="evt-poster-grid">{past.map(renderPoster)}</div>
-                      </>
-                    )}
-                  </>
+                  <EventsBrowse
+                    events={visible}
+                    statusOf={eventStatus}
+                    myRegIds={myRegIds}
+                    myRegistrations={myRegistrations}
+                    userId={userData?.id}
+                    userRole={userRole}
+                    isVerified={isVerified}
+                    regQrCodes={regQrCodes}
+                    myRegConfirmed={myRegConfirmed}
+                    myRegChip={myRegChip}
+                    provinceOf={provinceLabel}
+                    feeLabel={eventFeeLabel}
+                    onDetails={setEventDetail}
+                    onRegister={openRegChoice}
+                    onOpenTickets={() => { setEventsTab('mine'); loadMyRegistrations(); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                  />
                 );
               }
 
-              // Admin GRID view (reference-style cards with Manage)
-              if (eventsView === 'grid') {
-                return (
-                  <>
-                    <div className="evt-viewbar evt-viewbar-stack">
-                      <div className="evt-view-toggle">
-                        <button className={eventsView === 'list' ? 'on' : ''} onClick={() => setEventsView('list')}><i className="fas fa-list"></i> List</button>
-                        <button className={eventsView === 'grid' ? 'on' : ''} onClick={() => setEventsView('grid')}><i className="fas fa-table-cells-large"></i> Grid</button>
-                      </div>
-                      {eventFilterBar}
-                    </div>
-                    {shown.length === 0 ? (
-                      <p className="events-empty-msg">
-                        {eventSearch.trim()
-                          ? `No event matches “${eventSearch.trim()}”.`
-                          : 'No events match these filters.'}
-                      </p>
-                    ) : (
-                    <div className="evt-admin-grid">
-                      {shown.map((evt) => {
-                        const st = eventStatus(evt);
-                        const canOpen = canOpenEventRegs(evt);
-                        return (
-                          <div
-                            key={evt.id}
-                            className={`evt-admin-card ${canOpen ? 'is-link' : ''}`}
-                            onClick={canOpen ? () => openEventRegistrations(evt) : undefined}
-                          >
-                            <div className="evt-admin-card-img">
-                              {evt.image_url ? <img src={evt.image_url} alt={evt.title} /> : <div className="evt-admin-card-ph"><i className="fas fa-calendar-day"></i></div>}
-                              <span className={`evt-admin-tag ${evt.is_published === false ? 'hidden' : 'public'}`}>{evt.is_published === false ? 'HIDDEN' : 'PUBLIC'}</span>
-                              {(evt.loc_city || evt.location) && <span className="evt-admin-loc"><i className="fas fa-location-dot"></i> {evt.loc_city || evt.location}</span>}
-                              <div className="evt-admin-card-body">
-                                <h4>{evt.title}</h4>
-                                <div className="evt-admin-card-meta">{formatEventDateTime(evt.event_date)} · {evt.has_fee ? eventFeeLabel(evt) : 'Free'} · {st.label}</div>
-                                <button
-                                  className="evt-admin-manage"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    eventMenuBtnRef.current = e.currentTarget;
-                                    setEventActionMenu(eventActionMenu === evt.id ? null : evt.id);
-                                  }}
-                                >Manage</button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    )}
-                    <div className="evt-table-foot"><span>Results {shown.length === 0 ? 0 : 1}–{shown.length} of {visible.length}</span></div>
-                  </>
-                );
-              }
-
+              // Admins: components/events/EventsBoard. Every action an event has
+              // stays in the Manage menu below (eventActionMenu); the board's ⋯
+              // opens it, and its main button is the usual next step.
               return (
-                <>
-                <div className="evt-viewbar evt-viewbar-stack">
-                  <div className="evt-view-toggle">
-                    <button className={eventsView === 'list' ? 'on' : ''} onClick={() => setEventsView('list')}><i className="fas fa-list"></i> List</button>
-                    <button className={eventsView === 'grid' ? 'on' : ''} onClick={() => setEventsView('grid')}><i className="fas fa-table-cells-large"></i> Grid</button>
-                  </div>
-                  {eventFilterBar}
-                </div>
-                <div className="evt-table-wrapper evt-table-fixed evt-events-table">
-                  <div className="evt-table-scroll">
-                  <table className="evt-table">
-                    <thead>
-                      <tr>
-                        <th>Event</th><th>Date</th><th>Venue</th><th>Province</th><th>Fee</th><th>Extras</th><th>Audience</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shown.length === 0 && (
-                        <tr><td colSpan={9}>{eventSearch.trim()
-                          ? `No event matches “${eventSearch.trim()}”.`
-                          : 'No events match these filters.'}</td></tr>
-                      )}
-                      {shown.map((evt) => {
-                        const st = eventStatus(evt);
-                        const canJoin = evt.registration_required !== false && evt.is_published !== false && (!evt.allowed_roles || evt.allowed_roles.length === 0 || evt.allowed_roles.includes(userRole));
-                        return (
-                          <tr key={evt.id}>
-                            <td className="evt-td-primary">
-                              <div className="evt-cell-title">
-                                {evt.image_url
-                                  ? <img src={evt.image_url} alt="" className="evt-cell-banner" />
-                                  : <div className="evt-cell-banner placeholder"><i className="fas fa-calendar-day"></i></div>}
-                                <div>
-                                  <div className="evt-cell-name">{evt.title}</div>
-                                  {evt.description && <div className="evt-cell-desc">{evt.description}</div>}
-                                </div>
-                              </div>
-                            </td>
-                            <td className="evt-nowrap" data-label="Date">
-                              {formatEventSpan(evt.event_date, evt.end_date)}
-                              {Array.isArray(evt.event_days) && evt.event_days.length > 1 && (
-                                <div className="evt-cell-sub">{evt.event_days.length} sessions</div>
-                              )}
-                            </td>
-                            <td data-label="Venue">
-                              {evt.location || '—'}
-                              {evt.loc_city && <div className="evt-cell-sub">{evt.loc_city}</div>}
-                            </td>
-                            {/* Where in the country, at a glance - the one field
-                                worth scanning a list of events by. */}
-                            <td className="evt-nowrap" data-label="Province">
-                              {provinceLabel(evt)
-                                ? <span className="evt-prov-pill"><i className="fas fa-location-dot"></i> {provinceLabel(evt)}</span>
-                                : <span className="evt-cell-sub">—</span>}
-                            </td>
-                            <td className="evt-nowrap" data-label="Fee">{evt.has_fee ? eventFeeLabel(evt) : 'Free'}</td>
-                            {/* Whether this event sells anything on top of the
-                                ticket, next to the ticket price it adds to.
-                                The name is shown when there is one extra - the
-                                usual case, and more use than the word "1" - and
-                                a count once there are several, because the
-                                column has to stay narrow in an eight-column
-                                table. Either way the tooltip lists them with
-                                their prices. */}
-                            <td className="evt-nowrap" data-label="Extras">
-                              {(() => {
-                                const addons = evt.event_addons || [];
-                                if (addons.length === 0) return <span className="evt-cell-sub">—</span>;
-                                const detail = addons
-                                  .map((a) => `${addonShortLabel(a.question)} +₱${Number(a.fee) || 0}${a.is_required ? ' (required)' : ''}`)
-                                  .join('\n');
-                                return (
-                                  <span className="evt-extras-tag" title={detail}>
-                                    <i className="fas fa-circle-plus"></i>
-                                    {addons.length === 1 ? addonShortLabel(addons[0].question) : `${addons.length} extras`}
-                                  </span>
-                                );
-                              })()}
-                            </td>
-                            <td className="evt-nowrap" data-label="Audience">{evt.allowed_roles && evt.allowed_roles.length ? evt.allowed_roles.join(', ') : 'All'}</td>
-                            <td data-label="Status">
-                              <span className={`evt-tstatus evt-tstatus-${st.cls}`}>{st.label}</span>
-                              {st.cls === 'draft' && (() => {
-                                const { percent } = getEventCompletion(evt);
-                                return <span className={`evt-publish-pct ${percent === 100 ? 'ready' : ''}`} style={{ marginLeft: 6 }} title={`${percent}% ready to publish`}>{percent}%</span>;
-                              })()}
-                            </td>
-                            <td className="evt-td-actions">
-                              <span className="evt-manage-wrap">
-                                <button
-                                  className="evt-manage-btn"
-                                  onClick={(e) => {
-                                    eventMenuBtnRef.current = e.currentTarget;
-                                    setEventActionMenu(eventActionMenu === evt.id ? null : evt.id);
-                                  }}
-                                >
-                                  Manage <i className={`fas fa-chevron-${eventActionMenu === evt.id ? 'up' : 'down'}`}></i>
-                                </button>
-                                {pendingRegByEvent[evt.id] > 0 && (
-                                  <span className="evt-manage-bell" title={`${pendingRegByEvent[evt.id]} registration(s) awaiting verification`}>
-                                    <i className="fas fa-bell"></i> {pendingRegByEvent[evt.id]}
-                                  </span>
-                                )}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  </div>
-                  <div className="evt-table-foot">
-                    <span>Results {shown.length === 0 ? 0 : 1}–{shown.length} of {visible.length}</span>
-                    <span className="evt-rows-per-page">Rows Per Page <b>{String(shown.length).padStart(2, '0')}</b></span>
-                  </div>
-                </div>
-
-                {/* ---- Phones and tablets: one card per event ----
-                    The table's stacked-card fallback read as a list of label /
-                    value pairs. This is laid out for the screen instead - the
-                    poster beside the title, the four facts in a grid, and the
-                    one action at the bottom where a thumb reaches it. The
-                    table is hidden at the same width (dashboard.css). */}
-                <div className="evt-mcards">
-                  {shown.length === 0 && (
-                    <p className="events-empty-msg">{eventSearch.trim()
-                      ? `No event matches “${eventSearch.trim()}”.`
-                      : 'No events match these filters.'}</p>
-                  )}
-                  {shown.slice((cardPage - 1) * eventCardPageSize, cardPage * eventCardPageSize).map((evt) => {
-                    const st = eventStatus(evt);
-                    const addons = evt.event_addons || [];
-                    const openMenu = (e) => {
-                      e.stopPropagation();
-                      eventMenuBtnRef.current = e.currentTarget;
-                      setEventActionMenu(eventActionMenu === evt.id ? null : evt.id);
-                    };
-                    const share = async (e) => {
-                      e.stopPropagation();
-                      const url = eventShareUrl(evt, events, window.location.origin);
-                      if (!url) return;
-                      if (navigator.share) {
-                        try { await navigator.share({ title: evt.title, url }); } catch { /* cancelled */ }
-                        return;
-                      }
-                      try {
-                        await navigator.clipboard.writeText(url);
-                        showToast('Event link copied', 'success');
-                      } catch { showToast(url, 'info'); }
-                    };
-                    const sessions = Array.isArray(evt.event_days) ? evt.event_days.length : 0;
-                    return (
-                      <article
-                        key={evt.id}
-                        className={`evt-mcard ${canOpenEventRegs(evt) ? 'is-link' : ''}`}
-                        onClick={canOpenEventRegs(evt) ? () => openEventRegistrations(evt) : undefined}
-                      >
-                        <div className="evt-mcard-top">
-                          <div className="evt-mcard-img">
-                            {evt.image_url
-                              ? <img src={evt.image_url} alt="" loading="lazy" />
-                              : <div className="evt-mcard-ph"><i className="fas fa-calendar-day"></i></div>}
-                          </div>
-                          <div className="evt-mcard-head">
-                            <div className="evt-mcard-headrow">
-                              <span className={`evt-mcard-status evt-tstatus evt-tstatus-${st.cls}`}>
-                                {st.label}
-                                {st.cls === 'draft' && ` · ${getEventCompletion(evt).percent}%`}
-                              </span>
-                              <div className="evt-mcard-tools">
-                                {evt.is_published !== false && (
-                                  <button type="button" className="evt-mcard-share" onClick={share} title="Share event" aria-label="Share event">
-                                    <i className="fas fa-arrow-up-from-bracket"></i>
-                                  </button>
-                                )}
-                                <button type="button" className="evt-mcard-more" onClick={openMenu} title="More actions" aria-label="More actions">
-                                  <i className="fas fa-ellipsis"></i>
-                                </button>
-                              </div>
-                            </div>
-                            <h4 className="evt-mcard-title">{evt.title}</h4>
-                            {evt.description && <p className="evt-mcard-desc">{evt.description}</p>}
-                          </div>
-                        </div>
-
-                        <div className="evt-mcard-facts">
-                          <div className="evt-mcard-fact">
-                            <span className="evt-mcard-ico"><i className="fas fa-calendar-days"></i></span>
-                            <div>
-                              <b>{formatEventSpan(evt.event_date, evt.end_date)}</b>
-                              {sessions > 1 && <em>{sessions} sessions</em>}
-                            </div>
-                          </div>
-                          <div className="evt-mcard-fact">
-                            <span className="evt-mcard-ico"><i className="fas fa-location-dot"></i></span>
-                            <div>
-                              <b>{evt.location || '—'}</b>
-                              {(evt.loc_city || provinceLabel(evt)) && <em>{evt.loc_city || provinceLabel(evt)}</em>}
-                            </div>
-                          </div>
-                          <div className="evt-mcard-fact">
-                            <span className="evt-mcard-ico"><i className="fas fa-tag"></i></span>
-                            <div><b>{evt.has_fee ? eventFeeLabel(evt) : 'Free'}</b></div>
-                          </div>
-                          <div className="evt-mcard-fact">
-                            <span className="evt-mcard-ico"><i className="fas fa-user-group"></i></span>
-                            <div>
-                              <b>{evt.allowed_roles && evt.allowed_roles.length ? evt.allowed_roles.join(', ') : 'All'}</b>
-                              <em>Audience</em>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="evt-mcard-foot">
-                          <div className="evt-mcard-extras">
-                            {addons.map((a) => (
-                              <span key={a.id || a.question} className="evt-mcard-extra" title={`+₱${Number(a.fee) || 0}${a.is_required ? ' (required)' : ''}`}>
-                                <i className={`fas ${/accommodat|room|lodg|hotel|stay/i.test(a.question || '') ? 'fa-bed' : 'fa-circle-plus'}`}></i> {addonShortLabel(a.question)}
-                              </span>
-                            ))}
-                          </div>
-                          <span className="evt-manage-wrap">
-                            {pendingRegByEvent[evt.id] > 0 && (
-                              <span className="evt-manage-bell" title={`${pendingRegByEvent[evt.id]} registration(s) awaiting verification`}>
-                                <i className="fas fa-bell"></i> {pendingRegByEvent[evt.id]}
-                              </span>
-                            )}
-                            <button className="evt-mcard-manage" onClick={openMenu}>
-                              Manage <i className={`fas fa-chevron-${eventActionMenu === evt.id ? 'up' : 'down'}`}></i>
-                            </button>
-                          </span>
-                        </div>
-                      </article>
-                    );
-                  })}
-                  <div className="evt-mcards-foot">
-                    <span>
-                      Showing {shown.length === 0 ? 0 : (cardPage - 1) * eventCardPageSize + 1}–{Math.min(cardPage * eventCardPageSize, shown.length)} of {shown.length} event{shown.length === 1 ? '' : 's'}
-                    </span>
-                    {cardPages > 1 && (
-                      <span className="evt-mcards-pager">
-                        <button type="button" disabled={cardPage <= 1} onClick={() => setEventCardPage(cardPage - 1)} aria-label="Previous page"><i className="fas fa-chevron-left"></i></button>
-                        <b>{cardPage} / {cardPages}</b>
-                        <button type="button" disabled={cardPage >= cardPages} onClick={() => setEventCardPage(cardPage + 1)} aria-label="Next page"><i className="fas fa-chevron-right"></i></button>
-                      </span>
-                    )}
-                    <label className="evt-mcards-size">
-                      Rows per page
-                      <select value={eventCardPageSize} onChange={(e) => { setEventCardPageSize(Number(e.target.value)); setEventCardPage(1); }}>
-                        {[5, 10, 20, 50].map((n) => <option key={n} value={n}>{n}</option>)}
-                      </select>
-                    </label>
-                  </div>
-                </div>
-                </>
+                <EventsBoard
+                  events={visible}
+                  statusOf={eventStatus}
+                  provinceOf={provinceLabel}
+                  completionOf={getEventCompletion}
+                  pendingByEvent={pendingRegByEvent}
+                  view={eventsView}
+                  onView={setEventsView}
+                  statusFilter={eventStatusFilter}
+                  onStatusFilter={setEventStatusFilter}
+                  provinceFilter={eventProvinceFilter}
+                  onProvinceFilter={setEventProvinceFilter}
+                  dateFilter={eventDateFilter}
+                  onDateFilter={setEventDateFilter}
+                  search={eventSearch}
+                  onSearch={setEventSearch}
+                  canEdit={canManage(MODULES.UPDATE_EVENTS) && featureOn('events.edit')}
+                  canOpenRegs={canOpenEventRegs}
+                  onCreate={canManage(MODULES.CREATE_EVENTS) && featureOn('events.create') ? () => openEventEditor(null) : null}
+                  onEdit={(evt) => openEventEditor(evt)}
+                  onFixTime={(evt) => { openEventEditor(evt); setEventStep(1); }}
+                  onOpenRegs={openEventRegistrations}
+                  onShare={copyEventLink}
+                  onMenu={(evt, el) => { eventMenuBtnRef.current = el; setEventActionMenu(eventActionMenu === evt.id ? null : evt.id); }}
+                  menuOpenId={eventActionMenu}
+                />
               );
             })()}
 
-            {/* ---- My Registrations: event posters + QR attendance ---- */}
+            {/* ---- My Tickets: components/events/MemberEvents ---- */}
             {!showEventForm && !eventRegsModal && eventsTab === 'mine' && (
-              myRegistrations.length === 0 ? (
-                <div className="evt-empty-mine"><i className="fas fa-ticket"></i><p>You haven&apos;t registered for any events yet.</p></div>
-              ) : (
-                <div className="myreg-grid">
-                  {myRegCards.map((card) => {
-                    // ---- A group booking: one receipt for the whole list ----
-                    // The representative paid once for several people, so it
-                    // reads as one booking with everybody on it, each with their
-                    // own status and their own QR to hand over.
-                    if (card.kind === 'group') {
-                      const rows = card.rows;
-                      const ev = rows[0].event || {};
-                      const evEnd = evtMs(ev.end_date) ?? evtMs(ev.event_date);
-                      const isDone = !!evEnd && evEnd < Date.now();
-                      const repName = rows[0].representative
-                        || [userData?.firstname, userData?.lastname].filter(Boolean).join(' ');
-                      const owed = rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-                      const paid = rows.reduce((sum, r) => sum + (Number(r.amount_paid) || 0), 0);
-                      // One chip for the booking. Rows share a status when it is
-                      // made, but an admin verifies them one at a time, so the
-                      // chip says where the SLOWEST one has got to - a booking is
-                      // not confirmed until everybody on it is.
-                      const unconfirmed = rows.filter((r) => !myRegConfirmed(r));
-                      const st = unconfirmed.length === 0
-                        ? { label: 'Confirmed', cls: 'ok' }
-                        : myRegChip(unconfirmed[0]);
-                      return (
-                        <div key={card.key} className={`myreg-poster myreg-group ${isDone ? 'done' : ''}`}>
-                          <div className="myreg-banner">
-                            {ev.image_url
-                              ? <img src={ev.image_url} alt={ev.title} />
-                              : <div className="myreg-banner-ph"><i className="fas fa-calendar-day"></i></div>}
-                            <span className={`myreg-status ${isDone ? 'done' : st.cls}`}>{isDone ? 'Completed' : st.label}</span>
-                            <span className="myreg-group-badge"><i className="fas fa-user-group"></i> Bulk &middot; {rows.length}</span>
-                          </div>
-                          <div className="myreg-body">
-                            <h4>{ev.title}</h4>
-                            <div className="myreg-meta"><i className="fas fa-calendar-check"></i> {ev.event_date ? formatEventDateTime(ev.event_date) : 'TBA'}</div>
-                            {(ev.location || ev.loc_city) && <div className="myreg-meta"><i className="fas fa-location-dot"></i> {[ev.location, ev.loc_city].filter(Boolean).join(', ')}</div>}
-
-                            <div className="myreg-rep">
-                              <span className="myreg-rep-label"><i className="fas fa-id-card"></i> Representative</span>
-                              <b>{formatPersonName(repName) || '—'}</b>
-                              <em>You registered {rows.length} {rows.length === 1 ? 'person' : 'people'} on one payment</em>
-                            </div>
-
-                            {owed > 0 && (
-                              <div className="myreg-group-total">
-                                <span>Total for the group</span>
-                                <b>₱{owed}</b>
-                                {paid > 0 && paid < owed && <em>₱{paid} paid so far</em>}
-                              </div>
-                            )}
-
-                            {/* Everyone on the booking. Each keeps their own QR:
-                                they check in as themselves, so the code has to be
-                                theirs to be shown at the door. */}
-                            <div className="myreg-people">
-                              {rows.map((r, i) => {
-                                const isMe = !!userData?.id && String(r.user_id || '') === String(userData.id);
-                                const rst = myRegChip(r);
-                                const rConfirmed = myRegConfirmed(r);
-                                const qrOpen = !!openGroupQr[r.id];
-                                const extras = Array.isArray(r.addons) ? r.addons : [];
-                                return (
-                                  <div className={`myreg-person ${r.status === 'cancelled' ? 'off' : ''}`} key={r.id}>
-                                    <div className="myreg-person-top">
-                                      <span className="myreg-person-name">
-                                        <b>{i + 1}.</b> {formatPersonName(r.attendee_name) || '—'}
-                                        {isMe && <em className="myreg-person-you">you</em>}
-                                      </span>
-                                      <span className={`myreg-person-chip ${rst.cls}`}>{rst.label}</span>
-                                    </div>
-                                    <div className="myreg-person-sub">
-                                      <span>₱{Number(r.amount) || 0}</span>
-                                      {extras.length > 0 && <span>&middot; {extras.map((x) => x.question).join(', ')}</span>}
-                                      {r.attended && <span className="myreg-person-in"><i className="fas fa-check"></i> Checked in</span>}
-                                      {r.cancel_status === 'requested' && <span className="myreg-person-cancelling"><i className="fas fa-hourglass-half"></i> Cancellation requested</span>}
-                                    </div>
-                                    {!isDone && (
-                                      <div className="myreg-person-actions">
-                                        {/* The event gained a fee after this
-                                            booking was made. The representative
-                                            paid for these people, so settling it
-                                            is theirs to do. */}
-                                        {myRegNeedsPayment(r) && (
-                                          <button className="evt-mini-btn ok" onClick={() => openPayNowModal(r, events.find((e) => e.id === r.event_id) || r.event || {})}>
-                                            <i className="fas fa-wallet"></i> Pay Now
-                                          </button>
-                                        )}
-                                        {rConfirmed && regQrCodes[r.id] && (
-                                          <button
-                                            className="evt-mini-btn"
-                                            onClick={() => setOpenGroupQr((m) => ({ ...m, [r.id]: !m[r.id] }))}
-                                          >
-                                            <i className={`fas ${qrOpen ? 'fa-eye-slash' : 'fa-qrcode'}`}></i> {qrOpen ? 'Hide QR' : 'Show QR'}
-                                          </button>
-                                        )}
-                                        {r.cancel_status === 'requested' ? (
-                                          <button className="evt-mini-btn" onClick={() => withdrawCancelRequest(r)}>
-                                            <i className="fas fa-rotate-left"></i> Withdraw
-                                          </button>
-                                        ) : (
-                                          <button className="evt-mini-btn danger" onClick={() => openCancelRequest(r)}>
-                                            <i className="fas fa-xmark"></i> Cancel
-                                          </button>
-                                        )}
-                                      </div>
-                                    )}
-                                    {qrOpen && regQrCodes[r.id] && (
-                                      <div className="myreg-person-qr">
-                                        <img src={regQrCodes[r.id]} alt={`Attendance QR for ${r.attendee_name}`} />
-                                        <small><i className="fas fa-qrcode"></i> {formatPersonName(r.attendee_name)} shows this at the door</small>
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            {isDone && (
-                              <p className="myreg-group-ended"><i className="fas fa-calendar-xmark"></i> This event has ended.</p>
-                            )}
-                            {!isDone && st.cls !== 'ok' && (
-                              <p className="myreg-group-note">
-                                <i className="fas fa-shield-halved"></i> The QR codes unlock as each registration is confirmed by an admin.
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    const r = card.reg;
-                    const ev = r.event || {};
-                    const needsPayment = myRegNeedsPayment(r);
-                    const st = myRegChip(r);
-                    const confirmed = myRegConfirmed(r);
-                    const evEnd = evtMs(ev.end_date) ?? evtMs(ev.event_date);
-                    const isDone = !!evEnd && evEnd < Date.now();
-                    return (
-                      <div key={r.id} className={`myreg-poster ${isDone ? 'done' : ''}`}>
-                        <div className="myreg-banner">
-                          {ev.image_url
-                            ? <img src={ev.image_url} alt={ev.title} />
-                            : <div className="myreg-banner-ph"><i className="fas fa-calendar-day"></i></div>}
-                          <span className={`myreg-status ${isDone ? 'done' : st.cls}`}>{isDone ? 'Completed' : st.label}</span>
-                        </div>
-                        <div className="myreg-body">
-                          <h4>{ev.title}</h4>
-                          <div className="myreg-meta"><i className="fas fa-calendar-check"></i> {ev.event_date ? formatEventDateTime(ev.event_date) : 'TBA'}</div>
-                          {(ev.location || ev.loc_city) && <div className="myreg-meta"><i className="fas fa-location-dot"></i> {[ev.location, ev.loc_city].filter(Boolean).join(', ')}</div>}
-                          {ev.has_fee && <div className="myreg-meta"><i className="fas fa-tag"></i> ₱{ev.registration_fee} · {r.payment_method || '—'}</div>}
-
-                          {needsPayment && !isDone && (
-                            <div className="myreg-fee-alert">
-                              <i className="fas fa-triangle-exclamation"></i>
-                              <span>This event now requires payment of <strong>₱{ev.registration_fee}</strong> to keep your spot. Please pay to confirm your registration.</span>
-                            </div>
-                          )}
-
-                          <div className="myreg-qr">
-                            {r.attended ? (
-                              <div className="myreg-attended">
-                                <div className="myreg-attended-icon"><i className="fas fa-check"></i></div>
-                                <span className="myreg-attended-label">Attendance Confirmed</span>
-                                {r.attended_at && <span className="myreg-attended-time"><i className="fas fa-clock"></i> {formatDateTime(r.attended_at)}</span>}
-                              </div>
-                            ) : isDone && confirmed ? (
-                              <div className="myreg-noshow">
-                                <div className="myreg-noshow-icon"><i className="fas fa-user-xmark"></i></div>
-                                <span className="myreg-noshow-label">Not Attended</span>
-                                <span className="myreg-noshow-note">No check-in was recorded for this event.</span>
-                              </div>
-                            ) : isDone ? (
-                              <div className="myreg-qr-locked">
-                                <i className="fas fa-calendar-xmark"></i>
-                                <span>This event has ended. The attendance QR is no longer usable.</span>
-                              </div>
-                            ) : needsPayment ? (
-                              <button className="myreg-pay-btn" onClick={() => openPayNowModal(r, ev)}>
-                                <i className="fas fa-wallet"></i> Pay Now
-                              </button>
-                            ) : confirmed && regQrCodes[r.id] ? (
-                              <>
-                                <img src={regQrCodes[r.id]} alt="Attendance QR" />
-                                <div className="myreg-qr-note"><i className="fas fa-qrcode"></i> Show this QR at the event for attendance</div>
-                              </>
-                            ) : (
-                              <div className="myreg-qr-locked">
-                                <i className="fas fa-lock"></i>
-                                <span>{r.status === 'pending_cash'
-                                  ? 'Pay at the registration desk on the day — your QR unlocks the moment the money is received'
-                                  : r.status === 'pending_payment'
-                                    ? 'Complete payment to unlock your attendance QR'
-                                    : 'Your QR unlocks once your registration is confirmed'}</span>
-                              </div>
-                            )}
-                          </div>
-                          {/* Requested, and now waiting on an admin to refund it. */}
-                          {r.cancel_status === 'requested' ? (
-                            <div className="myreg-cancel-pending">
-                              <div className="myreg-cancel-pending-head">
-                                <i className="fas fa-hourglass-half"></i> Cancellation requested
-                              </div>
-                              <p>
-                                An admin is processing your refund
-                                {r.refund_due_at ? <> by <strong>{formatEventDateTime(r.refund_due_at)}</strong></> : ' within 2 working days'}.
-                                Your slot is released once that is settled.
-                              </p>
-                              <button className="myreg-cancel-undo" onClick={() => withdrawCancelRequest(r)}>
-                                <i className="fas fa-rotate-left"></i> Withdraw request
-                              </button>
-                            </div>
-                          ) : r.cancel_status === 'declined' ? (
-                            <div className="myreg-cancel-pending declined">
-                              <div className="myreg-cancel-pending-head">
-                                <i className="fas fa-circle-xmark"></i> Cancellation declined
-                              </div>
-                              <p>{r.refund_note || 'An admin reviewed your request and kept this registration. Please talk to the church office.'}</p>
-                              <button className="myreg-cancel-undo" onClick={() => openCancelRequest(r)}>
-                                <i className="fas fa-rotate-right"></i> Ask again
-                              </button>
-                            </div>
-                          ) : !isDone && (
-                            <button className="myreg-cancel-btn" onClick={() => openCancelRequest(r)}>
-                              <i className="fas fa-xmark"></i> Request Cancellation
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )
+              <EventsTickets
+                cards={myRegCards}
+                events={events}
+                userId={userData?.id}
+                userName={[userData?.firstname, userData?.lastname].filter(Boolean).join(' ')}
+                regQrCodes={regQrCodes}
+                myRegChip={myRegChip}
+                myRegConfirmed={myRegConfirmed}
+                myRegNeedsPayment={myRegNeedsPayment}
+                formatPersonName={formatPersonName}
+                formatDateTime={formatDateTime}
+                formatEventDateTime={formatEventDateTime}
+                onPay={openPayNowModal}
+                onCancel={openCancelRequest}
+                onWithdraw={withdrawCancelRequest}
+                onDetails={setEventDetail}
+                onBrowse={() => setEventsTab('all')}
+              />
             )}
 
             {/* ---- Export the attendees of one event ---- */}
@@ -32942,7 +32315,7 @@ ${row('Change', rc.change, 'change')}
                         registered ? (
                           <>
                             <button className="evt-detail-registered-btn" onClick={() => { setEventDetail(null); setEventsTab('mine'); loadMyRegistrations(); }}>
-                              <i className="fas fa-check-circle"></i> You&apos;re registered — View in My Registrations <i className="fas fa-arrow-right"></i>
+                              <i className="fas fa-check-circle"></i> You&apos;re registered — View my ticket <i className="fas fa-arrow-right"></i>
                             </button>
                             {/* Their own slot is taken; a group is still theirs to book. */}
                             {canJoin && isVerified && (
@@ -35637,6 +35010,35 @@ ${row('Change', rc.change, 'change')}
             </div>
           </section>
 
+          {/* ========== JOY AI (components/joy/JoyAiPage) ========== */}
+          <section className={`content-section ${activeSection === 'joy-ai' ? 'active' : ''}`}>
+            {userData?.id && canTeachJoy && (
+              <JoyAiPage
+                viewer={userData}
+                isSuperAdmin={isSuperAdmin}
+                active={activeSection === 'joy-ai'}
+                showToast={showToast}
+                onBadge={setJoyOpenQs}
+              />
+            )}
+          </section>
+
+          {/* ========== LIVE (components/live/LivePage) ========== */}
+          <section className={`content-section lv-section ${activeSection === 'live' ? 'active' : ''}`}>
+            {userData?.id && (
+              <LivePage
+                viewer={userData}
+                active={activeSection === 'live'}
+                showToast={showToast}
+                openChat={() => showSection('messages')}
+                isAdmin={canOpenSection(userData, 'social-media')}
+                onManage={() => showSection('social-media')}
+                onLiveChange={setLiveNow}
+                onMyGiving={() => openGive('my')}
+              />
+            )}
+          </section>
+
           {/* ========== CHAT (components/chat/ChatApp) ========== */}
           <section className={`content-section ch-section ${activeSection === 'messages' ? 'active' : ''}`}>
             {userData?.id && (
@@ -37754,9 +37156,17 @@ ${row('Change', rc.change, 'change')}
               <HomeSectionsCard actorId={userData.id} showToast={showToast} />
             )}
 
-            {/* ---- Documents Joy answers from (Super Admin only) ---- */}
-            {isSuperAdmin && activeSection === 'system-config' && userData?.id && (
-              <JoyKnowledgeManager actorId={userData.id} />
+            {/* ---- Joy's Knowledge has a page of its own now ---- */}
+            {isSuperAdmin && activeSection === 'system-config' && (
+              <div className="hero-cfg">
+                <div className="hero-cfg-head">
+                  <div>
+                    <h3><i className="fas fa-wand-magic-sparkles"></i> Joy&apos;s Knowledge moved</h3>
+                    <p>Joy&apos;s documents, the questions she couldn&apos;t answer and how she behaves are in Joy AI, first in System Settings.</p>
+                  </div>
+                  <button type="button" className="btn btn-primary" onClick={() => showSection('joy-ai')}>Open Joy AI</button>
+                </div>
+              </div>
             )}
 
             {/* ---- What the public hero shows ---- */}
@@ -38854,101 +38264,18 @@ ${row('Change', rc.change, 'change')}
 
           {/* ========== BIBLE READER ========== */}
           <section className={`content-section ${activeSection === 'bible-reader' ? 'active' : ''}`}>
-            <h2 className="section-title">Bible Reader</h2>
-
-            {/* Search + Translation Row */}
-            <div className="bible-search-translation-row">
-              <div className="bible-direct-input">
-                <div className="bible-direct-icon"><i className="fas fa-search"></i></div>
-                <input
-                  className="form-control"
-                  placeholder='e.g. "John 3:16" or "Ephesians 6:1"'
-                  value={directScripture}
-                  onChange={(e) => setDirectScripture(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && loadDirectScripture()}
-                />
-                <button className="btn-primary" onClick={loadDirectScripture}><i className="fas fa-arrow-right"></i> Go</button>
-              </div>
-              <div className="bible-version-bar">
-                <label><i className="fas fa-globe"></i> Translation:</label>
-                <select
-                  className="bible-version-select"
-                  value={bibleVersion}
-                  onChange={(e) => {
-                    setBibleVersion(e.target.value);
-                    localStorage.setItem('bibleVersionPref', e.target.value);
-                  }}
-                >
-                  {BIBLE_VERSIONS.map((v) => (
-                    <option key={v.value} value={v.value}>{v.label} — {v.fullName}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="bible-divider"><span>or browse by book</span></div>
-
-            {/* Book / Chapter / Verse Dropdowns */}
-            <div className="bible-controls">
-              <div className="form-group" style={{ flex: 2 }}><label>Book</label>
-                <select className="form-select" value={bibleBook} onChange={(e) => { setBibleBook(e.target.value); setBibleChapter(1); setBibleVerse(''); }} style={{ padding: '10px' }}>
-                  <optgroup label="Old Testament">
-                    {OLD_TESTAMENT_BOOKS.map((b) => (<option key={b} value={b}>{b}</option>))}
-                  </optgroup>
-                  <optgroup label="New Testament">
-                    {NEW_TESTAMENT_BOOKS.map((b) => (<option key={b} value={b}>{b}</option>))}
-                  </optgroup>
-                </select>
-              </div>
-              <div className="form-group" style={{ flex: 1 }}><label>Chapter</label>
-                <select className="form-select" value={bibleChapter} onChange={(e) => { setBibleChapter(parseInt(e.target.value)); setBibleVerse(''); }} style={{ padding: '10px' }}>
-                  {Array.from({ length: BIBLE_BOOKS[bibleBook] || 1 }, (_, i) => i + 1).map((c) => (<option key={c} value={c}>{c}</option>))}
-                </select>
-              </div>
-              <div className="form-group" style={{ flex: 1 }}><label>Verse <span style={{ fontSize: '0.75rem', color: '#999' }}>(optional)</span></label>
-                <select className="form-select" value={bibleVerse} onChange={(e) => setBibleVerse(e.target.value)} style={{ padding: '10px' }}>
-                  <option value="">All</option>
-                  {Array.from({ length: getVerseCount(bibleBook, bibleChapter) }, (_, i) => i + 1).map((v) => (<option key={v} value={v}>{v}</option>))}
-                </select>
-              </div>
-              <button className="btn-primary bible-read-btn" onClick={() => loadBibleChapter()} style={{ padding: '10px 24px' }}><i className="fas fa-book-open"></i> Read</button>
-            </div>
-
-            {/* Bible Text Display */}
-            {bibleText && <div className="bible-text-display" ref={bibleTextRef} style={{ position: 'relative' }}><pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-scripture)', lineHeight: 1.8 }}>{bibleText}</pre>
-              {highlightPopup.visible && (
-                <button className="highlight-ask-btn" onMouseDown={(e) => e.preventDefault()} onClick={askHighlightedText} style={{ position: 'absolute', left: highlightPopup.x, top: highlightPopup.y, transform: 'translate(-50%, -100%)' }}>
-                  <i className="fas fa-question-circle"></i> Ask about this
-                </button>
-              )}
-            </div>}
-
-            {/* Ask about this passage */}
-            {bibleText && (
-              <div className="bible-qa" style={{ marginTop: 20 }}>
-                <h3><i className="fas fa-comment-dots"></i> Ask about this passage</h3>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <input className="form-control" placeholder="Ask a question about this scripture..." value={bibleQuestion} onChange={(e) => setBibleQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && askBibleQuestionHandler()} style={{ padding: '10px 15px' }} />
-                  <button className="btn-primary" onClick={askBibleQuestionHandler}><i className="fas fa-paper-plane"></i> Ask</button>
-                </div>
-                {bibleAnswer && bibleAnswer !== 'Thinking...' && (
-                  <div className="bible-answer-card" style={{ marginTop: 15 }}>
-                    <div className="bible-answer-header">
-                      <span><i className="fas fa-lightbulb"></i> AI Explanation</span>
-                      <button className="bible-copy-btn" onClick={copyBibleAnswer}>
-                        <i className={answerCopied ? 'fas fa-check' : 'fas fa-copy'}></i> {answerCopied ? 'Copied!' : 'Copy'}
-                      </button>
-                    </div>
-                    <div className="bible-answer-body">{renderMarkdown(bibleAnswer)}</div>
-                  </div>
-                )}
-                {bibleAnswer === 'Thinking...' && (
-                  <div className="bible-thinking" style={{ marginTop: 15 }}>
-                    <div className="bible-thinking-dots"><span></span><span></span><span></span></div>
-                    <span>Analyzing scripture...</span>
-                  </div>
-                )}
-              </div>
+            {/* components/bible/BibleReader: the chapter, a member's highlights
+                and notes, and Joy beside it. Mounted only while open, so the
+                rest of the dashboard never loads Bible text it is not showing. */}
+            {activeSection === 'bible-reader' && (
+              <BibleReader
+                userId={userData?.id}
+                canOpen={canGoTo}
+                onGo={showSection}
+                onShareToHub={shareToCommunityHub}
+                onSetLifeVerse={setLifeVerseFromReader}
+                toast={showToast}
+              />
             )}
           </section>
 

@@ -61,6 +61,17 @@ export const POLL_MS = {
   chatInbox: 60000,
   // The number on the sidebar's Chat item, anywhere in the dashboard.
   chatSummary: 60000,
+  // Dashboard > Live (components/live). The red LIVE on its sidebar item,
+  // anywhere in the dashboard (a CDN-cached read).
+  liveBadge: 60000,
+  // While Live is open: the list of services (also CDN-cached), and the
+  // chat and hearts of the service on screen - quick while it is live, slow
+  // for a replay.
+  liveLibrary: 60000,
+  liveRoom: 8000,
+  liveRoomReplay: 45000,
+  // The number on Joy AI in the sidebar (Admins, the Super Admin).
+  joyUnanswered: 300000,
 };
 
 // Treat the user as idle after this long with no interaction; idle tabs stop polling.

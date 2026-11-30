@@ -12,7 +12,8 @@
 // Then: thank you, a verse, and - for somebody not signed in - one offer of a
 // free account to keep track of their giving. Nobody needs an account to give.
 //
-//   <GiveButton mode="tithes" />                   on the Sunday Service page
+//   <GiveModal mode="tithes" preset={...} />      Tithes & Offering under the Sunday Service
+//                                                  (components/stage TithesStrip), for a signed-in account
 //   <GiveButton mode="donation" campaign={drive} /> on a drive's page
 
 import { useEffect, useId, useRef, useState } from 'react';

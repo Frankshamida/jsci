@@ -289,6 +289,61 @@ body.dark-mode .ss { --ss-floor: rgba(0, 0, 0, 0.38); }
 .ss-person.is-cheer .ss-a-sit, .ss-person.is-cheer .ss-a-stand { opacity: 0; }
 .ss-person.is-cheer .ss-a-up { opacity: 1; animation: ss-wave 0.4s ease-in-out infinite alternate; }
 @keyframes ss-wave { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+/* ---- Ask a question: the church office (seatScene.js) ---- */
+.ss .ss-stage, .ss .ss-ask { transition: opacity 0.4s; }
+.ss-ask { position: absolute; left: 0; top: 0; width: 720px; height: 290px; transform-origin: 0 0; opacity: 0; pointer-events: none; font-family: var(--font-body), Outfit, system-ui, sans-serif; }
+.ss.is-asking .ss-ask { opacity: 1; }
+.ss.is-asking .ss-stage { opacity: 0; pointer-events: none; }
+.ss-office { position: absolute; inset: 0; transform: scale(1.15); }
+.ss-desk-top { position: absolute; top: 150px; width: 300px; height: 44px; z-index: 4; }
+.ss-desk { position: absolute; top: 190px; width: 300px; height: 92px; z-index: 4; }
+.ss-desk-top svg, .ss-desk svg, .ss-env svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.ss .ss-steam { transform-box: fill-box; transform-origin: 50% 100%; animation: ss-steam 2.6s ease-in-out infinite; }
+.ss .ss-steam.ss-s2 { animation-delay: 1.3s; }
+@keyframes ss-steam { 0% { opacity: 0; transform: translateY(4px); } 40% { opacity: 0.55; } 100% { opacity: 0; transform: translateY(-6px); } }
+.ss .ss-say { bottom: 190px; z-index: 7; transition: opacity 0.45s ease, transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ss.is-compact .ss-say { max-width: 280px; }
+.ss-dots { display: inline-flex; gap: 0.32em; padding: 0.25em 0.15em; }
+.ss-dots i { width: 0.5em; height: 0.5em; border-radius: 50%; background: #c9a646; animation: ss-dot 1s ease-in-out infinite; }
+.ss-dots i:nth-child(2) { animation-delay: 0.15s; }
+.ss-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ss-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.45; } 30% { transform: translateY(-0.32em); opacity: 1; } }
+/* The helper: breathes, leans in to listen, reads, nods, and waves with one hand. */
+.ss .ss-front-view { transform-origin: 50% 100%; }
+.ss .ss-ask .ss-person .ss-front-view { transition: opacity 0.22s, rotate 0.9s cubic-bezier(0.4, 0, 0.2, 1); animation: ss-breathe-soft 4.5s ease-in-out infinite; }
+@keyframes ss-breathe-soft { 50% { translate: 0 -0.6px; } }
+.ss .ss-person.is-listen .ss-front-view { rotate: -2deg; }
+.ss .ss-ask .ss-person .ss-a-sit > *, .ss .ss-ask .ss-person .ss-a-up > * { transition: opacity 0.5s ease; }
+.ss .ss-ask .ss-person .ss-a-up { opacity: 1; transform-box: view-box; transform-origin: 42.5px 41px; }
+.ss .ss-ask .ss-person .ss-a-up > * { opacity: 0; }
+.ss .ss-ask .ss-person.is-wave .ss-a-up > :nth-child(n+4) { opacity: 1; }
+.ss .ss-ask .ss-person.is-wave .ss-a-sit > :nth-child(2), .ss .ss-ask .ss-person.is-wave .ss-a-sit > :nth-child(4), .ss .ss-ask .ss-person.is-wave .ss-a-sit > :nth-child(6) { opacity: 0; }
+.ss .ss-ask .ss-person.is-wave .ss-a-up { animation: ss-hello 1.3s ease-in-out 0.3s 2; }
+@keyframes ss-hello { 0%, 100% { transform: rotate(0); } 35% { transform: rotate(5deg); } 70% { transform: rotate(-3deg); } }
+.ss .ss-ask .ss-person.is-read .ss-front-view { animation: ss-nod-soft 1.6s ease-in-out 2; }
+.ss .ss-ask .ss-person.is-nod .ss-front-view { animation: ss-nod-soft 1.4s ease-in-out 1; }
+@keyframes ss-nod-soft { 0%, 100% { translate: 0 0; } 50% { translate: 0 1.4px; } }
+/* The note: an envelope that opens, shows the letter and gets a green check. */
+.ss-env { position: absolute; left: 0; top: 0; width: 44px; height: 33px; z-index: 5; opacity: 0; }
+.ss-env.is-on { opacity: 1; }
+.ss .ss-flap { transform-box: fill-box; transform-origin: 50% 0; transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+.ss .ss-env.is-open .ss-flap { transform: scaleY(-1); }
+.ss .ss-letter { transform: translateY(6px); transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1) 0.35s; }
+.ss .ss-env.is-open .ss-letter { transform: translateY(-9px); }
+.ss .ss-ok { opacity: 0; transform-box: fill-box; transform-origin: 50% 50%; transform: scale(0.3); transition: opacity 0.25s, transform 0.45s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.ss .ss-env.is-ok .ss-ok { opacity: 1; transform: scale(1); }
+/* The office window: its sky follows the visitor's clock. */
+.ss-win2 { position: absolute; top: 14px; width: 300px; height: 172px; --wframe: #efe9dd; --glow: #cfe6f8; --glow-a: 0.3; }
+.ss-win2 svg { width: 100%; height: 100%; display: block; overflow: visible; position: relative; }
+.ss-win2 .ss-wframe { stroke: var(--wframe); }
+.ss-win2 .ss-wframe-fill { fill: var(--wframe); }
+.ss-win2-glow { position: absolute; inset: 8px; border-radius: 6px; background: var(--glow); opacity: var(--glow-a); filter: blur(28px); transform: scale(1.25, 1.4) translateY(14%); }
+.ss-win2 .ss-stars circle { animation: ss-twinkle 3.4s ease-in-out infinite; }
+@keyframes ss-twinkle { 50% { opacity: 0.35; } }
+.ss-win2 .ss-cl { animation: ss-cloud 70s ease-in-out infinite alternate; }
+.ss-win2 .ss-cl:nth-child(2) { animation-duration: 90s; animation-delay: -30s; }
+.ss-win2 .ss-cl:nth-child(3) { animation-duration: 60s; animation-delay: -12s; }
+@keyframes ss-cloud { from { transform: translateX(-26px); } to { transform: translateX(26px); } }
 @media (prefers-reduced-motion: reduce) {
   .ss, .ss *, .ss *::before, .ss *::after { animation: none !important; transition: none !important; }
 }
