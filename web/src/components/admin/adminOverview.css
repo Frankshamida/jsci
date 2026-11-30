@@ -93,7 +93,7 @@ body.dark-mode .ao, body.dark-mode .ao-tip {
 /* ---- Needs your attention ---- */
 .ao-attn { padding: 16px 18px; }
 .ao-attn h3, .ao-chart h3 { font-size: 16px; font-weight: 700; line-height: 1.3; }
-.ao-attn-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.ao-attn-list { display: grid; grid-template-columns: repeat(var(--ao-attn-n, 4), minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .ao-att {
   position: relative; display: flex; gap: 12px; align-items: center; padding: 12px 28px 12px 12px;
   border-radius: 12px; background: var(--ao-soft); border: 1px solid transparent; text-align: left; color: var(--ao-ink);

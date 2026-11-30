@@ -58,6 +58,7 @@ import MemberOverview from '@/components/home/MemberOverview';
 import SermonsSection from '@/components/sermons/SermonsSection';
 import DevelopersManager from '@/components/developers/DevelopersManager';
 import HomeSectionsCard from '@/components/homeSections/HomeSectionsCard';
+import { useHomeSections } from '@/components/HomeSectionsProvider';
 import VisitRequests from '@/components/visitors/VisitRequests';
 import SidebarNav from '@/components/sidebar/SidebarNav';
 import BrandLockup from '@/components/sidebar/BrandLockup';
@@ -1291,6 +1292,10 @@ function heroSizeWarning(videos, name) {
 
 export default function DashboardPage() {
   const router = useRouter();
+  // A homepage section the Super Admin hid (System Config > Homepage Sections)
+  // takes its own dashboard pages with it: hiding ISOM removes ISOM Management
+  // and ISOM Inquiries from every sidebar and Home card (lib/homeSections.js).
+  const { sectionOpen: homeSectionOpen } = useHomeSections();
 
   // Core state
   const [userData, setUserData] = useState(null);
@@ -3408,6 +3413,11 @@ export default function DashboardPage() {
       showToast('🚫 This page is not part of your role', 'warning');
       return;
     }
+    // Switched off with its homepage section (ISOM hidden in System Config).
+    if (!homeSectionOpen(sectionId)) {
+      showToast('🚫 This page is off while its homepage section is hidden', 'warning');
+      return;
+    }
     // Block navigation if the sidebar section is disabled by SuperAdmin
     // Checks both sidebar-level toggles AND action-level feature toggles
     if (sectionId !== 'home' && userRole !== ROLES.SUPER_ADMIN) {
@@ -3478,6 +3488,7 @@ export default function DashboardPage() {
   // A section link that will open: the account's roles own it and it is not
   // switched off. The Pastor's Home shows only these.
   const canGoTo = (sectionId) => !!userData && canOpenSection(userData, sectionId)
+    && homeSectionOpen(sectionId)
     && (sectionId === 'home' || userRole === ROLES.SUPER_ADMIN || isSidebarItemEnabled(userRole, sectionId, permissionOverrides));
 
   // Chat with one person, from the Pastor's Home care list. The person is
@@ -13343,10 +13354,12 @@ Examples:
 
   // Strict, by role: however a section was reached (sidebar, a button, the
   // URL, back / forward), an account only stays on sections its roles own.
+  // Same for a page switched off with its homepage section: hiding ISOM while
+  // someone is on ISOM Inquiries sends them Home.
   useEffect(() => {
     if (!userData || !permissionsLoaded) return;
-    if (!canOpenSection(userData, activeSection)) setActiveSection('home');
-  }, [userData, activeSection, permissionsLoaded]);
+    if (!canOpenSection(userData, activeSection) || !homeSectionOpen(activeSection)) setActiveSection('home');
+  }, [userData, activeSection, permissionsLoaded, homeSectionOpen]);
 
   // Preferences > Start Dashboard, and the "always start here" box.
   const saveDefaultDashboard = async (key) => {
@@ -22652,8 +22665,11 @@ ${row('Change', rc.change, 'change')}
   // (SECTION_ACCESS - an account with several roles gets all of theirs).
   // Then the SuperAdmin's Permissions Control toggles, which can only hide:
   // sidebar-level (sidebar.*) and action-level (events.view, ...) alike.
+  // Last, pages switched off with a hidden homepage section (ISOM), for every
+  // role including Super Admin.
   const sidebarMenu = rawSidebarMenu.filter((item) => canOpenSection(userData, item.section)
-    && isSidebarItemEnabled(userRole, item.section, permissionOverrides));
+    && isSidebarItemEnabled(userRole, item.section, permissionOverrides)
+    && homeSectionOpen(item.section));
 
   // ---- The sidebar for this role (lib/sidebarLayout.js) ----
   // Pinned pages under Home, then dropdowns in the order the role uses them.

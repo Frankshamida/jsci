@@ -10,6 +10,7 @@
 import { useCallback, useState } from 'react';
 import { useSmartPoll, POLL_MS } from '@/lib/pollingConfig';
 import { peso } from '@/lib/giving';
+import { useHomeSections } from '@/components/HomeSectionsProvider';
 import PastorReports from './PastorReports';
 import './pastorOverview.css';
 
@@ -201,6 +202,9 @@ function Donut({ totals }) {
 
 function Attention({ data, canOpen, go, eventsSection }) {
   const { sunday, cares, isom, events, care } = data;
+  // ISOM hidden on the homepage (System Config) switches ISOM Inquiries off:
+  // its chip is left out, not shown unclickable.
+  const { sectionOpen } = useHomeSections();
   const items = [];
   const push = (tone, icon, text, target) => items.push({ tone, icon, text, target: target && canOpen(target) ? target : null });
   if (cares?.totals?.follow) push('red', 'fa-hand-holding-heart', `${plural(cares.totals.follow, 'member')} ${cares.totals.follow === 1 ? 'needs' : 'need'} a follow-up`, 'joyful-cares');
@@ -212,7 +216,7 @@ function Attention({ data, canOpen, go, eventsSection }) {
   }
   const toCheck = (events || []).reduce((s, e) => s + (e.toCheck || 0), 0);
   if (toCheck) push('blue', 'fa-receipt', `${plural(toCheck, 'event payment')} to check`, eventsSection);
-  if (isom?.waiting) push('blue', 'fa-user-graduate', `${plural(isom.waiting, 'ISOM inquiry', 'ISOM inquiries')} waiting`, 'isom-inquiries');
+  if (isom?.waiting && sectionOpen('isom-inquiries')) push('blue', 'fa-user-graduate', `${plural(isom.waiting, 'ISOM inquiry', 'ISOM inquiries')} waiting`, 'isom-inquiries');
   if (care.unverifiedNew) push('amber', 'fa-user-clock', `${plural(care.unverifiedNew, 'new account')} not verified yet`, null);
 
   return (

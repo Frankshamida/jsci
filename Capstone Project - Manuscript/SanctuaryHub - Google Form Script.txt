@@ -1,0 +1,134 @@
+/**
+ * SanctuaryHub: Church Needs Assessment Questionnaire -> Google Form
+ *
+ * HOW TO USE (one time only):
+ *   1. Open https://script.google.com while signed in to the Google account that should own the form.
+ *   2. Click "New project". Delete the sample code and paste ALL of this file.
+ *   3. Click Save (disk icon). Pick "createNeedsAssessmentForm" in the function list, then click Run.
+ *   4. Allow access: Review permissions > choose your account > Advanced > Go to project > Allow.
+ *   5. Open "Execution log" at the bottom. It shows three links:
+ *        - FORM LINK: share this with respondents (or open it on your phone for interviews)
+ *        - EDIT LINK: for your team only
+ *        - RESPONSES SHEET: every answer lands here with a timestamp
+ *   Run it only once. Each run makes a new copy of the form.
+ */
+function createNeedsAssessmentForm() {
+  var form = FormApp.create('SanctuaryHub: Church Needs Assessment Questionnaire');
+
+  form.setDescription(
+    'Dear Respondent, we are Information Technology students of the University of Cebu planning SanctuaryHub, ' +
+    'a proposed web-based church management platform. This questionnaire asks how your church does things today ' +
+    'and what would help, so the system fits real needs. It takes about 5 minutes. Your answers are confidential, ' +
+    'participation is voluntary, and the results will be used only for academic purposes.\n\n' +
+    'If a member of our team is helping you, they will read each question aloud and mark the answer you give.'
+  );
+  form.setProgressBar(true);
+  form.setShowLinkToRespondAgain(true);   // lets an interviewer start the next respondent right away
+  form.setAllowResponseEdits(false);
+  form.setConfirmationMessage('Thank you for your time and honest answers.');
+
+  var SCALE_HELP = 'Choose a number: 1 Strongly Disagree, 2 Disagree, 3 Neutral, 4 Agree, 5 Strongly Agree.';
+  function scale(title) {
+    form.addScaleItem()
+      .setTitle(title)
+      .setBounds(1, 5)
+      .setLabels('Strongly Disagree', 'Strongly Agree')
+      .setRequired(true);
+  }
+
+  // ---------------- Part I. Respondent Profile
+  form.addSectionHeaderItem().setTitle('Part I. Respondent Profile');
+
+  form.addMultipleChoiceItem()
+    .setTitle('1. Your role in the church:')
+    .setChoiceValues([
+      'Guest / Visitor',
+      'Church Member',
+      'Ministry Member (serves in a ministry)',
+      'Pastor',
+      'Church Administrator / Office Staff',
+      'Church IT / System Administrator'
+    ])
+    .setRequired(true);
+
+  form.addTextItem()
+    .setTitle('2. If you serve in a ministry, which one and your position:')
+    .setHelpText('Example: Praise and Worship – Song Leader; Media – Lyrics; Ushers. Leave blank if none.');
+
+  form.addMultipleChoiceItem()
+    .setTitle('3. How often do you use a smartphone or computer with internet?')
+    .setChoiceValues(['Daily', 'A few times a week', 'Rarely'])
+    .setRequired(true);
+
+  // ---------------- Part II. How Things Are Done Today
+  form.addPageBreakItem().setTitle('Part II. How Things Are Done Today');
+
+  form.addCheckboxItem()
+    .setTitle('4. How do you usually receive church schedules and announcements? (Check all that apply.)')
+    .setChoiceValues([
+      'Announced during service',
+      'Group chat (e.g., Messenger)',
+      'Printed or bulletin board',
+      'Text or call'
+    ])
+    .showOtherOption(true)
+    .setRequired(true);
+
+  form.addCheckboxItem()
+    .setTitle('5. How is attendance (services, practices, events) recorded? (Check all that apply.)')
+    .setChoiceValues(['Paper sign-in', 'Roll call by a leader', 'Spreadsheet', 'Not recorded', 'Not sure'])
+    .setRequired(true);
+
+  // ---------------- Part III. Current Challenges
+  form.addPageBreakItem().setTitle('Part III. Current Challenges').setHelpText(SCALE_HELP);
+  scale('6. Ministries have schedule conflicts or last-minute changes.');
+  scale('7. Announcements and updates are often missed or misunderstood.');
+  scale('8. Attendance, schedules, and member records are not kept in one place.');
+  scale('9. Organizing events and their volunteers takes too much time and effort.');
+
+  // ---------------- Part IV. Needed Features
+  form.addPageBreakItem()
+    .setTitle('Part IV. Needed Features: “A church system would help if it had…”')
+    .setHelpText(SCALE_HELP);
+  scale('10. A church website with announcements, upcoming events, and news, and an online account for each person.');
+  scale('11. One shared schedule for ministry meetings, church events, and worship duties.');
+  scale('12. Accounts by role, so each person sees only what they need (e.g., members, pastors, administrators).');
+  scale('13. Online song lineups, practice schedules, and substitute or excuse requests for the worship team.');
+  scale('14. A Bible reader and an AI assistant that answers church questions anytime (e.g., service times, events).');
+  scale('15. A community feed where members can post, react, and comment.');
+  scale('16. Built-in chat for ministries and members.');
+  scale('17. Attendance reports that help leaders follow up members.');
+  scale('18. Online giving of tithes, offerings, and donations.');
+  scale('19. Online assigning of roles and tasks to event volunteers.');
+
+  // ---------------- Part V. Readiness
+  form.addPageBreakItem().setTitle('Part V. Readiness').setHelpText(SCALE_HELP);
+  scale('20. I would use such a system if the church introduces it.');
+  scale('21. I could learn to use it with a short training.');
+  scale('22. Protecting members’ personal data should be a top priority.');
+  scale('23. A system like this could help other churches too.');
+
+  form.addMultipleChoiceItem()
+    .setTitle('24. Which would help you learn the system best?')
+    .setChoiceValues(['Live demo at church', 'Printed guide', 'Video tutorial', 'One-on-one help'])
+    .setRequired(true);
+
+  // ---------------- Part VI. Comments
+  form.addPageBreakItem().setTitle('Part VI. Comments');
+  form.addParagraphTextItem()
+    .setTitle('25. Which church task would you most like to be easier, and why?');
+
+  // ---------------- Response sheet (answers arrive with a timestamp)
+  var sheet = SpreadsheetApp.create('SanctuaryHub Needs Assessment - Responses');
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, sheet.getId());
+
+  // Newer Google accounts create forms unpublished; publish it so the link works.
+  try { if (typeof form.setPublished === 'function') form.setPublished(true); } catch (e) {}
+  form.setAcceptingResponses(true);
+
+  var link = form.getPublishedUrl();
+  try { link = form.shortenFormUrl(link); } catch (e) {}
+  console.log('FORM LINK (share with respondents): ' + link);
+  console.log('EDIT LINK (team only): ' + form.getEditUrl());
+  console.log('RESPONSES SHEET: ' + sheet.getUrl());
+}

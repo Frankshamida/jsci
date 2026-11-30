@@ -14,6 +14,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { useSmartPoll, POLL_MS } from '@/lib/pollingConfig';
 import { peso } from '@/lib/giving';
+import { useHomeSections } from '@/components/HomeSectionsProvider';
 import './adminOverview.css';
 
 const TZ = 'Asia/Manila';
@@ -445,6 +446,9 @@ export function AdminOverviewView({ data, storage, error, onRetry, firstname, is
   const [anim, setAnim] = useState(true); // the charts draw in
   const [intro, setIntro] = useState(true); // the first load only: attention and figures too
   const [tip, tipNode] = useTip();
+  // A tile for a page switched off with its homepage section (ISOM hidden in
+  // System Config) is left out, not just made unclickable.
+  const { sectionOpen } = useHomeSections();
   const ready = !!data;
 
   useEffect(() => {
@@ -584,6 +588,7 @@ export function AdminOverviewView({ data, storage, error, onRetry, firstname, is
   const usedPct = storage?.credits?.limit ? Math.min(100, Math.round(storage.credits.usedPercent || (storage.credits.usage / storage.credits.limit) * 100)) : null;
   const sysTitle = usedPct == null ? 'System' : usedPct >= 90 ? 'Storage is almost full' : usedPct >= 75 ? 'Storage is filling up' : 'System is healthy';
   const week7 = system?.days || [];
+  const attention = attentionItems(data.attention).filter((a) => sectionOpen(a.go));
 
   return (
     <div className={`ao${intro ? ' ao-intro' : ''}`}>
@@ -591,8 +596,9 @@ export function AdminOverviewView({ data, storage, error, onRetry, firstname, is
 
       <section className="ao-card ao-attn" aria-labelledby="ao-attn">
         <h3 id="ao-attn">Needs your attention</h3>
-        <div className="ao-attn-list">
-          {attentionItems(data.attention).map((a) => {
+        {/* As many columns as tiles (on a desk), so a tile left out leaves no hole. */}
+        <div className="ao-attn-list" style={{ '--ao-attn-n': attention.length }}>
+          {attention.map((a) => {
             const onClick = open(a.go);
             const v = a.n;
             const clear = v === 0;
