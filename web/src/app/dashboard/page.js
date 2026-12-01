@@ -59,6 +59,7 @@ import SermonsSection from '@/components/sermons/SermonsSection';
 import DevelopersManager from '@/components/developers/DevelopersManager';
 import HomeSectionsCard from '@/components/homeSections/HomeSectionsCard';
 import { useHomeSections } from '@/components/HomeSectionsProvider';
+import CommunityHub from '@/components/hub/CommunityHub';
 import VisitRequests from '@/components/visitors/VisitRequests';
 import SidebarNav from '@/components/sidebar/SidebarNav';
 import BrandLockup from '@/components/sidebar/BrandLockup';
@@ -2136,6 +2137,11 @@ export default function DashboardPage() {
   // NOT on every reaction, so reacting doesn't reshuffle/hide the post.
   const [communityPostOrder, setCommunityPostOrder] = useState([]);
   const [newPostContent, setNewPostContent] = useState('');
+  // The Community Hub (components/hub): mounted on the first visit, and a
+  // post started elsewhere (the Bible Reader's Share) for its composer.
+  const [hubMounted, setHubMounted] = useState(false);
+  const [hubDraft, setHubDraft] = useState('');
+  const clearHubDraft = useCallback(() => setHubDraft(''), []);
   const [commentInputs, setCommentInputs] = useState({});
   const [postComments, setPostComments] = useState({});
   const [showComments, setShowComments] = useState({});
@@ -3449,8 +3455,6 @@ export default function DashboardPage() {
     if (sectionId === 'daily-quote') fetchDailyQuote();
     if (sectionId === 'events' || sectionId === 'events-management') { loadEvents(); loadMyRegistrations(); }
     if (sectionId === 'announcements' || sectionId === 'announcements-management') loadAnnouncements();
-    if (sectionId === 'community-hub' && canOpenCommunityHub) loadCommunityPosts();
-    if (sectionId === 'community-hub' && canOpenCommunityHub) loadLiveStreams();
     if (sectionId === 'recordings') { loadRecordings(); loadPracticeRecordingsListing(); }
     if (sectionId === 'attendance-management') { loadAttendance(); loadAdminUsers(); }
     if (sectionId === 'rfid-reader') { loadRfidEventCards(); loadRfidCards(); loadRfidScans(); loadAdminUsers(); loadEvents(); }
@@ -3883,11 +3887,10 @@ export default function DashboardPage() {
     } catch (e) { console.warn('[Community] loadPosts error:', e.message); }
   };
 
-  // Ensure reactions reflect the logged-in user after auth refresh
+  // The Community Hub loads its own posts (components/hub); it is mounted on
+  // the first visit and kept.
   useEffect(() => {
-    if (activeSection === 'community-hub' && canOpenCommunityHub && userData?.id) {
-      loadCommunityPosts();
-    }
+    if (activeSection === 'community-hub') setHubMounted(true);
     if (activeSection === 'weekly-schedule') loadMeetings();
     loadMinistries();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load when a section opens; the loaders are new functions every render
@@ -7352,7 +7355,13 @@ export default function DashboardPage() {
   // opens: after the event is exactly when its list, payments, attendance,
   // reports and feedback are worked through. (Adding NEW attendees to it is
   // what stays shut - see the Add Attendee buttons.)
-  const canOpenEventRegs = (evt) => canManage(MODULES.UPDATE_EVENTS)
+  // Who runs Events: the Admin and Super Admin, and the Pastors, who create,
+  // edit and delete events too (lib/permissions). The registrations, payments
+  // and attendee export behind each event stay with the Admins: their APIs
+  // (api/events/registrations) answer Admins only.
+  const isEventsAdmin = userRole === 'Admin' || userRole === 'Super Admin';
+  const isEventManager = isEventsAdmin || userRole === ROLES.PASTOR;
+  const canOpenEventRegs = (evt) => isEventsAdmin && canManage(MODULES.UPDATE_EVENTS)
     && evt.is_published !== false;
 
   // Where an event is in its life, for the status pill.
@@ -12754,7 +12763,7 @@ Examples:
   // Share > "Share to Community Hub": the verse goes into the Hub's composer,
   // for the member to add their own words and post - nothing is posted for them.
   const shareToCommunityHub = (text) => {
-    setNewPostContent(text);
+    setHubDraft(text);
     showSection('community-hub');
   };
   // Share > "Set as my life verse": the profile's life verse, as My Profile saves it.
@@ -24351,7 +24360,7 @@ ${row('Change', rc.change, 'change')}
                 </div>
               </div>
               </>
-            ) : (userRole === 'Admin' || userRole === 'Super Admin') ? (
+            ) : isEventManager ? (
               <div className="um-hero evt-hero">
                 <div className="um-hero-bg"></div>
                 <div className="um-hero-content">
@@ -24367,7 +24376,7 @@ ${row('Change', rc.change, 'change')}
                       </button>
                     )}
                     {/* What attendees wrote after each event, on its public page. */}
-                    {!showEventForm && (
+                    {!showEventForm && isEventsAdmin && (
                       <button type="button" className="um-hero-btn is-ghost" onClick={openEventFeedback}>
                         <i className="fas fa-comment-dots"></i> Feedback
                       </button>
@@ -28756,7 +28765,8 @@ ${row('Change', rc.change, 'change')}
             )}
 
             {!showEventForm && !eventRegsModal && eventsTab === 'all' && (() => {
-              const isAdmin = userRole === 'Admin' || userRole === 'Super Admin';
+              // Event managers (Admins and Pastors) see drafts too, on the board.
+              const isAdmin = isEventManager;
               const visible = events.filter((evt) => {
                 if (isAdmin) return true;
                 if (evt.is_published === false) return false;
@@ -29166,7 +29176,7 @@ ${row('Change', rc.change, 'change')}
                         </div>
                       );
                     })()}
-                    {canManage(MODULES.UPDATE_EVENTS) && (() => {
+                    {isEventsAdmin && canManage(MODULES.UPDATE_EVENTS) && (() => {
                       // Open on a finished event too - see canOpenEventRegs.
                       const draft = evt.is_published === false;
                       return (
@@ -29191,9 +29201,11 @@ ${row('Change', rc.change, 'change')}
                         with sign-ups still has a list somebody has to work
                         from, and a finished event is the one most likely to be
                         asked for in writing. */}
-                    <button onClick={() => { setEventActionMenu(null); openExportModal(evt); }}>
-                      <i className="fas fa-file-export"></i> Export Data
-                    </button>
+                    {isEventsAdmin && (
+                      <button onClick={() => { setEventActionMenu(null); openExportModal(evt); }}>
+                        <i className="fas fa-file-export"></i> Export Data
+                      </button>
+                    )}
                     {evt.latitude && evt.longitude && (
                       <a href={`https://www.google.com/maps/dir/?api=1&destination=${evt.latitude},${evt.longitude}`} target="_blank" rel="noreferrer" onClick={() => setEventActionMenu(null)}><i className="fas fa-directions"></i> Directions</a>
                     )}
@@ -33656,942 +33668,26 @@ ${row('Change', rc.change, 'change')}
             <MinistryMeetings userData={userData} active={activeSection === 'ministry-meetings'} onToast={showToast} onConfirm={askConfirm} />
           </section>
 
-          {/* ========== COMMUNITY HUB ========== */}
+          {/* ========== COMMUNITY HUB (components/hub/CommunityHub): the church family's news feed ========== */}
           <section className={`content-section ${activeSection === 'community-hub' && canOpenCommunityHub ? 'active' : ''}`}>
             <h2 className="section-title">Community Hub</h2>
-
-            {/* Kindness Disclaimer */}
-            <div className="community-kindness-banner">
-              <div className="community-kindness-icon">🕊️</div>
-              <div className="community-kindness-text">
-                <strong>Let&apos;s build each other up in love</strong>
-                <p>&ldquo;Be kind and compassionate to one another, forgiving each other, just as in Christ God forgave you.&rdquo; — <em>Ephesians 4:32</em></p>
-                <span className="community-kindness-reminder">Please keep posts uplifting, respectful, and God-honoring. This is a safe space for our church family 💛</span>
-              </div>
-            </div>
-
-            {/* === 🎂 COMMUNITY BIRTHDAY CELEBRATION CARDS (24hrs) === */}
-            {todaysBirthdays.length > 0 && (
-              <div className="cbday-section">
-                <div className="cbday-section-header">
-                  <span className="cbday-section-icon">🎂</span>
-                  <div>
-                    <h3 className="cbday-section-title">Birthday Celebrations Today!</h3>
-                    <p className="cbday-section-sub">Wish our celebrants a blessed birthday 🎉</p>
-                  </div>
-                  <span className="cbday-24h-badge"><i className="fas fa-clock"></i> 24h</span>
-                </div>
-
-                {todaysBirthdays.map((b, i) => {
-                  const verse = getBirthdayVerse(b.fullName);
-                  const liked = communityBdayLiked[b.fullName];
-                  const likeCount = communityBdayLikeCount[b.fullName] || 0;
-                  const likeAnim = communityBdayLikeAnim[b.fullName];
-                  const comments = communityBdayComments[b.fullName] || [];
-                  const showComms = showCommunityBdayComments[b.fullName];
-                  return (
-                    <div key={i} className="cbday-card">
-                      {/* Confetti decorations */}
-                      <div className="cbday-card-confetti">
-                        <span>🎊</span><span>✨</span><span>🎉</span><span>🎈</span><span>⭐</span><span>🎊</span>
-                      </div>
-
-                      {/* Hero section with big avatar */}
-                      <div className="cbday-card-hero">
-                        <div className="cbday-card-avatar">
-                          {b.profile_picture ? (
-                            <img src={b.profile_picture} alt={b.fullName} referrerPolicy="no-referrer" />
-                          ) : (
-                            <span className="cbday-card-initials">{b.firstname?.[0]}{b.lastname?.[0]}</span>
-                          )}
-                          <div className="cbday-card-avatar-ring"></div>
-                        </div>
-                        <div className="cbday-card-celebration-text">
-                          <span className="cbday-card-label">🎂 Happy Birthday!</span>
-                          <h2 className="cbday-card-name">{b.fullName}</h2>
-                          <span className="cbday-card-role"><i className="fas fa-church"></i> {b.ministry || 'Church Member'}</span>
-                        </div>
-                      </div>
-
-                      {/* Bible verse card */}
-                      <div className="cbday-verse-card">
-                        <div className="cbday-verse-icon">📖</div>
-                        <blockquote className="cbday-verse-text">&ldquo;{verse.verse}&rdquo;</blockquote>
-                        <cite className="cbday-verse-ref">— {verse.ref}</cite>
-                      </div>
-
-                      {/* Reactions footer */}
-                      <div className="cbday-card-footer">
-                        <button className={`cbday-like-btn${liked ? ' liked' : ''}${likeAnim ? ' animating' : ''}`} onClick={() => handleCommunityBdayLike(b.fullName)}>
-                          <i className={`${liked ? 'fas' : 'far'} fa-heart`}></i>
-                          <span>{likeCount}</span>
-                        </button>
-                        <button className={`cbday-comment-btn${showComms ? ' active' : ''}`} onClick={() => setShowCommunityBdayComments(prev => ({ ...prev, [b.fullName]: !prev[b.fullName] }))}>
-                          <i className="far fa-comment"></i>
-                          <span>{comments.length}</span>
-                        </button>
-                        <span className="cbday-card-date"><i className="fas fa-calendar-day"></i> {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</span>
-                      </div>
-
-                      {/* Comments section */}
-                      <div className={`cbday-comments-section${showComms ? ' open' : ''}`}>
-                        <div className="cbday-comments-inner">
-                          {comments.length === 0 && <p className="cbday-no-comments">Be the first to wish {b.firstname} a blessed birthday! 🎁</p>}
-                          {comments.map((c) => (
-                            <div key={c.id} className="cbday-comment">
-                              <div className="cbday-comment-avatar">
-                                {c.picture ? <img src={c.picture} alt="" referrerPolicy="no-referrer" /> : <span>{c.author?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>}
-                              </div>
-                              <div className="cbday-comment-body">
-                                <strong>{c.author}</strong>
-                                <p>{c.content}</p>
-                                <span className="cbday-comment-time">{formatDateTime(c.time)}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="cbday-comment-form">
-                          <input
-                            type="text"
-                            className="cbday-comment-input"
-                            placeholder={`Wish ${b.firstname} a happy birthday...`}
-                            value={communityBdayCommentInput[b.fullName] || ''}
-                            onChange={(e) => setCommunityBdayCommentInput(prev => ({ ...prev, [b.fullName]: e.target.value }))}
-                            onKeyDown={(e) => { if (e.key === 'Enter') handleCommunityBdayComment(b.fullName); }}
-                          />
-                          <button className="cbday-comment-send" onClick={() => handleCommunityBdayComment(b.fullName)}>
-                            <i className="fas fa-paper-plane"></i>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+            {/* Mounted on the first visit and kept, so a half-written post survives a trip to another section. */}
+            {userData?.id && canOpenCommunityHub && (hubMounted || activeSection === 'community-hub') && (
+              <CommunityHub
+                viewer={userData}
+                active={activeSection === 'community-hub'}
+                dark={darkMode}
+                canPost={canManage(MODULES.CREATE_POSTS) && featureOn('community.create_post')}
+                canReact={featureOn('community.like_comment')}
+                canPin={canManage(MODULES.PIN_POSTS)}
+                showToast={showToast}
+                askConfirm={askConfirm}
+                onMessage={(p) => { setChatIntent(p.id ? { userId: p.author_id, hubPost: p } : { userId: p.author_id }); showSection('messages'); }}
+                go={showSection}
+                draft={hubDraft}
+                onDraftUsed={clearHubDraft}
+              />
             )}
-
-            {/* === FACEBOOK LIVE STREAM VIEWER === */}
-            {liveStreams.filter(s => s.is_live && s.is_active).length > 0 && (
-              <div className="live-stream-community-section">
-                {liveStreams.filter(s => s.is_live && s.is_active).map((stream) => (
-                  <div key={stream.id} className={`live-stream-card${liveStreamFullscreen ? ' fullscreen-mode' : ''}`} ref={liveStreamFullscreenRef}>
-                    <div className="live-stream-card-header">
-                      <div className="live-stream-badge-row">
-                        <span className="live-badge-pulse"><i className="fas fa-circle"></i> LIVE</span>
-                        <h3 className="live-stream-caption">{stream.caption || 'Sunday Service Live'}</h3>
-                      </div>
-                      <div className="live-stream-header-actions">
-                        <button className="live-stream-share-btn" onClick={() => { setActiveLiveStream(stream); setShowLiveShareModal(true); setLiveShareCopied(false); }} title="Share Live Stream">
-                          <i className="fas fa-share-alt"></i>
-                          <span className="live-share-btn-label">Share</span>
-                        </button>
-                        {liveStreamFullscreen && (
-                          <button className={`live-stream-chat-toggle-btn${liveStreamCommentsVisible ? ' active' : ''}`} onClick={() => setLiveStreamCommentsVisible(prev => !prev)} title={liveStreamCommentsVisible ? 'Hide Chat' : 'Show Chat'}>
-                            <i className={`fas fa-comment${liveStreamCommentsVisible ? '-slash' : ''}`}></i>
-                            <span className="live-chat-toggle-label">{liveStreamCommentsVisible ? 'Hide Chat' : 'Show Chat'}</span>
-                          </button>
-                        )}
-                        <button className="live-stream-fullscreen-btn" onClick={toggleLiveStreamFullscreen} title={liveStreamFullscreen ? 'Exit Fullscreen' : 'Fullscreen & Landscape'}>
-                          <i className={`fas fa-${liveStreamFullscreen ? 'compress' : 'expand'}`}></i>
-                        </button>
-                      </div>
-                    </div>
-                    <div className="live-stream-body-layout">
-                      <div className="live-stream-video-area">
-                        <div className="live-stream-video-wrapper">
-                          <iframe src={extractIframeSrc(stream.iframe_url)} className="live-stream-iframe" allowFullScreen allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"></iframe>
-                          {/* Floating hearts */}
-                          <div className="live-stream-floating-hearts">
-                            {liveStreamFloatingHearts.map(hId => (
-                              <div key={hId} className="live-floating-heart"><i className="fas fa-heart"></i></div>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="live-stream-card-footer">
-                          <div className="live-stream-reactions-bar">
-                            <button className={`live-stream-heart-btn${liveStreamUserReacted ? ' reacted' : ''}${liveStreamReactAnimating ? ' animating' : ''}`} onClick={() => { setActiveLiveStream(stream); handleLiveStreamReaction(); }}>
-                              <i className={`${liveStreamUserReacted ? 'fas' : 'far'} fa-heart`}></i>
-                              <span>{liveStreamReactionCount}</span>
-                            </button>
-                            <button className="live-stream-comment-toggle" onClick={() => { setActiveLiveStream(stream); setLiveStreamCommentsVisible(true); loadLiveStreamComments(stream.id); loadLiveStreamReactions(stream.id); }}>
-                              <i className="far fa-comment"></i>
-                              <span>Comments</span>
-                            </button>
-                          </div>
-                          <span className="live-stream-posted-by">Posted by {stream.posted_by_name} • {formatDateTime(stream.created_at)}</span>
-                        </div>
-                      </div>
-
-                    {/* Live Comments Section - Side Panel in Fullscreen */}
-                    {activeLiveStream?.id === stream.id && liveStreamCommentsVisible && (
-                      <div className="live-stream-comments-section">
-                        <div className="live-stream-comments-header">
-                          <h4><i className="fas fa-comments"></i> Live Chat</h4>
-                          <span className="live-stream-comment-count">{liveStreamComments.reduce((acc, c) => acc + 1 + (c.replies?.length || 0), 0)} comments</span>
-                        </div>
-                        <div className="live-stream-comments-list">
-                          {liveStreamComments.length === 0 && <p className="live-stream-no-comments">No comments yet. Be the first to chat! 💬</p>}
-                          {liveStreamComments.map((comment) => (
-                            <div key={comment.id} className="live-stream-comment">
-                              <div className="live-stream-comment-avatar">
-                                {comment.user_picture ? <img src={comment.user_picture} alt="" referrerPolicy="no-referrer" /> : <span>{comment.user_name?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>}
-                              </div>
-                              <div className="live-stream-comment-body">
-                                <div className="live-stream-comment-bubble">
-                                  <strong>{comment.user_name}</strong>
-                                  <p>{comment.content}</p>
-                                </div>
-                                <div className="live-stream-comment-actions">
-                                  <span className="live-stream-comment-time">{formatDateTime(comment.created_at)}</span>
-                                  <button className={`live-stream-comment-like${comment.liked ? ' liked' : ''}${liveStreamCommentLikeAnimating[comment.id] ? ' animating' : ''}`} onClick={() => handleLiveCommentLike(comment.id)}>
-                                    <i className={`${comment.liked ? 'fas' : 'far'} fa-heart`}></i> {comment.likeCount > 0 && <span>{comment.likeCount}</span>}
-                                  </button>
-                                  <button className="live-stream-reply-btn" onClick={() => setLiveStreamReplyTo({ id: comment.id, user_name: comment.user_name })}>
-                                    <i className="fas fa-reply"></i> Reply
-                                  </button>
-                                  {userData?.id === comment.user_id && (
-                                    <button className="live-stream-delete-btn" onClick={() => handleDeleteLiveComment(comment.id)}>
-                                      <i className="fas fa-trash-alt"></i>
-                                    </button>
-                                  )}
-                                </div>
-                                {/* Replies */}
-                                {comment.replies && comment.replies.length > 0 && (
-                                  <div className="live-stream-replies">
-                                    {comment.replies.map((reply) => (
-                                      <div key={reply.id} className="live-stream-comment reply">
-                                        <div className="live-stream-comment-avatar small">
-                                          {reply.user_picture ? <img src={reply.user_picture} alt="" referrerPolicy="no-referrer" /> : <span>{reply.user_name?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>}
-                                        </div>
-                                        <div className="live-stream-comment-body">
-                                          <div className="live-stream-comment-bubble reply-bubble">
-                                            <strong>{reply.user_name}</strong>
-                                            <p>{reply.content}</p>
-                                          </div>
-                                          <div className="live-stream-comment-actions">
-                                            <span className="live-stream-comment-time">{formatDateTime(reply.created_at)}</span>
-                                            <button className={`live-stream-comment-like${reply.liked ? ' liked' : ''}${liveStreamCommentLikeAnimating[reply.id] ? ' animating' : ''}`} onClick={() => handleLiveCommentLike(reply.id)}>
-                                              <i className={`${reply.liked ? 'fas' : 'far'} fa-heart`}></i> {reply.likeCount > 0 && <span>{reply.likeCount}</span>}
-                                            </button>
-                                            {userData?.id === reply.user_id && (
-                                              <button className="live-stream-delete-btn" onClick={() => handleDeleteLiveComment(reply.id)}>
-                                                <i className="fas fa-trash-alt"></i>
-                                              </button>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        {/* Comment Input */}
-                        <div className="live-stream-comment-input-area">
-                          {liveStreamReplyTo && (
-                            <div className="live-stream-reply-indicator">
-                              <span>Replying to <strong>{liveStreamReplyTo.user_name}</strong></span>
-                              <button onClick={() => setLiveStreamReplyTo(null)}><i className="fas fa-times"></i></button>
-                            </div>
-                          )}
-                          <div className="live-stream-comment-input-row">
-                            <div className="live-stream-input-avatar">
-                              {userData?.profile_picture ? <img src={userData.profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{userData?.firstname?.[0]}{userData?.lastname?.[0]}</span>}
-                            </div>
-                            <input className="live-stream-comment-input" placeholder={liveStreamReplyTo ? `Reply to ${liveStreamReplyTo.user_name}...` : 'Write a comment...'} value={liveStreamCommentInput} onChange={(e) => setLiveStreamCommentInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleLiveStreamComment(); }} />
-                            <button className="live-stream-send-btn" onClick={handleLiveStreamComment} disabled={!liveStreamCommentInput.trim()}>
-                              <i className="fas fa-paper-plane"></i>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                    </div>{/* end live-stream-body-layout */}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Live Stream Share Modal */}
-            {showLiveShareModal && (
-              <div className="live-share-modal-overlay" onClick={() => setShowLiveShareModal(false)}>
-                <div className="live-share-modal" onClick={(e) => e.stopPropagation()}>
-                  <button className="live-share-modal-close" onClick={() => setShowLiveShareModal(false)}><i className="fas fa-times"></i></button>
-                  <div className="live-share-modal-header">
-                    <div className="live-share-modal-icon">🔴</div>
-                    <h3>Share Live Stream</h3>
-                    <p>Invite others to watch {activeLiveStream?.caption || 'our live service'}</p>
-                  </div>
-                  <div className="live-share-modal-body">
-                    <div className="live-share-preview">
-                      <img src="/assets/LOGO.png" alt="SanctuaryHub" className="live-share-preview-logo" />
-                      <div className="live-share-preview-info">
-                        <span className="live-share-preview-badge"><i className="fas fa-circle"></i> LIVE</span>
-                        <strong>{activeLiveStream?.caption || 'Sunday Service Live'}</strong>
-                        <span>{liveShareUrl.replace(/^https?:\/\//, '')}</span>
-                      </div>
-                    </div>
-                    <div className="live-share-buttons-grid">
-                      <button className="live-share-option facebook" onClick={shareLiveToFacebook}><i className="fab fa-facebook-f"></i><span>Facebook</span></button>
-                      <button className="live-share-option messenger" onClick={shareLiveToMessenger}><i className="fab fa-facebook-messenger"></i><span>Messenger</span></button>
-                      <button className="live-share-option whatsapp" onClick={shareLiveToWhatsApp}><i className="fab fa-whatsapp"></i><span>WhatsApp</span></button>
-                      <button className="live-share-option telegram" onClick={shareLiveToTelegram}><i className="fab fa-telegram-plane"></i><span>Telegram</span></button>
-                      {typeof navigator !== 'undefined' && navigator.share && (
-                        <button className="live-share-option native" onClick={shareLiveNative}><i className="fas fa-share-alt"></i><span>More</span></button>
-                      )}
-                    </div>
-                    <div className="live-share-copy-row">
-                      <div className="live-share-copy-input"><i className="fas fa-link"></i><input type="text" readOnly value={liveShareUrl} /></div>
-                      <button className={`live-share-copy-btn${liveShareCopied ? ' copied' : ''}`} onClick={handleLiveShareCopyLink}><i className={`fas ${liveShareCopied ? 'fa-check' : 'fa-copy'}`}></i> {liveShareCopied ? 'Copied!' : 'Copy'}</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="community-layout">
-              {/* Main feed */}
-              <div className="community-feed">
-                {canManage(MODULES.CREATE_POSTS) && featureOn('community.create_post') && (
-                  <div className="community-compose">
-                    <div className="community-compose-user">
-                      <div className="community-compose-avatar">
-                        {userData.profile_picture ? (
-                          <img src={userData.profile_picture} alt="" referrerPolicy="no-referrer" />
-                        ) : (
-                          <span>{initials}</span>
-                        )}
-                      </div>
-                      <span className="community-compose-name">{userData.firstname} {userData.lastname}</span>
-                    </div>
-                    <div className="community-compose-body">
-                      <textarea className="community-compose-input" placeholder="Share something with the community..." rows={3} value={newPostContent} onChange={(e) => setNewPostContent(e.target.value)} />
-                      {postPhotosPreviews.length > 0 && (
-                        <div className="community-photo-previews">
-                          {postPhotosPreviews.map((src, i) => (
-                            <div key={i} className="community-photo-preview-item">
-                              <img src={src} alt="" />
-                              <button className="community-photo-remove" onClick={() => removePostPhoto(i)}><i className="fas fa-times"></i></button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <div className="community-compose-actions">
-                        <div className="community-compose-left-actions">
-                          <label className="community-photo-btn" title="Add photos">
-                            <i className="fas fa-images"></i> <span className="photo-btn-label">Photo</span>
-                            <input type="file" accept="image/*" multiple hidden onChange={handlePostPhotoPick} />
-                          </label>
-                          <button className="community-verse-share-btn" onClick={() => setShowVerseShareModal(true)} title="Share a Bible verse">
-                            <i className="fas fa-bible"></i> <span className="verse-share-label">Bible Verse</span>
-                          </button>
-                        </div>
-                        <button className="btn-primary community-post-btn" onClick={handleCreatePost} disabled={(!newPostContent.trim() && postPhotos.length === 0) || postUploading}>
-                          {postUploading ? <><i className="fas fa-spinner fa-spin"></i> Posting...</> : <><i className="fas fa-paper-plane"></i> Post</>}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {communityPosts.length === 0 && (
-                  <div className="community-empty">
-                    <i className="fas fa-comments"></i>
-                    <p>No posts yet. Be the first to share!</p>
-                  </div>
-                )}
-
-                {orderedCommunityPosts.map((post, idx) => {
-                  // Mark as viewed when rendered
-                  if (!viewedPosts.includes(post.id)) {
-                    setTimeout(() => markPostViewed(post.id), 1500);
-                  }
-                  return (
-                  <div key={post.id} className={`community-post-card${post.is_pinned ? ' pinned' : ''}${deletingPost === post.id ? ' deleting' : ''}${!viewedPosts.includes(post.id) ? ' unseen' : ''}${postMenuOpen === post.id ? ' menu-open' : ''}`} style={{ animationDelay: `${idx * 0.05}s` }}>
-                    {post.is_pinned && <div className="community-pin-badge"><i className="fas fa-thumbtack"></i> Pinned</div>}
-                    <div className="community-post-header">
-                      <div className="community-post-author-avatar" onClick={() => handleViewProfile(post.author_id, post.author_name, post.author_picture)} style={{ cursor: 'pointer' }} title="View profile">
-                        {post.author_picture ? (
-                          <img src={post.author_picture} alt="" referrerPolicy="no-referrer" />
-                        ) : (
-                          <span>{post.author_name?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>
-                        )}
-                      </div>
-                      <div className="community-post-author-info">
-                        <span className="community-post-author-name" onClick={() => handleViewProfile(post.author_id, post.author_name, post.author_picture)} style={{ cursor: 'pointer' }}>{post.author_name}</span>
-                        <span className="community-post-time">{formatDateTime(post.created_at)}</span>
-                      </div>
-                      <div className="community-post-actions-top">
-                        {post.author_id && post.author_id !== userData?.id && canGoTo('messages') && (
-                          <button type="button" className="community-message-btn" title={`Message ${post.author_name || 'them'}`}
-                            onClick={() => { setChatIntent({ userId: post.author_id, hubPost: post }); showSection('messages'); }}>
-                            <i className="fas fa-comment"></i><span>Message</span>
-                          </button>
-                        )}
-                        {(canManage(MODULES.PIN_POSTS) || userData?.id === post.author_id) && (
-                          <div className="community-post-menu-wrapper">
-                            <button className="community-action-btn" onClick={() => setPostMenuOpen(postMenuOpen === post.id ? null : post.id)} title="More options">
-                              <i className="fas fa-ellipsis-h"></i>
-                            </button>
-                            {postMenuOpen === post.id && (
-                              <div className="community-dropdown-menu" onClick={() => setPostMenuOpen(null)}>
-                                {canManage(MODULES.PIN_POSTS) && (
-                                  <button className="community-dropdown-item" onClick={() => handlePinPost(post.id, post.is_pinned)}>
-                                    <i className={`fas fa-thumbtack`}></i> {post.is_pinned ? 'Unpin' : 'Pin Post'}
-                                  </button>
-                                )}
-                                {userData?.id === post.author_id && (
-                                  <>
-                                    <button className="community-dropdown-item" onClick={() => { setEditingPost(post.id); setEditPostContent(post.content); setEditPostPhotos([]); setEditPostPhotosPreviews([]); setEditRemoveImageIds([]); }}>
-                                      <i className="fas fa-edit"></i> Edit Post
-                                    </button>
-                                    <button className="community-dropdown-item delete" onClick={() => handleDeletePost(post.id)}>
-                                      <i className="fas fa-trash-alt"></i> Delete Post
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {editingPost === post.id ? (
-                      <div className="community-edit-box">
-                        <textarea className="community-compose-input" value={editPostContent} onChange={(e) => setEditPostContent(e.target.value)} rows={3} />
-                        {/* Existing images with remove option */}
-                        {(post.images || []).filter(img => !editRemoveImageIds.includes(img.id)).length > 0 && (
-                          <div className="community-photo-previews" style={{ marginTop: 8 }}>
-                            {(post.images || []).filter(img => !editRemoveImageIds.includes(img.id)).map((img) => (
-                              <div key={img.id} className="community-photo-preview-item">
-                                <img src={img.delivery_url || `/api/recordings/stream?fileId=${img.google_drive_file_id}`} alt="" />
-                                <button className="community-photo-remove" onClick={() => setEditRemoveImageIds(prev => [...prev, img.id])}><i className="fas fa-times"></i></button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {/* New photo previews */}
-                        {editPostPhotosPreviews.length > 0 && (
-                          <div className="community-photo-previews" style={{ marginTop: 8 }}>
-                            {editPostPhotosPreviews.map((src, i) => (
-                              <div key={`new-${i}`} className="community-photo-preview-item">
-                                <img src={src} alt="" />
-                                <button className="community-photo-remove" onClick={() => removeEditPhoto(i)}><i className="fas fa-times"></i></button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div className="community-edit-actions">
-                          <label className="community-photo-btn" title="Add photos" style={{ marginRight: 'auto' }}>
-                            <i className="fas fa-images"></i> Add Photos
-                            <input type="file" accept="image/*" multiple hidden onChange={handleEditPhotoPick} />
-                          </label>
-                          <button className="btn-primary btn-small" onClick={() => handleEditPost(post.id)} disabled={postUploading}>{postUploading ? <><i className="fas fa-spinner fa-spin"></i> Saving...</> : <><i className="fas fa-check"></i> Save</>}</button>
-                          <button className="btn-secondary btn-small" onClick={() => { setEditingPost(null); setEditPostContent(''); setEditPostPhotos([]); editPostPhotosPreviews.forEach(u => URL.revokeObjectURL(u)); setEditPostPhotosPreviews([]); setEditRemoveImageIds([]); }}>Cancel</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        {post.content && <div className="community-post-content" style={{ whiteSpace: 'pre-wrap' }}>{post.content}</div>}
-                        {/* Photo collage display */}
-                        {post.images && post.images.length > 0 && (
-                          <div
-                            className={`community-photo-collage collage-${Math.min(post.images.length, 5)} shape-${collageShape[post.id]?.shape || 'square'}`}
-                            onClick={() => handleOpenImageViewer(post, 0)}
-                            // A single photo keeps its OWN proportions rather than
-                            // being cropped to a slot - one picture is the post, and
-                            // cropping it is editing somebody's photo for them. Held
-                            // between the two recommended extremes so a panorama
-                            // cannot become a letterbox sliver and a phone screenshot
-                            // cannot take over the whole feed.
-                            style={post.images.length === 1 && collageShape[post.id]
-                              ? { '--collage-ar': Math.min(1.91, Math.max(0.8, collageShape[post.id].ratio)) }
-                              : undefined}
-                          >
-                            {post.images.slice(0, 5).map((img, imgIdx) => (
-                              <div key={img.id} className={`collage-item collage-item-${imgIdx}`} onClick={(e) => { e.stopPropagation(); handleOpenImageViewer(post, imgIdx); }}>
-                                {!communityImgLoaded[img.id] && (
-                                  <div className="community-img-loader">
-                                    <img src="/assets/LOGO.png" alt="" className="community-img-loader-logo" />
-                                  </div>
-                                )}
-                                <SmartImage
-                                  src={img.delivery_url || `/api/recordings/stream?fileId=${img.google_drive_file_id}`}
-                                  alt=""
-                                  width={800}
-                                  height={800}
-                                  sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                                  className={`collage-img${communityImgLoaded[img.id] ? ' loaded' : ''}`}
-                                  onLoadingComplete={(el) => {
-                                    setCommunityImgLoaded(prev => ({ ...prev, [img.id]: true }));
-                                    // Only the first one decides the shape.
-                                    if (imgIdx === 0) readCollageShape(post.id, el);
-                                  }}
-                                  onError={() => setCommunityImgLoaded(prev => ({ ...prev, [img.id]: true }))}
-                                />
-                                {imgIdx === 4 && post.images.length > 5 && (
-                                  <div className="collage-more-overlay">+{post.images.length - 5}</div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    )}
-
-                    {/* Reaction summary badges */}
-                    {post.reactionCounts && post.reactionCounts.total > 0 && (
-                      <div className="community-reaction-summary" onClick={() => handleViewReactions(post.id)}>
-                        <div className="community-reaction-badges">
-                          {post.reactionCounts.heart > 0 && <span className="reaction-badge heart"><ReactionIcon type="heart" dark={darkMode} active size={15} /></span>}
-                          {post.reactionCounts.fire > 0 && <span className="reaction-badge fire"><ReactionIcon type="fire" dark={darkMode} active size={15} /></span>}
-                          {post.reactionCounts.praise > 0 && <span className="reaction-badge praise"><ReactionIcon type="praise" dark={darkMode} active size={15} /></span>}
-                        </div>
-                        <span className="community-reaction-count">{post.reactionCounts.total}</span>
-                      </div>
-                    )}
-
-                    <div className="community-post-footer">
-                      {featureOn('community.like_comment') && (
-                        <div className="community-react-wrapper" onMouseEnter={() => openPickerOnHover(post.id)} onMouseLeave={() => closePickerOnLeave(post.id)}>
-                          {reactionPickerOpen === post.id && (
-                            <div className="community-reaction-picker">
-                              {['heart', 'fire', 'praise'].map(rType => (
-                                <button key={rType} className={`reaction-picker-item${post.myReaction === rType ? ' active' : ''}`} onClick={() => handleReactPost(post.id, rType)} title={REACTION_LABELS[rType]} aria-label={REACTION_LABELS[rType]} aria-pressed={post.myReaction === rType}>
-                                  <span className="reaction-picker-emoji rx-swap">
-                                    <ReactionIcon type={rType} dark={darkMode} size={28} className="rx-off" />
-                                    <ReactionIcon type={rType} dark={darkMode} active size={28} className="rx-on" src={rxPlay[post.id]?.type === rType ? rxPlay[post.id].src : undefined} />
-                                    {rxPlay[post.id]?.type === rType && <ReactionBurst />}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                          <button
-                            className={`community-react-btn${post.liked ? ` liked ${post.myReaction || 'heart'}` : ''}${likeAnimating[post.id] ? ' animating' : ''}`}
-                            onClick={() => handleReactPost(post.id, post.myReaction || 'heart')}
-                            onTouchStart={() => handleReactionLongPressStart(post.id)}
-                            onTouchEnd={(e) => { if (e.cancelable) e.preventDefault(); if (reactionLongPressTimer) { clearTimeout(reactionLongPressTimer); setReactionLongPressTimer(null); } if (!reactionPickerOpen) handleReactPost(post.id, post.myReaction || 'heart'); }}
-                            onContextMenu={(e) => { e.preventDefault(); setReactionPickerOpen(post.id); }}
-                          >
-                            <span className="react-btn-emoji rx-holder">
-                              <ReactionIcon type={post.myReaction || 'heart'} dark={darkMode} active={!!post.myReaction} size={22} src={post.myReaction && rxPlay[post.id]?.type === post.myReaction ? rxPlay[post.id].src : undefined} />
-                              {post.myReaction && rxPlay[post.id]?.type === post.myReaction && <ReactionBurst />}
-                            </span>
-                            <span>{post.myReaction ? REACTION_LABELS[post.myReaction] : 'React'}</span>
-                          </button>
-                        </div>
-                      )}
-                      {featureOn('community.like_comment') && (
-                        <button className={`community-react-btn${showComments[post.id] ? ' active' : ''}`} onClick={() => { setShowComments((p) => ({ ...p, [post.id]: !p[post.id] })); if (!postComments[post.id]) loadPostComments(post.id); }}>
-                          <i className="far fa-comment"></i>
-                          <span>{post.commentCount || 0}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className={`community-comments-section${showComments[post.id] ? ' open' : ''}`}>
-                      <div className="community-comments-inner">
-                        {(postComments[post.id] || []).map((c) => (
-                          <div key={c.id} className="community-comment">
-                            <div className="community-comment-avatar" onClick={() => handleViewProfile(c.author_id, c.author_name, c.author_picture)} style={{ cursor: 'pointer' }}>
-                              {c.author_picture ? (
-                                <img src={c.author_picture} alt="" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                              ) : (
-                                <span>{c.author_name?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>
-                              )}
-                            </div>
-                            <div className="community-comment-body">
-                              {editingComment === c.id ? (
-                                <div className="community-comment-edit-box">
-                                  <input className="community-comment-input" value={editCommentContent} onChange={(e) => setEditCommentContent(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleEditComment(c.id, post.id); }} />
-                                  <div className="community-edit-actions" style={{ marginTop: 6 }}>
-                                    <button className="btn-primary btn-small" onClick={() => handleEditComment(c.id, post.id)}><i className="fas fa-check"></i></button>
-                                    <button className="btn-secondary btn-small" onClick={() => { setEditingComment(null); setEditCommentContent(''); }}>Cancel</button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="community-comment-bubble">
-                                  <strong className="community-comment-name" onClick={() => handleViewProfile(c.author_id, c.author_name, c.author_picture)} style={{ cursor: 'pointer' }}>{c.author_name}</strong>
-                                  <p className="community-comment-text">{c.content}</p>
-                                </div>
-                              )}
-                              <div className="community-comment-actions-row">
-                                <span className="community-comment-time">{formatDateTime(c.created_at)}</span>
-                                <button className={`community-comment-like-btn${c.liked ? ' liked' : ''}${commentLikeAnimating[c.id] ? ' animating' : ''}`} onClick={() => handleLikeComment(c.id, post.id)}>
-                                  <i className={`${c.liked ? 'fas' : 'far'} fa-heart`}></i> {c.likeCount > 0 && <span>{c.likeCount}</span>}
-                                </button>
-                                {userData?.id === c.author_id && (
-                                  <div className="community-comment-own-actions">
-                                    <button className="community-comment-action-btn" onClick={() => { setEditingComment(c.id); setEditCommentContent(c.content); setCommentMenuOpen(null); }} title="Edit"><i className="fas fa-edit"></i></button>
-                                    <button className="community-comment-action-btn delete" onClick={() => handleDeleteComment(c.id, post.id)} title="Delete"><i className="fas fa-trash-alt"></i></button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                        {(postComments[post.id] || []).length === 0 && <div className="community-no-comments">No comments yet</div>}
-                        <div className="community-comment-input-row">
-                          <input className="community-comment-input" placeholder="Write a comment..." value={commentInputs[post.id] || ''} onChange={(e) => setCommentInputs((p) => ({ ...p, [post.id]: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') handleAddComment(post.id); }} />
-                          <button className="community-comment-send" onClick={() => handleAddComment(post.id)} disabled={!commentInputs[post.id]?.trim()}>
-                            <i className="fas fa-paper-plane"></i>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  );
-                })}
-              </div>
-
-              {/* Sidebar cards */}
-              <div className="community-sidebar">
-                {/* Giving: the featured appeal, else "Support the ministry" */}
-                <FeaturedGiving variant="hub" className="community-giving" />
-
-                {/* Verse of the Hour */}
-                <div className="community-card verse-card">
-                  <div className="community-card-header">
-                    <div className="community-card-icon verse-icon"><i className="fas fa-bible"></i></div>
-                    <h3>Verse of the Hour</h3>
-                  </div>
-                  <div className="community-card-body">
-                    <p className="verse-text">&ldquo;{currentVerse.text}&rdquo;</p>
-                    <span className="verse-ref">— {currentVerse.ref}</span>
-                  </div>
-                  <div className="community-card-shimmer"></div>
-                </div>
-
-                {/* Fun Fact */}
-                <div className="community-card fact-card">
-                  <div className="community-card-header">
-                    <div className="community-card-icon fact-icon"><i className="fas fa-lightbulb"></i></div>
-                    <h3>Bible Fun Fact</h3>
-                  </div>
-                  <div className="community-card-body">
-                    <span className="fact-emoji">{currentFact.emoji}</span>
-                    <p className="fact-text">{currentFact.fact}</p>
-                  </div>
-                  <div className="community-card-shimmer"></div>
-                </div>
-
-                {/* Trivia */}
-                <div className="community-card trivia-card">
-                  <div className="community-card-header">
-                    <div className="community-card-icon trivia-icon"><i className="fas fa-question-circle"></i></div>
-                    <h3>Bible Trivia</h3>
-                  </div>
-                  <div className="community-card-body">
-                    <p className="trivia-question"><i className="fas fa-question"></i> {currentTrivia.q}</p>
-                    <details className="trivia-answer-toggle">
-                      <summary>Reveal Answer</summary>
-                      <p className="trivia-answer">{currentTrivia.a}</p>
-                    </details>
-                  </div>
-                  <div className="community-card-shimmer"></div>
-                </div>
-              </div>
-            </div>
-
-            {/* Facebook-style Image Lightbox: image + reactions + comments */}
-            {imageViewerPostId && (() => {
-              const vp = communityPosts.find(p => p.id === imageViewerPostId);
-              if (!vp) return null;
-              const imgs = vp.images || [];
-              const cur = imgs[imageViewerIndex] || imgs[0];
-              const curSrc = cur ? (cur.delivery_url || `/api/recordings/stream?fileId=${cur.google_drive_file_id}`) : null;
-              const rc = vp.reactionCounts || { heart: 0, fire: 0, praise: 0, total: 0 };
-              const comments = postComments[vp.id] || [];
-              if (typeof document === 'undefined') return null;
-              return createPortal(
-                <div className="cimg-overlay" onClick={closeImageViewer}>
-                  <button className="cimg-close" onClick={closeImageViewer} aria-label="Close"><i className="fas fa-times"></i></button>
-                  <div className="cimg-modal" onClick={(e) => e.stopPropagation()}>
-                    {/* Image stage */}
-                    <div className="cimg-stage">
-                      {curSrc && <img src={curSrc} alt="" className="cimg-photo" referrerPolicy="no-referrer" />}
-                      {imgs.length > 1 && (
-                        <>
-                          <button className="cimg-nav left" onClick={() => setImageViewerIndex((imageViewerIndex - 1 + imgs.length) % imgs.length)} aria-label="Previous"><i className="fas fa-chevron-left"></i></button>
-                          <button className="cimg-nav right" onClick={() => setImageViewerIndex((imageViewerIndex + 1) % imgs.length)} aria-label="Next"><i className="fas fa-chevron-right"></i></button>
-                          <div className="cimg-counter">{imageViewerIndex + 1} / {imgs.length}</div>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Side panel: header, content, reactions, comments */}
-                    <div className="cimg-panel">
-                      <div className="cimg-panel-top">
-                        <button className="cimg-back-btn" onClick={closeImageViewer}>
-                          <i className="fas fa-arrow-left"></i> Back
-                        </button>
-                      </div>
-                      <div className="cimg-panel-scroll">
-                        <div className="cimg-post-head">
-                          <div className="community-post-author-avatar cimg-avatar" onClick={() => handleViewProfile(vp.author_id, vp.author_name, vp.author_picture)} style={{ cursor: 'pointer' }} title="View profile">
-                            {vp.author_picture ? (
-                              <img src={vp.author_picture} alt="" referrerPolicy="no-referrer" />
-                            ) : (
-                              <span>{vp.author_name?.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}</span>
-                            )}
-                          </div>
-                          <div>
-                            <div className="cimg-author">{vp.author_name}</div>
-                            <div className="cimg-date">{formatDateTime(vp.created_at)}</div>
-                          </div>
-                        </div>
-
-                        {vp.content && <p className="cimg-text">{vp.content}</p>}
-
-                        {rc.total > 0 && (
-                          <div className="community-reaction-summary" onClick={() => handleViewReactions(vp.id)} style={{ marginTop: 4 }}>
-                            <div className="community-reaction-badges">
-                              {rc.heart > 0 && <span className="reaction-badge heart"><ReactionIcon type="heart" dark={darkMode} active size={15} /></span>}
-                              {rc.fire > 0 && <span className="reaction-badge fire"><ReactionIcon type="fire" dark={darkMode} active size={15} /></span>}
-                              {rc.praise > 0 && <span className="reaction-badge praise"><ReactionIcon type="praise" dark={darkMode} active size={15} /></span>}
-                            </div>
-                            <span className="community-reaction-count">{rc.total}</span>
-                          </div>
-                        )}
-
-                        {featureOn('community.like_comment') && (
-                          <div className="cimg-actions">
-                            <div className="cimg-react-wrap" onMouseEnter={() => openPickerOnHover(`modal-${vp.id}`)} onMouseLeave={() => closePickerOnLeave(`modal-${vp.id}`)}>
-                              {reactionPickerOpen === `modal-${vp.id}` && (
-                                <div className="community-reaction-picker cimg-picker">
-                                  {['heart', 'fire', 'praise'].map(rType => (
-                                    <button key={rType} className={`reaction-picker-item${vp.myReaction === rType ? ' active' : ''}`} onClick={() => { handleReactPost(vp.id, rType); setReactionPickerOpen(null); }} title={REACTION_LABELS[rType]} aria-label={REACTION_LABELS[rType]} aria-pressed={vp.myReaction === rType}>
-                                      <span className="reaction-picker-emoji rx-swap">
-                                        <ReactionIcon type={rType} dark={darkMode} size={28} className="rx-off" />
-                                        <ReactionIcon type={rType} dark={darkMode} active size={28} className="rx-on" src={rxPlay[vp.id]?.type === rType ? rxPlay[vp.id].src : undefined} />
-                                        {rxPlay[vp.id]?.type === rType && <ReactionBurst />}
-                                      </span>
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                              <button
-                                className={`cimg-action-btn${vp.liked ? ` liked ${vp.myReaction || 'heart'}` : ''}`}
-                                onClick={() => handleReactPost(vp.id, vp.myReaction || 'heart')}
-                                onContextMenu={(e) => { e.preventDefault(); setReactionPickerOpen(`modal-${vp.id}`); }}
-                              >
-                                <span className="react-btn-emoji rx-holder">
-                                  <ReactionIcon type={vp.myReaction || 'heart'} dark={darkMode} active={!!vp.myReaction} size={22} src={vp.myReaction && rxPlay[vp.id]?.type === vp.myReaction ? rxPlay[vp.id].src : undefined} />
-                                  {vp.myReaction && rxPlay[vp.id]?.type === vp.myReaction && <ReactionBurst />}
-                                </span>
-                                <span>{vp.myReaction ? REACTION_LABELS[vp.myReaction] : 'React'}</span>
-                              </button>
-                            </div>
-                            <button className="cimg-action-btn" onClick={() => setReactionPickerOpen(reactionPickerOpen === `modal-${vp.id}` ? null : `modal-${vp.id}`)} title="Pick a reaction">
-                              <i className="far fa-smile"></i>
-                              <span>Reactions</span>
-                            </button>
-                            <button className="cimg-action-btn" style={{ pointerEvents: 'none' }}>
-                              <i className="far fa-comment"></i>
-                              <span>{comments.length || vp.commentCount || 0}</span>
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="cimg-comments">
-                          {comments.map((c) => (
-                            <div key={c.id} className="community-comment">
-                              <div className="community-comment-avatar" onClick={() => handleViewProfile(c.author_id, c.author_name, c.author_picture)} style={{ cursor: 'pointer' }}>
-                                {c.author_picture ? (
-                                  <img src={c.author_picture} alt="" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
-                                ) : (
-                                  <span>{c.author_name?.split(' ').map(n => n[0]).join('').slice(0, 2)}</span>
-                                )}
-                              </div>
-                              <div className="community-comment-body">
-                                <div className="community-comment-bubble">
-                                  <strong className="community-comment-name">{c.author_name}</strong>
-                                  <p className="community-comment-text">{c.content}</p>
-                                </div>
-                                <div className="community-comment-actions-row">
-                                  <span className="community-comment-time">{formatDateTime(c.created_at)}</span>
-                                  <button className={`community-comment-like-btn${c.liked ? ' liked' : ''}`} onClick={() => handleLikeComment(c.id, vp.id)}>
-                                    <i className={`${c.liked ? 'fas' : 'far'} fa-heart`}></i> {c.likeCount > 0 && <span>{c.likeCount}</span>}
-                                  </button>
-                                  {userData?.id === c.author_id && (
-                                    <button className="community-comment-action-btn delete" onClick={() => handleDeleteComment(c.id, vp.id)} title="Delete"><i className="fas fa-trash-alt"></i></button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                          {comments.length === 0 && <div className="community-no-comments">No comments yet. Be the first!</div>}
-                        </div>
-                      </div>
-
-                      {featureOn('community.like_comment') && (
-                        <div className="cimg-comment-input-row">
-                          <input className="community-comment-input" placeholder="Write a comment..." value={commentInputs[vp.id] || ''} onChange={(e) => setCommentInputs((p) => ({ ...p, [vp.id]: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') handleAddComment(vp.id); }} />
-                          <button className="community-comment-send" onClick={() => handleAddComment(vp.id)} disabled={!commentInputs[vp.id]?.trim()}>
-                            <i className="fas fa-paper-plane"></i>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>,
-                document.body
-              );
-            })()}
-
-            {/* Bible Verse Share Modal */}
-            {showVerseShareModal && (
-              <div className="community-verse-modal-overlay" onClick={() => setShowVerseShareModal(false)}>
-                <div className="community-verse-modal" onClick={(e) => e.stopPropagation()}>
-                  <button className="community-verse-modal-close" onClick={() => setShowVerseShareModal(false)}>
-                    <i className="fas fa-times"></i>
-                  </button>
-                  <div className="community-verse-modal-header">
-                    <div className="community-verse-modal-icon">📖</div>
-                    <h3>Share a Bible Verse</h3>
-                    <p>Look up a verse and share your reflection with the community</p>
-                  </div>
-                  <div className="community-verse-modal-body">
-                    <div className="community-verse-search-row">
-                      <div className="community-verse-search-input">
-                        <i className="fas fa-search"></i>
-                        <input
-                          type="text"
-                          placeholder='e.g. "John 3:16" or "Philippians 4:13"'
-                          value={verseShareRef}
-                          onChange={(e) => setVerseShareRef(e.target.value)}
-                          onKeyDown={(e) => e.key === 'Enter' && loadVerseForShare()}
-                        />
-                      </div>
-                      <button className="community-verse-load-btn" onClick={loadVerseForShare} disabled={verseShareLoading || !verseShareRef.trim()}>
-                        {verseShareLoading ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-book-open"></i>}
-                        <span>{verseShareLoading ? 'Loading...' : 'Look Up'}</span>
-                      </button>
-                    </div>
-
-                    {verseShareText && (
-                      <div className="community-verse-preview">
-                        <div className="community-verse-preview-badge"><i className="fas fa-bible"></i> {verseShareRef}</div>
-                        <p className="community-verse-preview-text">&ldquo;{verseShareText}&rdquo;</p>
-                      </div>
-                    )}
-
-                    {verseShareText && !verseShareText.includes('not found') && (
-                      <div className="community-verse-reflection">
-                        <label><i className="fas fa-heart"></i> Your Reflection <span>(optional)</span></label>
-                        <textarea
-                          placeholder="What does this verse mean to you? Share your thoughts..."
-                          value={verseShareReflection}
-                          onChange={(e) => setVerseShareReflection(e.target.value)}
-                          rows={3}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  {verseShareText && !verseShareText.includes('not found') && (
-                    <div className="community-verse-modal-footer">
-                      <button className="community-verse-cancel-btn" onClick={() => setShowVerseShareModal(false)}>Cancel</button>
-                      <button className="community-verse-post-btn" onClick={handleShareVersePost}>
-                        <i className="fas fa-paper-plane"></i> Share Verse
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* View Profile Modal */}
-            {viewingProfile && (
-              <div className="community-profile-modal-overlay" onClick={() => setViewingProfile(null)}>
-                <div className="community-profile-modal" onClick={(e) => e.stopPropagation()}>
-                  <button className="community-profile-modal-close" onClick={() => setViewingProfile(null)}><i className="fas fa-times"></i></button>
-                  <div className="community-profile-modal-banner"></div>
-                  <div className="community-profile-modal-avatar">
-                    {viewingProfile.profile_picture ? (
-                      <img src={viewingProfile.profile_picture} alt="" referrerPolicy="no-referrer" />
-                    ) : (
-                      <span>{viewingProfile.author_name?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>
-                    )}
-                  </div>
-                  <div className="community-profile-modal-info">
-                    <h3>{viewingProfile.author_name || `${viewingProfile.firstname} ${viewingProfile.lastname}`}</h3>
-                    <span className="community-profile-role">{viewingProfile.role || viewingProfile.sub_role || 'Member'}</span>
-                    {viewingProfile.ministry && <span className="community-profile-ministry"><i className="fas fa-church"></i> {viewingProfile.ministry}</span>}
-                    {viewingProfile.life_verse && (
-                      <div className="community-profile-verse">
-                        <i className="fas fa-bible"></i> &ldquo;{viewingProfile.life_verse}&rdquo;
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Who Reacted Modal */}
-            {reactionViewerOpen && (
-              <div className="community-reaction-viewer-overlay" onClick={() => setReactionViewerOpen(null)}>
-                <div className="community-reaction-viewer" onClick={(e) => e.stopPropagation()}>
-                  <div className="reaction-viewer-header">
-                    <h3>Reactions</h3>
-                    <button className="reaction-viewer-close" onClick={() => setReactionViewerOpen(null)}><i className="fas fa-times"></i></button>
-                  </div>
-                  <div className="reaction-viewer-tabs">
-                    <button className={`reaction-viewer-tab${reactionViewerFilter === 'all' ? ' active' : ''}`} onClick={() => setReactionViewerFilter('all')}>
-                      All {(reactionViewerCounts.heart || 0) + (reactionViewerCounts.fire || 0) + (reactionViewerCounts.praise || 0)}
-                    </button>
-                    {(reactionViewerCounts.heart || 0) > 0 && (
-                      <button className={`reaction-viewer-tab${reactionViewerFilter === 'heart' ? ' active' : ''}`} onClick={() => setReactionViewerFilter('heart')} aria-label={`${REACTION_LABELS.heart} ${reactionViewerCounts.heart}`}>
-                        <ReactionIcon type="heart" dark={darkMode} active size={18} /> {reactionViewerCounts.heart}
-                      </button>
-                    )}
-                    {(reactionViewerCounts.fire || 0) > 0 && (
-                      <button className={`reaction-viewer-tab${reactionViewerFilter === 'fire' ? ' active' : ''}`} onClick={() => setReactionViewerFilter('fire')} aria-label={`${REACTION_LABELS.fire} ${reactionViewerCounts.fire}`}>
-                        <ReactionIcon type="fire" dark={darkMode} active size={18} /> {reactionViewerCounts.fire}
-                      </button>
-                    )}
-                    {(reactionViewerCounts.praise || 0) > 0 && (
-                      <button className={`reaction-viewer-tab${reactionViewerFilter === 'praise' ? ' active' : ''}`} onClick={() => setReactionViewerFilter('praise')} aria-label={`${REACTION_LABELS.praise} ${reactionViewerCounts.praise}`}>
-                        <ReactionIcon type="praise" dark={darkMode} active size={18} /> {reactionViewerCounts.praise}
-                      </button>
-                    )}
-                  </div>
-                  <div className="reaction-viewer-list">
-                    {reactionViewerLoading ? (
-                      <div className="reaction-viewer-loading"><i className="fas fa-spinner fa-spin"></i> Loading...</div>
-                    ) : (
-                      (reactionViewerData || [])
-                        .filter(r => reactionViewerFilter === 'all' || r.reactionType === reactionViewerFilter)
-                        .map((r, i) => (
-                          <div key={i} className="reaction-viewer-item" onClick={() => { setReactionViewerOpen(null); handleViewProfile(r.userId, r.name, r.picture); }}>
-                            <div className="reaction-viewer-avatar">
-                              {r.picture ? (
-                                <img src={r.picture} alt="" referrerPolicy="no-referrer" />
-                              ) : (
-                                <span>{r.name?.split(' ').map(n => n[0]).join('').slice(0,2)}</span>
-                              )}
-                            </div>
-                            <div className="reaction-viewer-info">
-                              <span className="reaction-viewer-name">{r.name}</span>
-                            </div>
-                            <span className="reaction-viewer-emoji" role="img" aria-label={REACTION_LABELS[r.reactionType] || REACTION_LABELS.heart}>
-                              <ReactionIcon type={r.reactionType || 'heart'} dark={darkMode} active size={22} />
-                            </span>
-                          </div>
-                        ))
-                    )}
-                    {!reactionViewerLoading && (reactionViewerData || []).filter(r => reactionViewerFilter === 'all' || r.reactionType === reactionViewerFilter).length === 0 && (
-                      <div className="reaction-viewer-loading">No reactions yet</div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Photo Viewer Modal (disabled in favor of dedicated route) */}
           </section>
 
           {/* ========== SOCIAL MEDIA (Admin/SuperAdmin): the Sunday Service (Facebook Live, on /sunday-service) and the Midweek Service (Facebook videos, on /midweek) ========== */}

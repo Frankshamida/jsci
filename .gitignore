@@ -26,3 +26,9 @@ Thumbs.db
 # Scripts with credentials
 web/scripts/seed-admins.js
 scripts/seed-admins.js
+
+# Capstone manuscript documents and PDFs (kept on this computer, not pushed)
+Capstone Project - Manuscript/**/*.docx
+Capstone Project - Manuscript/**/*.pdf
+# Word's temporary lock files
+~$*

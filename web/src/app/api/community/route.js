@@ -1,8 +1,56 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { uploadBufferToCloudinary, deleteFromCloudinary, buildCloudinaryImageUrl, cloudinaryDefaults } from '@/lib/cloudinary';
+import { requireRole } from '@/lib/actor';
+import { POST_TYPES } from '@/lib/hub';
+import { ensureEventPosts, eventCards, isMissing, labelOf, viewerOf } from '@/lib/hubServer';
 
 export const dynamic = 'force-dynamic';
+
+// ---- The redesigned hub's fields (community_hub_redesign.sql) ----
+// A post type, the verse a Verse post shares, and "post without my name" on
+// a prayer request. Read from JSON or a form alike. -> { fields } | { error }
+function hubFields(get, viewer) {
+  const type = String(get('postType') || 'post');
+  const known = POST_TYPES.find((t) => t.key === type);
+  if (!known) return { error: 'Unknown post type.' };
+  if (known.staffOnly && !viewer?.isStaff) return { error: 'Only the pastors and admins can post announcements.' };
+  const fields = { post_type: type };
+  if (type === 'verse') {
+    const ref = String(get('verseRef') || '').trim().slice(0, 80);
+    const text = String(get('verseText') || '').trim().slice(0, 1200);
+    if (!ref || !text) return { error: 'Look up a verse first.' };
+    fields.verse_ref = ref;
+    fields.verse_text = text;
+  }
+  const anon = String(get('isAnonymous') || '') === 'true' || get('isAnonymous') === true;
+  if (anon && type === 'prayer') fields.is_anonymous = true;
+  const flag = String(get('flagReason') || '');
+  // phone | harsh | care (words about wanting to die: the admins should know)
+  return { fields, flag: ['phone', 'harsh', 'care'].includes(flag) ? flag : null };
+}
+
+// Insert a post with the hub's fields; on a database without them yet, the
+// old way: a verse is kept in the text, and a nameless prayer is refused
+// rather than posted with the name on it.
+async function insertPost(base, extra) {
+  let { data, error } = await supabase.from('community_posts').insert({ ...base, ...extra }).select().single();
+  if (error && isMissing(error) && Object.keys(extra).length) {
+    if (extra.is_anonymous) return { error: 'Prayer requests without a name need a database update first. Please ask an admin.', status: 409 };
+    const content = extra.verse_text ? [base.content, `“${extra.verse_text}” (${extra.verse_ref})`].filter(Boolean).join('\n\n') : base.content;
+    ({ data, error } = await supabase.from('community_posts').insert({ ...base, content }).select().single());
+  }
+  if (error) { console.error('[community POST] insert error:', error.message); return { error: 'Failed to create post', status: 500 }; }
+  return { post: data };
+}
+
+// Posted past Joy's kindness check: the admins get it to look at.
+async function reportFlag(postId, authorId, reason) {
+  if (!reason) return;
+  try {
+    await supabase.from('community_post_reports').insert({ post_id: postId, reporter_id: authorId, source: 'joy', reason });
+  } catch { /* not migrated yet: nothing to report into */ }
+}
 
 // Safe error message
 function safeMsg(e) {
@@ -38,13 +86,18 @@ function withDeliveryUrl(img) {
 // GET - Fetch community posts (optimized - single query with counts)
 export async function GET(request) {
   try {
-    let limit = 50, userId = null, postId = null;
+    let limit = 50, userId = null, postId = null, hub = false;
     try {
       const { searchParams } = new URL(request.url);
       limit = Math.min(Math.max(parseInt(searchParams.get('limit')) || 50, 1), 200);
       userId = searchParams.get('userId');
       postId = searchParams.get('postId');
+      hub = searchParams.get('hub') === '1';
     } catch { /* use defaults */ }
+
+    // The hub's own feed: new events are written in as posts first.
+    if (hub && !postId) { try { await ensureEventPosts(); } catch { /* the feed still loads */ } }
+    const viewer = userId ? await viewerOf(userId).catch(() => null) : null;
 
     const postQuery = supabase.from('community_posts')
       .select('*, post_likes(count), post_comments(count)')
@@ -108,17 +161,33 @@ export async function GET(request) {
       } catch { /* non-fatal */ }
     }
 
-    // Get author profile pictures in one query
+    // Get author profile pictures (and what shows under the name) in one query
     const authorIds = [...new Set(safePosts.map(p => p.author_id).filter(Boolean))];
     let authorPicMap = {};
+    let authorLabelMap = {};
     if (authorIds.length > 0) {
       try {
         const { data: profiles } = await supabase.from('users')
-          .select('id, profile_picture')
+          .select('id, profile_picture, role, ministry, sub_role')
           .in('id', authorIds);
-        if (profiles) profiles.forEach(p => { authorPicMap[p.id] = p.profile_picture; });
+        if (profiles) profiles.forEach(p => { authorPicMap[p.id] = p.profile_picture; authorLabelMap[p.id] = labelOf(p); });
       } catch { /* non-fatal */ }
     }
+
+    // "I'm praying" on prayer requests (post_prayers, once migrated)
+    let prayCount = {};
+    let iPray = new Set();
+    const prayerIds = safePosts.filter(p => p.post_type === 'prayer').map(p => p.id);
+    if (prayerIds.length > 0) {
+      try {
+        const { data: prays, error: prayErr } = await supabase.from('post_prayers').select('post_id, user_id').in('post_id', prayerIds);
+        if (!prayErr) (prays || []).forEach(r => { prayCount[r.post_id] = (prayCount[r.post_id] || 0) + 1; if (r.user_id === userId) iPray.add(r.post_id); });
+      } catch { /* non-fatal */ }
+    }
+
+    // The event card on each Events post
+    let events = {};
+    try { events = await eventCards(safePosts.map(p => p.event_id)); } catch { /* non-fatal */ }
 
     // Get images for all posts in one query
     let postImagesMap = {};
@@ -137,18 +206,33 @@ export async function GET(request) {
       } catch { /* non-fatal */ }
     }
 
-    const enriched = safePosts.map(post => ({
-      ...post,
-      likeCount: postReactionCounts[post.id]?.total || 0,
-      reactionCounts: postReactionCounts[post.id] || { heart: 0, fire: 0, praise: 0, total: 0 },
-      commentCount: post.post_comments?.[0]?.count || 0,
-      liked: !!userReactionsMap[post.id],
-      myReaction: userReactionsMap[post.id] || null,
-      author_picture: authorPicMap[post.author_id] || null,
-      images: postImagesMap[post.id] || [],
-      post_likes: undefined,
-      post_comments: undefined,
-    }));
+    const enriched = safePosts.map(post => {
+      const mine = !!userId && post.author_id === userId;
+      const out = {
+        ...post,
+        post_type: post.post_type || 'post',
+        mine,
+        likeCount: postReactionCounts[post.id]?.total || 0,
+        reactionCounts: postReactionCounts[post.id] || { heart: 0, fire: 0, praise: 0, total: 0 },
+        commentCount: post.post_comments?.[0]?.count || 0,
+        liked: !!userReactionsMap[post.id],
+        myReaction: userReactionsMap[post.id] || null,
+        author_picture: authorPicMap[post.author_id] || null,
+        author_label: authorLabelMap[post.author_id] || '',
+        images: postImagesMap[post.id] || [],
+        prayingCount: prayCount[post.id] || 0,
+        iPray: iPray.has(post.id),
+        event: post.event_id ? events[post.event_id] || null : null,
+        post_likes: undefined,
+        post_comments: undefined,
+      };
+      // A prayer request posted without a name: only the admins (and the
+      // writer) see who it is. Everyone else gets no name, picture or id.
+      if (post.is_anonymous && !mine && !viewer?.isAdmin) {
+        Object.assign(out, { author_id: null, author_name: 'A church member', author_picture: null, author_label: '' });
+      }
+      return out;
+    });
 
     return safeJSON({ success: true, data: enriched }, 200, FEED_CACHE_HEADERS);
   } catch (error) {
@@ -169,23 +253,27 @@ export async function POST(request) {
         return safeJSON({ success: false, message: 'Failed to parse form data' }, 400);
       }
 
-      const authorId = formData.get('authorId');
-      const authorName = formData.get('authorName');
+      // The name is the account's own, not whatever the browser sent.
+      const viewer = await viewerOf(formData.get('authorId'));
+      if (!viewer) return safeJSON({ success: false, message: 'Please sign in again.' }, 401);
+      const hf = hubFields((k) => formData.get(k), viewer);
+      if (hf.error) return safeJSON({ success: false, message: hf.error }, 400);
       const content = formData.get('content') || '';
       const files = formData.getAll('images');
 
-      if (!content && (!files || files.length === 0)) {
+      if (!content && !hf.fields.verse_text && (!files || files.length === 0)) {
         return safeJSON({ success: false, message: 'Content or images required' }, 400);
       }
 
       // Create the post first
       let post;
       try {
-        const { data: postData, error: postError } = await supabase.from('community_posts').insert({
-          author_id: authorId, author_name: authorName, content: content || '',
-        }).select().single();
-        if (postError) { console.error('[community POST] insert error:', postError.message); return safeJSON({ success: false, message: 'Failed to create post' }, 500); }
-        post = postData;
+        const { post_type: type, ...rest } = hf.fields;
+        const extra = type === 'post' ? rest : hf.fields;
+        const made = await insertPost({ author_id: viewer.id, author_name: viewer.name, content: content || '' }, extra);
+        if (made.error) return safeJSON({ success: false, message: made.error }, made.status);
+        post = made.post;
+        await reportFlag(post.id, viewer.id, hf.flag);
       } catch (e) { return safeJSON({ success: false, message: 'Failed to create post' }, 500); }
 
       // Upload images to Cloudinary and save references
@@ -228,23 +316,36 @@ export async function POST(request) {
       return safeJSON({ success: false, message: 'Invalid JSON body' }, 400);
     }
 
-    const { authorId, authorName, content } = body || {};
-    if (!content) {
+    const { authorId, content } = body || {};
+    const viewer = await viewerOf(authorId);
+    if (!viewer) return safeJSON({ success: false, message: 'Please sign in again.' }, 401);
+    const hf = hubFields((k) => body?.[k], viewer);
+    if (hf.error) return safeJSON({ success: false, message: hf.error }, 400);
+    if (!content && !hf.fields.verse_text) {
       return safeJSON({ success: false, message: 'Content required' }, 400);
     }
 
     try {
-      const { data, error } = await supabase.from('community_posts').insert({
-        author_id: authorId, author_name: authorName, content,
-      }).select().single();
-
-      if (error) { console.error('[community POST] insert error:', error.message); return safeJSON({ success: false, message: 'Failed to create post' }, 500); }
-      return safeJSON({ success: true, data: { ...data, images: [] }, message: 'Post created' });
+      const { post_type: type, ...rest } = hf.fields;
+      const extra = type === 'post' ? rest : hf.fields;
+      const made = await insertPost({ author_id: viewer.id, author_name: viewer.name, content: content || '' }, extra);
+      if (made.error) return safeJSON({ success: false, message: made.error }, made.status);
+      await reportFlag(made.post.id, viewer.id, hf.flag);
+      return safeJSON({ success: true, data: { ...made.post, images: [] }, message: 'Post created' });
     } catch (e) { return safeJSON({ success: false, message: 'Failed to create post' }, 500); }
   } catch (error) {
     console.error('[community POST] CRITICAL:', safeMsg(error));
     return safeJSON({ success: false, message: 'Internal server error' }, 500);
   }
+}
+
+// Is `userId` this post's author? null when they are, else the response to send.
+async function authorCheck(id, userId) {
+  if (!userId) return safeJSON({ success: false, message: 'Please sign in again.' }, 401);
+  const { data: post } = await supabase.from('community_posts').select('author_id').eq('id', id).maybeSingle();
+  if (!post) return safeJSON({ success: false, message: 'Post not found' }, 404);
+  if (post.author_id !== String(userId)) return safeJSON({ success: false, message: 'You can only change your own posts' }, 403);
+  return null;
 }
 
 // PUT - Update post / Pin post / Add or remove images
@@ -266,6 +367,13 @@ export async function PUT(request) {
       const files = formData.getAll('newImages');
 
       if (!id) return safeJSON({ success: false, message: 'ID required' }, 400);
+      const owner = await authorCheck(id, formData.get('userId'));
+      if (owner) return owner;
+      // Only this post's own photos can be removed.
+      if (removeImageIds.length) {
+        const { data: own } = await supabase.from('community_post_images').select('id').eq('post_id', id).in('id', removeImageIds);
+        removeImageIds = (own || []).map((r) => r.id);
+      }
 
       // Update post content
       if (content !== null && content !== undefined) {
@@ -331,6 +439,17 @@ export async function PUT(request) {
 
     const { id, ...updates } = body || {};
     if (!id) return safeJSON({ success: false, message: 'ID required' }, 400);
+
+    // Pinning is for the pastors (and the Super Admin); the words and taking a
+    // post down are for its author.
+    if (updates.isPinned !== undefined) {
+      const who = await requireRole(updates.userId, ['Pastor']);
+      if (who.error) return safeJSON({ success: false, message: who.error }, who.status);
+    }
+    if (updates.content !== undefined || updates.isActive !== undefined) {
+      const owner = await authorCheck(id, updates.userId);
+      if (owner) return owner;
+    }
 
     const updateData = {};
     if (updates.content !== undefined) updateData.content = updates.content;

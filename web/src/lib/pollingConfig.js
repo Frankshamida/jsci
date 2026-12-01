@@ -72,6 +72,10 @@ export const POLL_MS = {
   liveRoomReplay: 45000,
   // The number on Joy AI in the sidebar (Admins, the Super Admin).
   joyUnanswered: 300000,
+  // While the Community Hub is open (components/hub): the feed's posts,
+  // reactions and counts, and the Today column (birthdays, live, coming up).
+  hubFeed: 30000,
+  hubToday: 120000,
 };
 
 // Treat the user as idle after this long with no interaction; idle tabs stop polling.

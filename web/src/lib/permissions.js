@@ -336,8 +336,11 @@ export const ROLE_PERMISSIONS = {
     // Ministry Oversight
     MODULES.VIEW_ALL_MINISTRIES, MODULES.VIEW_MINISTRY_MEMBERS,
     MODULES.ASSIGN_MEMBERS_MINISTRY, MODULES.CREATE_MINISTRY_SCHEDULE, MODULES.UPDATE_MINISTRY_SCHEDULE,
-    // Events: view only (create/edit/delete are Admin & Super Admin only)
+    // Events: Pastors create, edit and delete church events (List of Modules
+    // E2; api/events EVENT_MANAGER_ROLES). Registrations, payments and the
+    // attendee export stay with the Admin & Super Admin.
     MODULES.VIEW_EVENTS, MODULES.VIEW_EVENT_PARTICIPANTS,
+    MODULES.CREATE_EVENTS, MODULES.UPDATE_EVENTS, MODULES.DELETE_EVENTS,
     // Announcements Management
     MODULES.CREATE_ANNOUNCEMENTS, MODULES.VIEW_ANNOUNCEMENTS,
     MODULES.UPDATE_ANNOUNCEMENTS, MODULES.DELETE_ANNOUNCEMENTS,

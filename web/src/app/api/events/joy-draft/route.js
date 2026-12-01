@@ -48,7 +48,8 @@ const STYLE = {
 
 export async function POST(request) {
   const body = (await request.json().catch(() => null)) || {};
-  const who = await requireRole(body.actorId, ['Admin']);
+  // Whoever can create events: the Admins and the Pastors (api/events).
+  const who = await requireRole(body.actorId, ['Admin', 'Pastor']);
   if (who.error) return fail(who.error, who.status);
   if (!groqConfigured()) return fail('The AI is not set up on this server.', 503, { ai: false });
   const day = await limit(`joy:events:${who.user.id}`, 60, 60 * 60 * 1000, { shared: true });
