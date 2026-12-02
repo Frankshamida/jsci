@@ -6,6 +6,7 @@ import { normalizeUid, isPlausibleUid, sameCard, formatUid } from '@/lib/rfid';
 import { eventDaysOf, eventDayForToday, eventTodayKey, formatPersonName, guessDoorCheckIn } from '@/lib/eventFormat';
 import { checkinTapFrom, publishCheckinDisplay } from '@/lib/checkinDisplay';
 import { mealForNow, publishMealsDisplay } from '@/lib/mealsDisplay';
+import { eventDoorList } from '@/lib/eventCardClient';
 
 /* ============================================================
    A name screen that scans by itself.
@@ -165,15 +166,17 @@ export function useScanStation({ kind, desk = {} }) {
   const cardsRef = useRef([]);
   const cardsAtRef = useRef(0);
   const eventId = ready ? event.id : null;
+  // Who is asking: the door list is for the event's staff only
+  // (lib/eventDeskGate.js). ready already means the staff check passed.
+  const staffId = who.state === 'ok' ? who.staff?.id || null : null;
   const loadCards = useCallback(async (id) => {
-    if (!id) { cardsRef.current = []; return; }
+    if (!id || !staffId) { cardsRef.current = []; return; }
     cardsAtRef.current = Date.now();
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(id)}`);
-      const data = await res.json();
+      const data = await eventDoorList(id, staffId);
       if (data.success) cardsRef.current = (data.data || []).filter((r) => r.card?.uid).map((r) => ({ uid: r.card.uid, reg: r }));
     } catch { /* names come from the server's answer instead */ }
-  }, []);
+  }, [staffId]);
   useEffect(() => {
     cardsRef.current = [];
     if (!eventId) return undefined;

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { goBack } from '@/lib/goBack';
 import './isom.css';
 import { useBranding } from '@/components/BrandingProvider';
 
@@ -64,7 +65,7 @@ export default function IsomPage() {
     document.documentElement.classList.toggle('dark-mode', next);
   };
 
-  const handleBack = () => router.back();
+  const handleBack = () => goBack(router, '/');
 
   return (
     <>
@@ -154,7 +155,8 @@ export default function IsomPage() {
                     <span className="isom-date-value">{classStartDate}</span>
                   </div>
                 </div>
-                <a href="/signup" className="isom-btn">
+                {/* The enrolment form is the homepage's "Inquire or Enroll" window. */}
+                <a href="/?isom=inquire" className="isom-btn">
                   <i className="fas fa-graduation-cap"></i> Enroll Now
                 </a>
               </div>

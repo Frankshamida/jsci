@@ -62,7 +62,8 @@ export default function HubBirthday({ celebrants, today, viewer, dark, joy, canR
           <span>{c.wishCount ? `${c.wishCount} ${c.wishCount === 1 ? 'person' : 'people'} from the church family sent you wishes today.` : 'Your church family is celebrating you today.'}</span>
           <div className="hb-row">
             <button type="button" className="hb-btn is-light" onClick={openInbox}><i className="fas fa-gift" aria-hidden="true" /> Read your wishes</button>
-            {joy && <button type="button" className="hb-btn is-ghost" onClick={() => onThanks(c.wishCount)}><i className="fas fa-wand-magic-sparkles" aria-hidden="true" /> Draft a thank-you</button>}
+            {/* Drafting needs an account that can post (onThanks is null otherwise). */}
+            {joy && onThanks && <button type="button" className="hb-btn is-ghost" onClick={() => onThanks(c.wishCount)}><i className="fas fa-wand-magic-sparkles" aria-hidden="true" /> Draft a thank-you</button>}
           </div>
         </div>
         <p className="hb-bverse">Your verse today: “{c.verse.verse}” <cite>{c.verse.ref}</cite></p>
@@ -153,7 +154,7 @@ export default function HubBirthday({ celebrants, today, viewer, dark, joy, canR
           {joy && Array.isArray(inbox) && inbox.length > 0 && (
             <>
               <div className="hb-jsum"><i className="fas fa-wand-magic-sparkles" aria-hidden="true" /><span><b>Joy:</b> want to thank everyone at once? I can draft a thank-you post for you to edit.</span></div>
-              <div className="hb-row"><span className="hb-sp" /><button type="button" className="hb-btn" onClick={() => setInbox(null)}>Close</button><button type="button" className="hb-btn is-primary" onClick={() => { setInbox(null); onThanks(inbox.length); }}><i className="fas fa-wand-magic-sparkles" aria-hidden="true" /> Draft a thank-you</button></div>
+              <div className="hb-row"><span className="hb-sp" /><button type="button" className={`hb-btn ${onThanks ? '' : 'is-primary'}`} onClick={() => setInbox(null)}>Close</button>{onThanks && <button type="button" className="hb-btn is-primary" onClick={() => { setInbox(null); onThanks(inbox.length); }}><i className="fas fa-wand-magic-sparkles" aria-hidden="true" /> Draft a thank-you</button>}</div>
             </>
           )}
         </Modal>

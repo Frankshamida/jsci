@@ -21,6 +21,7 @@
 //     footNote,     'Generated 25 Sep 2026 by Admin Jsci'
 //     legend,       [{ color: 'D8F0DC', label: 'Kid - free', count: 12 }]   (optional)
 //     count,        how many records, when the last rows are totals          (optional)
+//     summary,      a few sentences above the table (not in a CSV)          (optional)
 //   }
 //
 // Row colours: a row with `_fill` ('RRGGBB') is shaded that colour in every
@@ -45,6 +46,8 @@ const HEX = /^[0-9A-Fa-f]{6}$/;
 const fillOf = (row) => (row && HEX.test(String(row._fill || '')) ? String(row._fill).toUpperCase() : '');
 const legendOf = (spec) => (Array.isArray(spec.legend) ? spec.legend.filter((l) => l && HEX.test(String(l.color || '')) && l.label) : []);
 const legendText = (l) => `${l.label}${Number.isFinite(l.count) ? ` (${l.count})` : ''}`;
+// The few sentences above the table, if the report has any.
+const summaryOf = (spec) => String(spec?.summary || '').trim().slice(0, 2000);
 
 function cellText(row, column) {
   const raw = typeof column.value === 'function' ? column.value(row) : row[column.key];
@@ -160,6 +163,7 @@ export function buildPrintHtml(spec) {
 
   .foot { margin-top: 12px; padding-top: 7px; border-top: 0.5pt solid #${BRAND.line}; font-size: 7.5pt; color: #${BRAND.grey}; display: flex; justify-content: space-between; gap: 16px; }
   .count { font-weight: 700; color: #${BRAND.ink}; }
+  .summary { margin: 0 0 12px; padding: 7px 11px; border-left: 2.5pt solid #FFC300; background: #${BRAND.goldSoft}; font-size: 9pt; line-height: 1.45; }
 </style></head>
 <body><div class="sheet">
   <div class="head">
@@ -172,6 +176,7 @@ export function buildPrintHtml(spec) {
   </div>
   ${metaHtml ? `<div class="meta">${metaHtml}</div>` : ''}
   ${legendHtml}
+  ${summaryOf(spec) ? `<p class="summary">${xmlEscape(summaryOf(spec))}</p>` : ''}
   <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
   <div class="foot">
     <span class="count">${count} ${count === 1 ? 'record' : 'records'}</span>
@@ -246,6 +251,11 @@ export function buildXlsx(spec) {
     sheetRows.push(`<row r="${r}">${sheetCell(`A${r}`, label, S.METALABEL)}${sheetCell(`B${r}`, value, S.METAVALUE)}</row>`);
     r += 1;
   });
+  if (summaryOf(spec)) {
+    sheetRows.push(`<row r="${r}">${sheetCell(`A${r}`, 'Summary', S.METALABEL)}${sheetCell(`B${r}`, summaryOf(spec), S.METAVALUE)}</row>`);
+    if (columns.length > 2) merges.push(`B${r}:${lastCol}${r}`);
+    r += 1;
+  }
   r += 1;
 
   // Row colours: every colour used gets a fill and two cell styles (text and
@@ -454,6 +464,7 @@ ${docxPara(docxRun(title, { bold: true, size: 32, font: 'Georgia' }), { spaceAft
 ${docxPara(docxRun(subtitle, { size: 18, color: BRAND.grey, caps: true }), { spaceAfter: 140, border: true })}
 ${metaParas}
 ${legend.length ? docxPara('', { spaceAfter: 60 }) + legendParas : ''}
+${summaryOf(spec) ? docxPara('', { spaceAfter: 40 }) + docxPara(docxRun('Summary: ', { bold: true, size: 18, color: BRAND.gold }) + docxRun(summaryOf(spec), { size: 18 }), { spaceAfter: 60 }) : ''}
 ${docxPara('', { spaceAfter: 80 })}
 <w:tbl>
 <w:tblPr><w:tblW w:w="${usable}" w:type="dxa"/>

@@ -115,7 +115,7 @@ export async function POST(request) {
           title: '🎵 You have been assigned as Song Leader!',
           message: `You are assigned as Song Leader on ${dateFormatted}. ${backupSingers?.length ? `Backup singers: ${backupSingers.join(', ')}.` : ''} Please prepare your songs.`,
           type: 'lineup',
-          link: '/dashboard?section=create-lineup',
+          link: 'create-lineup',
         });
       } catch (notifErr) {
         console.error('Failed to send notification:', notifErr);
@@ -185,7 +185,7 @@ export async function PUT(request) {
           title: '🎵 Lineup Updated — You are Song Leader!',
           message: `Your lineup for ${dateFormatted} has been updated. ${backupSingers?.length ? `Backup singers: ${backupSingers.join(', ')}.` : ''} Please review your songs.`,
           type: 'lineup',
-          link: '/dashboard?section=create-lineup',
+          link: 'create-lineup',
         });
       } catch (notifErr) {
         console.error('Failed to send notification:', notifErr);

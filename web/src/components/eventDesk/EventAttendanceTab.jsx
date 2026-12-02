@@ -8,6 +8,7 @@ import useEventDesk from './useEventDesk';
 import ReaderStatusStrip from './ReaderStatusStrip';
 import DayPicker from './DayPicker';
 import ClaimCounter from './ClaimCounter';
+import DeskModeTabs, { DESK_MODES } from './DeskModeTabs';
 
 /* ============================================================
    The Attendance tab of an event, whole.
@@ -104,6 +105,31 @@ export default function EventAttendanceTab({
   // moment they all close - a port left open stays locked to this tab.
   const readerActive = desk.scanOpen || desk.unlockOpen || !!claimDesk;
   const reader = useRfidReader({ active: readerActive, onTap: routeTap });
+
+  // The Event Desk's tabs: the door and the two counters are one desk, as on
+  // the Admin dashboard. The old dialog closes and the new one opens in the
+  // same render, so readerActive never drops and the reader stays connected.
+  const deskMode = desk.scanOpen ? 'checkin' : claimDesk;
+  const showDeskMode = (mode) => {
+    if (mode === 'checkin') {
+      setClaimDesk(null);
+      desk.setScanResult(null);
+      desk.setScanInput('');
+      desk.setScanOpen(true);
+      return;
+    }
+    desk.setScanOpen(false);
+    // On today's day, so a card ticks today's meal.
+    if (mode === 'meals') desk.followToday();
+    setClaimDesk(mode);
+  };
+  const deskTabs = (
+    <DeskModeTabs
+      modes={[DESK_MODES.checkin, DESK_MODES.kit, DESK_MODES.meals]}
+      mode={deskMode}
+      onChange={showDeskMode}
+    />
+  );
 
   useEffect(() => { sendToReaderRef.current = reader.sendToReader; }, [reader.sendToReader]);
 
@@ -439,16 +465,17 @@ export default function EventAttendanceTab({
       {/* ================= The door ================= */}
       {desk.scanOpen && (
         <div className="evt-modal-overlay" onClick={() => desk.setScanOpen(false)}>
-          <div className="evt-modal evt-rfid-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="evt-modal evt-rfid-modal evt-desk-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <div className="evt-modal-head">
               <div>
-                <h3>Scan RFID to Check In</h3>
-                <p>{event?.title}</p>
+                <h3><i className="fas fa-id-card"></i> Event Desk</h3>
+                <p>{event?.title}{many ? ` · Day ${desk.checkinDay}` : ''}</p>
               </div>
-              <button type="button" className="evt-modal-close" onClick={() => desk.setScanOpen(false)}>
+              <button type="button" className="evt-modal-close" onClick={() => desk.setScanOpen(false)} aria-label="Close">
                 <i className="fas fa-times"></i>
               </button>
             </div>
+            {deskTabs}
             <div className="evt-modal-body">
               <ReaderStatusStrip reader={reader} boxFocused={desk.scanBoxFocused} />
               {/* Which day every tap in this queue counts for. Above the scan
@@ -577,11 +604,11 @@ export default function EventAttendanceTab({
               <ReaderStatusStrip reader={reader} boxFocused={false} />
 
               <div className={`evt-claim-who ${desk.unlockError ? 'bad' : ''}`}>
-                <i className={`fas ${desk.unlockError ? 'fa-circle-exclamation' : 'fa-key'}`}></i>
+                <i className={`fas ${desk.unlockBusy ? 'fa-spinner fa-spin' : desk.unlockError ? 'fa-circle-exclamation' : 'fa-key'}`}></i>
                 <div>
-                  <b>{desk.unlockError ? 'Wrong card' : 'Tap the master card'}</b>
+                  <b>{desk.unlockBusy ? 'Checking the card…' : desk.unlockError ? 'Wrong card' : 'Tap the master card'}</b>
                   <em>
-                    {desk.unlockError || 'Only the master card unlocks editing. An attendee’s card will not do it.'}
+                    {desk.unlockError || 'The event master card or a Super Admin access card unlocks editing. An attendee’s card will not do it.'}
                   </em>
                 </div>
               </div>
@@ -605,7 +632,7 @@ export default function EventAttendanceTab({
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={!isPlausibleUid(desk.unlockManual)}
+                  disabled={!isPlausibleUid(desk.unlockManual) || desk.unlockBusy}
                   onClick={() => { desk.tryUnlock(desk.unlockManual); desk.setUnlockManual(''); }}
                 >
                   Unlock
@@ -630,7 +657,9 @@ export default function EventAttendanceTab({
       {/* ================= The kit and meal counters ================= */}
       {claimDesk && (
         <ClaimCounter
+          key={claimDesk}
           deskKind={claimDesk}
+          tabs={deskTabs}
           onClose={() => setClaimDesk(null)}
           event={event}
           desk={desk}

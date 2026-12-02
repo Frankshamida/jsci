@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { normalizeUid, isPlausibleUid, uidCandidates } from '@/lib/rfid';
+import { requireRole, actorIdOf, denied, ADMIN_ROLES } from '@/lib/actor';
+
+// Members' own cards and the taps on them - the Events RFID screen, which is
+// Admin and Super Admin only (lib/permissions.js, 'rfid-reader'). Checked here
+// too, not only by hiding the screen: these routes name and change people.
+const gateAdmin = (request, body) => requireRole(actorIdOf(request, body), ADMIN_ROLES);
 
 // A tap. One card number in, one answer out: whose card it is, or nobody's.
 //
@@ -11,19 +17,54 @@ import { normalizeUid, isPlausibleUid, uidCandidates } from '@/lib/rfid';
 const USER_FIELDS = 'id, firstname, lastname, email, ministry, role, status, profile_picture';
 
 // GET /api/rfid/scan?limit=25 - the recent taps, for the desk to look back at.
+//   &eventId=..     only the taps at that event's door, each with the
+//                   attendee's name (the Events RFID door view)
+//   &scope=members  only member-card taps, none from an event door
+//   &since=ISO      only taps from then on
 export async function GET(request) {
   try {
+    const gate = await gateAdmin(request);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '25', 10) || 25, 1), 200);
+    const eventId = searchParams.get('eventId');
+    // An export of one event's tap log asks for more than the desk's list.
+    const max = eventId ? 2000 : 200;
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '25', 10) || 25, 1), max);
+    const since = searchParams.get('since');
 
-    const { data, error } = await supabaseAdmin
+    let query = supabaseAdmin
       .from('rfid_scans')
       .select(`*, users:user_id (${USER_FIELDS})`)
       .order('scanned_at', { ascending: false })
       .limit(limit);
-    if (error) throw error;
+    if (eventId) query = query.eq('event_id', eventId);
+    else if (searchParams.get('scope') === 'members') query = query.is('event_id', null);
+    if (since && !Number.isNaN(Date.parse(since))) query = query.gte('scanned_at', new Date(since).toISOString());
 
-    return NextResponse.json({ success: true, data: data || [] });
+    const { data, error } = await query;
+    if (error) throw error;
+    const rows = data || [];
+
+    // An event tap names a registration, not an account - most attendees have
+    // none - so the name comes from the registration. One query for all.
+    const regIds = [...new Set(rows.map((r) => r.registration_id).filter(Boolean))];
+    if (regIds.length) {
+      // In slices: a long tap log names hundreds of people, and one IN list
+      // that long is past what a request URL can carry.
+      const slices = [];
+      for (let i = 0; i < regIds.length; i += 150) slices.push(regIds.slice(i, i + 150));
+      const found = await Promise.all(slices.map((ids) => supabaseAdmin
+        .from('event_registrations')
+        .select('id, attendee_name, church_name')
+        .in('id', ids)));
+      const byId = new Map(found.flatMap((f) => f.data || []).map((r) => [r.id, r]));
+      rows.forEach((r) => {
+        const reg = r.registration_id ? byId.get(r.registration_id) : null;
+        if (reg) r.registration = { attendee_name: reg.attendee_name, church_name: reg.church_name };
+      });
+    }
+
+    return NextResponse.json({ success: true, data: rows });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
@@ -33,12 +74,15 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const body = await request.json();
+    const gate = await gateAdmin(request, body);
+    if (gate.error) return denied(gate);
     const raw = body.uid;
     // 'nfc' is a phone reading the card with its own NFC aerial - no reader
     // hardware at all. Worth recording as itself: "which desk did this tap
     // come from" is answered by it.
     const source = ['serial', 'keyboard', 'nfc', 'manual'].includes(body.source) ? body.source : 'manual';
-    const scannedBy = body.scannedBy || null;
+    // Who is at the desk, as the server knows them - not as the page says.
+    const scannedBy = gate.user?.id || null;
 
     if (!isPlausibleUid(raw)) {
       return NextResponse.json({ success: false, message: 'That does not look like a card number' }, { status: 400 });

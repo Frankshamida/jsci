@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { normalizeUid, isPlausibleUid, sameCard } from '@/lib/rfid';
 import { formatPersonName, formatChurchName, formatStampLine } from '@/lib/eventFormat';
 import { claimDeskRecorded } from './useEventDesk';
+import { lookupEventCard } from '@/lib/eventCardClient';
 import ReaderStatusStrip from './ReaderStatusStrip';
 import DayPicker from './DayPicker';
 
@@ -38,6 +39,7 @@ export default function ClaimCounter({
   reader,              // useRfidReader
   showToast = () => {},
   onReady = null,      // hands the tap handler back to the parent
+  tabs = null,         // the Event Desk's mode tabs, when the desk has them
 }) {
   const [who, setWho] = useState(null);
   const [ticked, setTicked] = useState([]);
@@ -70,8 +72,7 @@ export default function ClaimCounter({
     setLookupBusy(true);
     setTicked([]);
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}&uid=${encodeURIComponent(uid)}`);
-      const data = await res.json();
+      const data = await lookupEventCard(eventId, uid, desk.actorId);
       if (!data.success) {
         setWho({ result: 'error', message: data.message, uid });
         return;
@@ -159,7 +160,7 @@ export default function ClaimCounter({
     } finally {
       setLookupBusy(false);
     }
-  }, [eventId, who, deskKind, isKit, desk.checkinDay, desk.dayNumbers, showToast]);
+  }, [eventId, who, deskKind, isKit, desk.checkinDay, desk.dayNumbers, desk.actorId, showToast]);
 
   // The parent routes every tap; it needs this counter's handler to do it.
   useEffect(() => { onReady?.(lookup); }, [onReady, lookup]);
@@ -245,19 +246,24 @@ export default function ClaimCounter({
 
   return (
     <div className="evt-modal-overlay" onClick={onClose}>
-      <div className="evt-modal evt-claim-modal" onClick={(e) => e.stopPropagation()}>
+      <div className={`evt-modal evt-claim-modal ${tabs ? 'evt-desk-modal' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="evt-modal-head">
           <div>
-            <h3>
-              <i className={`fas ${isKit ? 'fa-box-open' : 'fa-utensils'}`}></i>
-              {isKit ? ' Event Kit Counter' : ' Meals Counter'}
-            </h3>
+            {tabs ? (
+              <h3><i className="fas fa-id-card"></i> Event Desk</h3>
+            ) : (
+              <h3>
+                <i className={`fas ${isKit ? 'fa-box-open' : 'fa-utensils'}`}></i>
+                {isKit ? ' Event Kit Counter' : ' Meals Counter'}
+              </h3>
+            )}
             <p>{event?.title || 'Event'}</p>
           </div>
-          <button type="button" className="evt-modal-close" onClick={onClose}>
+          <button type="button" className="evt-modal-close" onClick={onClose} aria-label="Close">
             <i className="fas fa-times"></i>
           </button>
         </div>
+        {tabs}
 
         <div className="evt-modal-body">
           <ReaderStatusStrip reader={reader} boxFocused={false} />

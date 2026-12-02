@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { normalizeUid, isPlausibleUid, formatUid, sameCard } from '@/lib/rfid';
+import { normalizeUid, isPlausibleUid, formatUid } from '@/lib/rfid';
+import { eventCardLinks, checkInEventCard, checkMasterCard } from '@/lib/eventCardClient';
 import { eventDaysOf, eventDayForToday, guessDoorCheckIn, merchItemsOf } from '@/lib/eventFormat';
 import { checkinTapFrom, publishCheckinDisplay } from '@/lib/checkinDisplay';
 
@@ -21,11 +22,11 @@ import { checkinTapFrom, publishCheckinDisplay } from '@/lib/checkinDisplay';
      const desk = useEventDesk({ event, actorId, showToast, onRegsChange });
    ============================================================ */
 
-/* The master card, tapped to unlock the columns for corrections. One physical
-   card, kept by whoever runs the event. Hard-coded rather than configurable
-   because a lock whose key can be changed from the screen it locks is not a
-   lock - and this one exists to make rewriting attendance deliberate. */
-const UNLOCK_UID = normalizeUid('14 AF 2D A7');
+/* The card that unlocks the columns for corrections is checked on the server
+   (api/rfid/master-card): the event master card, or a Super Admin access
+   card set under Events RFID. Not from this screen - a lock whose key can be
+   changed from the screen it locks is not a lock - and no longer a card
+   number written into the page for anyone to read. */
 
 /* Has this person's visit to a counter actually been written down?
    Used to warn when the next card replaces somebody whose kit or meal was
@@ -74,6 +75,8 @@ export default function useEventDesk({
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [unlockManual, setUnlockManual] = useState('');
   const [unlockError, setUnlockError] = useState('');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const unlockSeqRef = useRef(0);
 
   // The check-in dialog.
   const [scanOpen, setScanOpen] = useState(false);
@@ -163,11 +166,10 @@ export default function useEventDesk({
   const loadCardLinks = useCallback(async (id) => {
     if (!id) { setCardLinks([]); return; }
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(id)}&links=1`);
-      const data = await res.json();
+      const data = await eventCardLinks(id, actorId);
       if (data.success) setCardLinks(data.data || []);
     } catch { /* the name simply waits for the server, as before */ }
-  }, []);
+  }, [actorId]);
 
   // The door opening: on today's day, with the cards fresh.
   useEffect(() => {
@@ -277,11 +279,15 @@ export default function useEventDesk({
       // Never silent. Taking something back off a record is exactly the
       // action this lock exists to make deliberate, so it says so out loud.
       const what = kind === 'kit' ? 'Kit' : `Day ${dayNumber} ${kind}`;
+      // A meal another counter had already served is left as it was - said
+      // so, rather than as if it had just been handed over.
       showToast(
-        data.claimed
-          ? `${what} recorded for ${reg.attendee_name}`
-          : `${what} taken back off ${reg.attendee_name}`,
-        data.claimed ? 'success' : 'warning',
+        data.already
+          ? `${reg.attendee_name} already had ${what.toLowerCase()}`
+          : data.claimed
+            ? `${what} recorded for ${reg.attendee_name}`
+            : `${what} taken back off ${reg.attendee_name}`,
+        data.already ? 'info' : data.claimed ? 'success' : 'warning',
       );
     } catch (err) {
       showToast(err.message, 'danger');
@@ -294,18 +300,31 @@ export default function useEventDesk({
      Any other card is refused BY NAME rather than ignored - a reader that
      seems to do nothing is indistinguishable from a broken one, and the
      commonest mistake here is reaching for an attendee's card. */
-  const tryUnlock = useCallback((rawUid) => {
+  const tryUnlock = useCallback(async (rawUid) => {
     const uid = normalizeUid(rawUid);
     if (!isPlausibleUid(uid)) return;
-    if (sameCard(uid, UNLOCK_UID)) {
-      setUnlocked(true);
-      setUnlockOpen(false);
-      setUnlockError('');
-      showToast('Columns unlocked — click any cell to correct it', 'success');
-      return;
+    // The latest card wins while one is still being checked.
+    const seq = ++unlockSeqRef.current;
+    setUnlockBusy(true);
+    setUnlockError('');
+    try {
+      const data = await checkMasterCard({ uid, eventId, actorId });
+      if (seq !== unlockSeqRef.current) return;
+      if (data.success && data.ok) {
+        setUnlocked(true);
+        setUnlockOpen(false);
+        showToast('Columns unlocked — click any cell to correct it', 'success');
+        return;
+      }
+      setUnlockError(data.success
+        ? `That is not the master card or a Super Admin access card (${formatUid(uid)}).`
+        : (data.message || 'That card could not be checked. Tap it again.'));
+    } catch (err) {
+      if (seq === unlockSeqRef.current) setUnlockError(err.message || 'That card could not be checked. Tap it again.');
+    } finally {
+      if (seq === unlockSeqRef.current) setUnlockBusy(false);
     }
-    setUnlockError(`That is not the master card (${formatUid(uid)}). Only the master card unlocks editing.`);
-  }, [showToast]);
+  }, [eventId, actorId, showToast]);
 
   /* ---- A tap at the door ---- */
   const checkIn = useCallback(async (rawUid, source) => {
@@ -328,14 +347,7 @@ export default function useEventDesk({
 
     setScanBusy(true);
     try {
-      const res = await fetch('/api/rfid/event-checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uid, eventId, source: source || 'manual', dayNumber: checkinDay, actorId,
-        }),
-      });
-      const data = await res.json();
+      const data = await checkInEventCard({ uid, eventId, source, dayNumber: checkinDay, actorId });
       if (!data.success) {
         if (latest()) {
           setScanResult({ result: 'error', message: data.message, uid });
@@ -412,7 +424,7 @@ export default function useEventDesk({
     claims, setClaims, claimBusy, toggleClaim, reloadClaims: () => loadClaims(eventId),
     // the lock
     unlocked, setUnlocked, unlockOpen, setUnlockOpen,
-    unlockManual, setUnlockManual, unlockError, setUnlockError, tryUnlock,
+    unlockManual, setUnlockManual, unlockError, setUnlockError, unlockBusy, tryUnlock,
     // the door
     scanOpen, setScanOpen, scanResult, setScanResult, scanInput, setScanInput,
     scanBusy, scanBoxFocused, setScanBoxFocused, checkIn,

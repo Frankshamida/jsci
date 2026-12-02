@@ -373,11 +373,29 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
   );
 }
 
+// Joy on the homepage (Dashboard > Joy AI > Behaviour). Asked once per page
+// load, only by the footer, and shown until we hear otherwise.
+let joyHomeAsk = null;
+function useJoyOnHome() {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    joyHomeAsk ||= fetch('/api/joy/settings')
+      .then((r) => r.json())
+      .then((j) => !(j?.success && j.data?.home === false))
+      .catch(() => true);
+    joyHomeAsk.then((v) => { if (alive) setOn(v); });
+    return () => { alive = false; };
+  }, []);
+  return on;
+}
+
 export function SiteFooter() {
   const brand = useBranding();
   const lockup = useBrandFit(brand.name, brand.navSub);
   const { linkShown } = useHomeSections();
   const { viewer } = useViewer();
+  const joyOn = useJoyOnHome();
   return (
     <footer className="hp-footer">
       <div className="hp-footer-grid">
@@ -420,7 +438,8 @@ export function SiteFooter() {
             <li><a href={linkFor('/sunday-service#give', viewer)}>Tithes &amp; Offering</a></li>
             <li><a href={linkFor('/midweek', viewer)}>Midweek Service</a></li>
             <li><a href="/ministrymobileapp">Ministry App</a></li>
-            <li><a href="/">Ask Joy</a></li>
+            {/* Opens Joy on the homepage (page.js reads ?joy=open). */}
+            {joyOn && <li><a href="/?joy=open">Ask Joy</a></li>}
             {viewer ? (
               <>
                 <li><a href={INSIDE.myGiving}>My Giving</a></li>

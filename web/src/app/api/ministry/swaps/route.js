@@ -21,7 +21,7 @@ const partsOn = (s, name) => lineupParts({ songLeader: s.song_leader, backupSing
 
 async function notify(userId, title, message) {
   try {
-    await supabase.from('notifications').insert({ user_id: userId, title, message, type: 'lineup', link: '/dashboard?section=praise-worship' });
+    await supabase.from('notifications').insert({ user_id: userId, title, message, type: 'lineup', link: 'praise-worship' });
   } catch { /* a missed notice never fails the swap */ }
 }
 

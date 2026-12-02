@@ -159,7 +159,7 @@ export function Promo({ kind, isom, news, campaign, onHide, onOpenNews = null })
 }
 
 // ---- The Today column ----
-export default function HubRail({ today, viewer, isom, campaign, onWish, onMessage, onChanged, askConfirm, showToast }) {
+export default function HubRail({ today, viewer, isom, campaign, onWish, onMessage, onChanged, askConfirm, showToast, onOpenEvent = null }) {
   const [reveal, setReveal] = useState(false);
   const verse = verseOfTheHour();
   const trivia = triviaNow();
@@ -200,12 +200,16 @@ export default function HubRail({ today, viewer, isom, campaign, onWish, onMessa
           <h3 className="hb-rt">Coming up</h3>
           {coming.map((e) => {
             const d = monthDay(e.date);
-            return (
-              <a key={e.id} className="hb-coming" href={e.slug ? `/events/${e.slug}` : undefined} target="_blank" rel="noopener">
+            const inner = (
+              <>
                 <span className="hb-cal"><span><small>{d.mo}</small>{d.day}</span></span>
                 <div><b>{e.title}</b><small>{d.when}{e.open ? (e.slotsLeft != null ? ` · ${e.slotsLeft} seats left` : ' · registration open') : ' · registration closed'}</small></div>
-              </a>
+              </>
             );
+            // Inside the dashboard it opens in Events; elsewhere its public page.
+            if (onOpenEvent && e.id) return <button key={e.id} type="button" className="hb-coming is-btn" onClick={() => onOpenEvent(e)}>{inner}</button>;
+            if (e.slug) return <a key={e.id} className="hb-coming" href={`/events/${e.slug}`} target="_blank" rel="noopener">{inner}</a>;
+            return <div key={e.id} className="hb-coming">{inner}</div>;
           })}
         </div>
       )}

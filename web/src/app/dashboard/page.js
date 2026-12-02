@@ -63,6 +63,7 @@ import DevelopersManager from '@/components/developers/DevelopersManager';
 import HomeSectionsCard from '@/components/homeSections/HomeSectionsCard';
 import { useHomeSections } from '@/components/HomeSectionsProvider';
 import CommunityHub from '@/components/hub/CommunityHub';
+import { ProfileCard } from '@/components/hub/HubParts';
 import VisitRequests from '@/components/visitors/VisitRequests';
 import SidebarNav from '@/components/sidebar/SidebarNav';
 import BrandLockup from '@/components/sidebar/BrandLockup';
@@ -89,9 +90,23 @@ import RoomBoard from '@/components/accommodation/RoomBoard';
 import MonthlyPlanner from '@/components/lineup/MonthlyPlanner';
 import LineupAttendance from '@/components/lineup/LineupAttendance';
 import AttendanceDesk from '@/components/attendance/AttendanceDesk';
+import DeskModeTabs, { DESK_MODES } from '@/components/eventDesk/DeskModeTabs';
+import RfidEventsHome from '@/components/rfidPage/RfidEventsHome';
+import RfidEventDoor from '@/components/rfidPage/RfidEventDoor';
+import RfidMembers from '@/components/rfidPage/RfidMembers';
+import RfidTapPad from '@/components/rfidPage/RfidTapPad';
+import RfidGivePicker from '@/components/rfidPage/RfidGivePicker';
+import RfidAskJoy from '@/components/rfidPage/RfidAskJoy';
+import RfidExportDialog from '@/components/rfidPage/RfidExportDialog';
+import { Drawer as RfidDrawer, initials as rfidInitials } from '@/components/rfidPage/parts';
+import { memberRows as rfidMemberRowsOf, nameList as rfidNameList } from '@/lib/rfidInsights';
 import { reviewPayments, recordSource } from '@/lib/paymentReview';
 import { publicEventSlugFor } from '@/lib/eventPublic';
-import { eventDayForToday, eventTodayKey, guessDoorCheckIn, localDateKey } from '@/lib/eventFormat';
+import { eventDayForToday, eventDaysOf, eventTodayKey, guessDoorCheckIn, localDateKey, VERIFIED_STATUSES } from '@/lib/eventFormat';
+import {
+  lookupEventCard, eventCardLinks, eventDoorList, eventCardOverview,
+  checkInEventCard, giveEventCard, takeBackEventCard, checkMasterCard,
+} from '@/lib/eventCardClient';
 import { isImageProof, isPdfProof, proofFileName } from '@/lib/proofFile';
 import JoyAiPage from '@/components/joy/JoyAiPage';
 import NoAccessScreen from '@/components/errors/NoAccessScreen';
@@ -274,6 +289,66 @@ const MEAL_LINE_KEEP = 8;
 const MEAL_BOUNCE_MS = 4000;
 const MEAL_TICK_BEAT_MS = 1200;
 
+// ---- Events RFID page (components/rfidPage) ----
+// What a tap does at an event door, and with a member's card.
+const RFID_EVENT_MODES = [
+  { key: 'checkin', label: 'Check in', icon: 'fa-door-open' },
+  { key: 'give', label: 'Give cards', icon: 'fa-id-card' },
+];
+const RFID_MEMBER_MODES = [
+  { key: 'lookup', label: 'Who is this?', icon: 'fa-magnifying-glass' },
+  { key: 'present', label: 'Mark present', icon: 'fa-user-check' },
+];
+const RFID_DOOR_FILTERS = new Set(['all', 'nocard', 'notin', 'in']);
+const RFID_MEMBER_FILTERS = new Set(['all', 'nocard', 'quiet', 'lost']);
+
+// The caret back in the tap pad's box after a tap, so the next USB tap lands
+// there - unless somebody is typing in another field (a search box), which
+// is theirs. Without scrolling: the door list may be what is being looked at.
+function refocusTapBox(ref) {
+  setTimeout(() => {
+    const box = ref.current;
+    if (!box || typeof document === 'undefined') return;
+    const a = document.activeElement;
+    if (a && a !== box && a !== document.body && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+    box.focus({ preventScroll: true });
+  }, 50);
+}
+
+// What the tap pad says about the last tap. Built from the page's rfidLast,
+// whichever handler set it.
+function rfidEventResultOf(last) {
+  if (!last || (last.mode !== 'event' && last.mode !== 'give')) return null;
+  const reg = last.registration || null;
+  const name = reg?.attendee_name || '';
+  const key = `${last.result}-${last.uid}-${last.at || ''}`;
+  const base = { key, uid: last.uid, initials: name ? rfidInitials(name) : '', person: !!name, name: name || 'This card' };
+  switch (last.result) {
+    case 'given': return { ...base, tone: 'ok', kicker: 'Card given', sub: 'The card is theirs for this event' };
+    case 'checked_in': return { ...base, tone: 'ok', kicker: 'Checked in', sub: reg?.church_name || last.message };
+    case 'already_in': return { ...base, tone: 'warn', kicker: 'Already in', sub: last.message };
+    case 'not_verified': return { ...base, tone: 'bad', kicker: 'Not verified', sub: last.message };
+    case 'not_registered': return { ...base, tone: 'bad', icon: 'fa-ban', kicker: 'Not on this list', name: name || 'Another event’s card', sub: last.message };
+    case 'returned': return { ...base, tone: '', icon: 'fa-rotate-left', kicker: 'Card returned', name: name || 'This card was taken back', sub: last.message };
+    case 'unknown': return { ...base, tone: 'bad', icon: 'fa-circle-question', kicker: 'Card not linked', person: false, name: 'Nobody has this card yet', sub: 'Give it to someone first' };
+    default: return { ...base, tone: '', kicker: 'Tap', sub: last.message };
+  }
+}
+
+function rfidMemberResultOf(last) {
+  if (!last || last.mode === 'event' || last.mode === 'give') return null;
+  const name = last.user ? `${last.user.firstname || ''} ${last.user.lastname || ''}`.trim() : '';
+  const key = `${last.result}-${last.uid}-${last.at || ''}`;
+  const base = { key, uid: last.uid, initials: name ? rfidInitials(name) : '', person: !!name, name: name || 'This card' };
+  switch (last.result) {
+    case 'linked': return { ...base, tone: 'ok', kicker: 'Card linked', sub: last.message };
+    case 'matched': return { ...base, tone: 'ok', kicker: last.marked ? 'Marked present' : 'Member', sub: last.user?.ministry || last.user?.role || 'Member' };
+    case 'inactive': return { ...base, tone: 'bad', icon: 'fa-ban', kicker: 'Marked lost', sub: last.message };
+    case 'unknown': return { ...base, tone: 'warn', icon: 'fa-circle-question', kicker: 'Not registered', person: false, name: 'Nobody has this card yet', sub: 'Choose who it belongs to' };
+    default: return { ...base, tone: '', kicker: 'Tap', sub: last.message };
+  }
+}
+
 // One answered tap, as the line under the Meals Counter says it.
 const mealLineSay = (e) => {
   const what = e.meal && e.day ? `Day ${e.day} ${e.meal}` : 'Meal';
@@ -332,6 +407,12 @@ const VALID_SECTIONS = new Set([
   'user-management', 'weekly-schedule', 'sermons', 'joyful-cares', 'give', 'visit-requests',
   // Dashboard > Church News; a story is /church-news/<slug> (components/news/DashboardNews).
   'church-news',
+  // Events RFID. Opening it puts /rfid-reader in the address bar, so a reload
+  // there has to come back to it rather than to a page that does not exist.
+  'rfid-reader',
+  // Song Playlist, ISOM inquiries and Payment methods open from buttons in the
+  // dashboard; without them here a reload of their address went to Home.
+  'song-playlist', 'isom-inquiries', 'payment-methods',
 ]);
 // A section whose clean URL is not its own name. /accommodation is the
 // attendees' own Find your room page (src/app/accommodation), so the
@@ -1623,7 +1704,6 @@ export default function DashboardPage() {
   const [verifyLogWho, setVerifyLogWho] = useState('all');
   const [verifyLogPage, setVerifyLogPage] = useState(1);
   const [verifyLogPageSize, setVerifyLogPageSize] = useState(25);
-  const [verifyPw, setVerifyPw] = useState(null);       // TEMPORARY test sign-in: null | { value, busy, error }
   // Registration Verifiers, managed under Events RFID: who may start
   // verification, by the card they tap.
   const [regVerifiers, setRegVerifiers] = useState(null); // null = not loaded
@@ -2212,7 +2292,14 @@ export default function DashboardPage() {
   const [editingComment, setEditingComment] = useState(null);
   const [editCommentContent, setEditCommentContent] = useState('');
   const [commentLikeAnimating, setCommentLikeAnimating] = useState({});
+  // A member's profile card, opened from Messages ("Community Hub profile").
   const [viewingProfile, setViewingProfile] = useState(null);
+  // A post the Hub scrolls to when it opens: chat's "Open in Hub", or
+  // /community-hub?post=<id> from a shared photo's "Open post".
+  const [hubFocus, setHubFocus] = useState(() => {
+    if (typeof window === 'undefined' || !/^\/community-hub\/?$/.test(window.location.pathname)) return null;
+    return new URLSearchParams(window.location.search).get('post');
+  });
   const [postMenuOpen, setPostMenuOpen] = useState(null);
   const [commentMenuOpen, setCommentMenuOpen] = useState(null);
   // Community Photo Upload
@@ -2394,6 +2481,10 @@ export default function DashboardPage() {
   const [rfidEventCardsLoading, setRfidEventCardsLoading] = useState(false);
   const [rfidEventSearch, setRfidEventSearch] = useState('');
   const [rfidEventId, setRfidEventId] = useState('');
+  // Which day of the chosen event a tap there checks in for - today's by the
+  // calendar, changeable by hand. Null until the event's days are known; the
+  // server then works it out the same way.
+  const [rfidEventDay, setRfidEventDay] = useState(null);
   const [rfidRegs, setRfidRegs] = useState([]);
   const [rfidRegSummary, setRfidRegSummary] = useState(null);
   const [rfidRegsLoading, setRfidRegsLoading] = useState(false);
@@ -2401,6 +2492,32 @@ export default function DashboardPage() {
   // The registration waiting to be handed a card - the desk picked a person,
   // and the next tap is theirs.
   const [rfidHandTo, setRfidHandTo] = useState(null);
+
+  // ---- The Events RFID page's own layout (components/rfidPage) ----
+  // Events | Members | Setup. Events and Members set rfidPurpose, which is
+  // what decides what a tap means; Setup holds the once-only settings.
+  const [rfidView, setRfidView] = useState('events');
+  // At an event door: does a tap check somebody in, or give out a card?
+  const [rfidEventMode, setRfidEventMode] = useState('checkin'); // checkin | give
+  // A card tapped in Give cards mode before anybody was picked: whose is it?
+  const [rfidGiveUid, setRfidGiveUid] = useState('');
+  const [rfidGiveBusy, setRfidGiveBusy] = useState('');
+  // Members: look a card up, mark the member present, or link a card.
+  const [rfidMemberMode, setRfidMemberMode] = useState('lookup'); // lookup | present | link
+  // The member waiting for a card to be linked to them; the next tap is theirs.
+  const [rfidMemberHandTo, setRfidMemberHandTo] = useState(null);
+  // Only this event's door taps, for "At the door today" and Joy.
+  const [rfidEventScans, setRfidEventScans] = useState([]);
+  const [rfidDoorFilter, setRfidDoorFilter] = useState('all');
+  const [rfidMemberFilter, setRfidMemberFilter] = useState('all');
+  const [rfidReadersOpen, setRfidReadersOpen] = useState(false);
+  const [rfidJoy, setRfidJoy] = useState({ open: false, ask: '' });
+  // The Export dialog, open when set: { kind, filter, list }.
+  const [rfidExport, setRfidExport] = useState(null);
+  // The event open right now, readable from inside a load that was started
+  // for another one.
+  const rfidEventIdRef = useRef('');
+  rfidEventIdRef.current = rfidEventId;
 
   // ---- Cards, from inside the event screen ----
   // Assigning and scanning happen where the attendees already are - in the
@@ -2482,6 +2599,7 @@ export default function DashboardPage() {
   const [evtUnlockOpen, setEvtUnlockOpen] = useState(false);
   const [evtUnlockManual, setEvtUnlockManual] = useState('');
   const [evtUnlockError, setEvtUnlockError] = useState('');
+  const [evtUnlockBusy, setEvtUnlockBusy] = useState(false);
   // Searching the attendance list. Its own box rather than the Registrations
   // one, because they are different lists on different tabs.
   const [attSearch, setAttSearch] = useState('');
@@ -3527,7 +3645,8 @@ export default function DashboardPage() {
     if (sectionId === 'announcements' || sectionId === 'announcements-management') loadAnnouncements();
     if (sectionId === 'recordings') { loadRecordings(); loadPracticeRecordingsListing(); }
     // Attendance loads its own day (components/attendance/AttendanceDesk).
-    if (sectionId === 'rfid-reader') { loadRfidEventCards(); loadRfidCards(); loadRfidScans(); loadAdminUsers(); loadEvents(); }
+    // Its card lists load from an effect once the account is known (see loadRfidRegs).
+    if (sectionId === 'rfid-reader') { loadAdminUsers(); loadEvents(); }
     if (sectionId === 'reports') loadReports();
     if (sectionId === 'user-management') loadAdminUsers();
     if (sectionId === 'ministry-management' || sectionId === 'ministry-oversight') loadMinistries();
@@ -3823,8 +3942,25 @@ export default function DashboardPage() {
         await fetch('/api/notifications', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: notif.id }) });
       } catch { /* silent */ }
     }
-    if (notif.link) showSection(notif.link);
     setShowNotifPanel(false);
+    if (notif.link) openNotificationLink(notif.link);
+  };
+
+  // Where a notification goes. A section id ('events') or its clean address
+  // ('/events') opens that section. Older rows saved '/dashboard?section=…',
+  // which showSection turned into '//dashboard?…': pushState threw and the
+  // page went blank. Another page on this site opens as a page; anything
+  // unknown says so instead of leaving an empty dashboard.
+  const openNotificationLink = (link) => {
+    const raw = String(link || '').trim();
+    if (!raw) return;
+    const fromQuery = raw.match(/^\/?dashboard\/?\?(?:[^#]*&)?section=([\w-]+)/i);
+    let id = fromQuery ? fromQuery[1] : raw.replace(/^\/+|\/+$/g, '').split(/[?#]/)[0];
+    id = PATH_SECTIONS[id] || OLD_SECTIONS[id] || id;
+    if (!id || id === 'dashboard') { showSection('home'); return; }
+    if (VALID_SECTIONS.has(id)) { showSection(id); return; }
+    if (raw.startsWith('/') && !raw.startsWith('//')) { window.location.assign(raw); return; }
+    showToast('ℹ️ That page is no longer in the dashboard', 'info');
   };
 
   const handleMarkAllNotificationsRead = async () => {
@@ -6972,12 +7108,9 @@ export default function DashboardPage() {
 
   const closeEventManage = () => {
     try { sessionStorage.removeItem(EVT_MANAGE_KEY); } catch { /* ignore */ }
-    // The room desk is a dialog inside this modal, and a desk left open would
-    // keep the card reader pointed at a room belonging to an event nobody is
-    // looking at any more.
-    setRoomDesk(null);
+    // A dialog left open would keep the card reader pointed at an event
+    // nobody is looking at any more.
     setIdRfidReg(null);
-    setAccScanOpen(false);
     setEvtRooms([]);
     setEvtRoomGuests([]);
     // Locked again on the way out. An unlocked table left open is the thing
@@ -7073,23 +7206,15 @@ export default function DashboardPage() {
 
   // People type their own names in a hurry. Displayed the way they should read
   // on a badge, matching titleCaseName() on the server so old rows look right too.
-  // The card that unlocks editing the attendance table.
+  // The card that unlocks editing the attendance table is decided on the
+  // server now (api/rfid/master-card): the event master card, or any Super
+  // Admin access card. It used to be a card number written here, readable by
+  // anyone in the browser and changed only by a new deploy.
   //
-  // Normalised the same way every other UID is - see src/lib/rfid.js - so it
-  // matches however the reader spells it: "14 AF 2D A7" from the Arduino,
-  // "14:af:2d:a7" from a phone.
-  //
-  // WHAT THIS IS: a guard against a stray click at a busy desk. The columns
-  // are a record of what was handed over, and a mis-click on the wrong row
-  // gives somebody else's lunch away silently.
-  //
-  // WHAT THIS IS NOT: a permission. This runs in the browser, so the value
-  // below is readable by anyone who opens the developer tools, and the APIs
-  // behind these columns accept the same writes with or without it. Anybody
-  // who can reach this screen is already an Admin or Super Admin and could
-  // always make these changes - the lock only stops them doing it by
-  // accident. Do not treat it as authorisation.
-  const EVT_UNLOCK_UID = normalizeUid('14 AF 2D A7');
+  // WHAT THE LOCK IS: a guard against a stray click at a busy desk. The
+  // columns are a record of what was handed over, and a mis-click on the
+  // wrong row gives somebody else's lunch away silently. It is NOT a
+  // permission - the routes behind the columns check who is asking.
 
   // One spelling for a name however it was typed. People register in caps,
   // in lower case, and with the caps lock half on, and a table of
@@ -8151,10 +8276,20 @@ export default function DashboardPage() {
       window.removeEventListener('resize', onMove);
     };
   }, [!!deskMoreMenu, placeDeskMoreMenu]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A card tapped anywhere on the ID Cards tab: whose it is, read-only.
-  // { seq, uid, busy, reg, message }. seq changes on every tap so the card
-  // animates in again even when the same card is tapped twice.
-  const [idTapView, setIdTapView] = useState(null);
+  // The Event Desk's Look up mode - whose card, and what they have had at
+  // this event - and its Give card mode. A card tapped on the ID Cards tab
+  // opens Look up too (it used to be a popup of its own, "Card Holder").
+  //   deskLookup  { seq, uid, busy, data, message }
+  //   deskGive    { seq, uid, busy, holder, returned, message, error, done }
+  // seq changes on every tap, so the card animates in again even when the
+  // same card is tapped twice.
+  const [deskLookupOpen, setDeskLookupOpen] = useState(false);
+  const [deskLookup, setDeskLookup] = useState(null);
+  const [deskGiveOpen, setDeskGiveOpen] = useState(false);
+  const [deskGive, setDeskGive] = useState(null);
+  const [deskGiveQuery, setDeskGiveQuery] = useState('');
+  const [deskGiveBusy, setDeskGiveBusy] = useState('');
+  const [deskBackBusy, setDeskBackBusy] = useState(false);
   // Cards handed back at the end of the event (rfid_card_returns), newest
   // first, and the desk that takes them: { seq, uid, busy, reg, message, done }.
   const [cardReturns, setCardReturns] = useState([]);
@@ -9086,12 +9221,11 @@ export default function DashboardPage() {
   const loadAddCards = async (eventId) => {
     const seq = ++addCardsSeqRef.current;
     try {
-      const [stockRes, linkRes] = await Promise.all([
+      const [stockRes, links] = await Promise.all([
         fetch(`/api/rfid/stock?actorId=${encodeURIComponent(userData?.id || '')}`),
-        eventId ? fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}&links=1`) : null,
+        eventId ? eventCardLinks(eventId, userData?.id) : null,
       ]);
       const stock = await stockRes.json();
-      const links = linkRes ? await linkRes.json() : null;
       if (seq !== addCardsSeqRef.current) return;
       const rows = stock.success ? (stock.data || []) : [];
       setCardStock(rows);
@@ -9125,8 +9259,7 @@ export default function DashboardPage() {
     }
     setWalkinScan({ busy: true, uid });
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventRegsModal.id)}&uid=${encodeURIComponent(uid)}`);
-      const data = await res.json();
+      const data = await lookupEventCard(eventRegsModal.id, uid, userData?.id);
       if (!data.success) { setWalkinScan({ error: data.message || 'Could not read that card.', uid }); return; }
       if (data.registration) {
         setWalkinScan({ error: `That card is already ${formatPersonName(data.registration.attendee_name)}'s at this event. Tap a different card.`, uid });
@@ -11374,19 +11507,10 @@ export default function DashboardPage() {
     } catch { loadPostComments(postId); }
   };
 
-  const handleViewProfile = async (authorId, authorName, authorPicture) => {
+  // The Hub's profile card (ProfileCard) looks up the rest itself.
+  const handleViewProfile = (authorId, authorName, authorPicture) => {
     if (!authorId) return;
-    try {
-      const res = await fetch(`/api/profile/update?userId=${authorId}`);
-      const data = await res.json();
-      if (data.success) {
-        setViewingProfile({ ...data.data, author_name: authorName, profile_picture: authorPicture || data.data?.profile_picture });
-      } else {
-        setViewingProfile({ author_name: authorName, profile_picture: authorPicture, role: 'Member' });
-      }
-    } catch {
-      setViewingProfile({ author_name: authorName, profile_picture: authorPicture, role: 'Member' });
-    }
+    setViewingProfile({ id: authorId, name: authorName || 'Church member', picture: authorPicture || null });
   };
 
   const handlePinPost = async (postId, isPinned) => {
@@ -13761,9 +13885,11 @@ Examples:
   }, []);
 
   const loadRfidCards = useCallback(async () => {
+    // Staff-only route: wait for the account (this runs again when it loads).
+    if (!userData?.id) return;
     try {
       setRfidLoading(true);
-      const res = await fetch('/api/rfid/cards');
+      const res = await fetch(`/api/rfid/cards?actorId=${encodeURIComponent(userData?.id || '')}`);
       const data = await res.json();
       if (data.success) setRfidCards(data.data || []);
       else setRfidError(data.message || 'Could not load the registered cards');
@@ -13772,15 +13898,30 @@ Examples:
     } finally {
       setRfidLoading(false);
     }
-  }, []);
+  }, [userData?.id]);
 
   const loadRfidScans = useCallback(async () => {
+    // Staff-only route: wait for the account (this runs again when it loads).
+    if (!userData?.id) return;
     try {
-      const res = await fetch('/api/rfid/scan?limit=30');
+      // Member cards only: an event door's taps have their own list, and
+      // mixing the two put attendees nobody knew in the members' log.
+      const res = await fetch(`/api/rfid/scan?limit=30&scope=members&actorId=${encodeURIComponent(userData?.id || '')}`);
       const data = await res.json();
       if (data.success) setRfidScans(data.data || []);
     } catch { /* the log is a convenience - a failure here is not worth a toast */ }
-  }, []);
+  }, [userData?.id]);
+
+  // One event's door taps, newest first, each with the attendee's name.
+  const loadRfidEventScans = useCallback(async (eventId) => {
+    if (!eventId) { setRfidEventScans([]); return; }
+    if (!userData?.id) return;
+    try {
+      const res = await fetch(`/api/rfid/scan?limit=150&eventId=${encodeURIComponent(eventId)}&actorId=${encodeURIComponent(userData.id)}`);
+      const data = await res.json();
+      if (data.success) setRfidEventScans(data.data || []);
+    } catch { /* the list is a convenience */ }
+  }, [userData?.id]);
 
   // One card number in. Everything that happens on a tap happens here, so the
   // serial loop, the keyboard listener and the type-it-in box all behave
@@ -13792,6 +13933,36 @@ Examples:
     setRfidBusy(true);
     setRfidError('');
     try {
+      // A member was picked first (Link a card): this tap is their new card.
+      if (rfidMemberHandTo) {
+        const who = rfidMemberHandTo;
+        const res = await fetch('/api/rfid/cards', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uid,
+            userId: who.user.id,
+            label: null,
+            assignedBy: userData?.id || null,
+            actorId: userData?.id || null,
+          }),
+        });
+        const data = await res.json();
+        if (!data.success) {
+          const msg = data.message || 'Could not link the card';
+          setRfidError(msg);
+          showToast(msg, 'danger');
+          sendToReader('NO', msg);
+          return;
+        }
+        sendToReader('OK', `Card: ${who.name}`);
+        showToast(data.message || `Card linked to ${who.name}`, 'success');
+        setRfidLast({ result: 'linked', uid, user: who.user, message: data.message || 'Card linked', at: Date.now() });
+        setRfidMemberHandTo(null);
+        loadRfidCards();
+        return;
+      }
+
       const res = await fetch('/api/rfid/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -13799,6 +13970,7 @@ Examples:
           uid,
           source: source || 'manual',
           scannedBy: userData?.id || null,
+          actorId: userData?.id || null,
           markAttendance: rfidAutoAttend,
         }),
       });
@@ -13807,10 +13979,11 @@ Examples:
       if (!data.success) {
         setRfidError(data.message || 'That card could not be read');
         showToast(data.message || 'That card could not be read', 'danger');
+        sendToReader('NO', data.message || 'Not read');
         return;
       }
 
-      setRfidLast(data);
+      setRfidLast({ ...data, marked: rfidAutoAttend, at: Date.now() });
 
       // The LCD at the desk, if there is one on this board.
       const memberName = `${data.user?.firstname || ''} ${data.user?.lastname || ''}`.trim();
@@ -13844,17 +14017,18 @@ Examples:
     } finally {
       setRfidBusy(false);
       // Put the caret back in the scan box so the next tap lands somewhere.
-      setTimeout(() => rfidBoxRef.current?.focus(), 50);
+      refocusTapBox(rfidBoxRef);
     }
-  }, [userData?.id, rfidAutoAttend, adminUsers.length, showToast, loadRfidScans, sendToReader]);
+  }, [userData?.id, rfidAutoAttend, rfidMemberHandTo, adminUsers.length, showToast, loadRfidScans, loadRfidCards, sendToReader]);
 
   // Every event with its card counts, in one request. Drawn as the landing
   // view, so it is asked for before anything has been clicked.
   const loadRfidEventCards = useCallback(async () => {
+    // Staff-only route: wait for the account (this runs again when it loads).
+    if (!userData?.id) return;
     try {
       setRfidEventCardsLoading(true);
-      const res = await fetch('/api/rfid/event-checkin?overview=1');
-      const data = await res.json();
+      const data = await eventCardOverview(userData?.id);
       if (data.success) setRfidEventCards(data.data || []);
       else setRfidError(data.message || 'Could not load the events');
     } catch (err) {
@@ -13862,23 +14036,40 @@ Examples:
     } finally {
       setRfidEventCardsLoading(false);
     }
-  }, []);
+  }, [userData?.id]);
 
   // ---- The door list for one event ----
-  const loadRfidRegs = useCallback(async (eventId) => {
+  // { quiet: true } is the background refresh: no spinner, and a failure
+  // waits for the next one instead of putting up an error.
+  const loadRfidRegs = useCallback(async (eventId, { quiet = false } = {}) => {
     if (!eventId) { setRfidRegs([]); setRfidRegSummary(null); return; }
+    // Staff-only route: wait for the account (this runs again when it loads).
+    if (!userData?.id) return;
     try {
-      setRfidRegsLoading(true);
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}`);
-      const data = await res.json();
+      if (!quiet) setRfidRegsLoading(true);
+      const data = await eventDoorList(eventId, userData?.id);
+      // Another event may have been opened while this was on its way.
+      if (rfidEventIdRef.current && rfidEventIdRef.current !== eventId) return;
       if (data.success) { setRfidRegs(data.data || []); setRfidRegSummary(data.summary || null); }
-      else setRfidError(data.message || 'Could not load the door list');
+      else if (!quiet) setRfidError(data.message || 'Could not load the door list');
     } catch (err) {
-      setRfidError(err.message);
+      if (!quiet) setRfidError(err.message);
     } finally {
-      setRfidRegsLoading(false);
+      if (!quiet) setRfidRegsLoading(false);
     }
-  }, []);
+  }, [userData?.id]);
+
+  // Events RFID's lists, on the way into the section. The routes behind them
+  // are staff-only and ask who is calling, so they wait for the account:
+  // opened straight from /rfid-reader (a reload), the section is shown before
+  // the account has loaded, and asking then got nothing and never asked again.
+  // Once per visit - not from showSection as well, which would ask twice.
+  useEffect(() => {
+    if (activeSection !== 'rfid-reader' || !userData?.id) return;
+    loadRfidEventCards();
+    loadRfidCards();
+    loadRfidScans();
+  }, [activeSection, userData?.id, loadRfidEventCards, loadRfidCards, loadRfidScans]);
 
   // A tap at an event door. Separate from the member handler because it is
   // asking a different question - "are you on the list for this event" rather
@@ -13886,7 +14077,7 @@ Examples:
   const handleRfidEventTap = useCallback(async (rawUid, source) => {
     const uid = normalizeUid(rawUid);
     if (!isPlausibleUid(uid)) return;
-    if (!rfidEventId) { showToast('Choose an event first', 'warning'); return; }
+    if (!rfidEventId) { sendToReader('INFO', 'Open an event first'); showToast('Open an event first, then tap.', 'warning'); return; }
 
     setRfidBusy(true);
     setRfidError('');
@@ -13894,26 +14085,30 @@ Examples:
       // A person was picked first: this tap is handing them their card, not
       // checking anybody in.
       if (rfidHandTo) {
-        const res = await fetch('/api/rfid/event-checkin', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid, registrationId: rfidHandTo.id, eventId: rfidEventId, actorId: userData?.id || null }),
-        });
-        const data = await res.json();
-        if (!data.success) { showToast(data.message, 'danger'); setRfidError(data.message); return; }
+        const data = await giveEventCard({ uid, registrationId: rfidHandTo.id, eventId: rfidEventId, actorId: userData?.id });
+        if (!data.success) { showToast(data.message, 'danger'); setRfidError(data.message); sendToReader('NO', data.message); return; }
         showToast(data.message, 'success');
         sendToReader('OK', `Card: ${rfidHandTo.attendee_name || 'given'}`);
+        setRfidLast({ mode: 'give', result: 'given', uid, registration: rfidHandTo, message: data.message, at: Date.now() });
         setRfidHandTo(null);
-        loadRfidRegs(rfidEventId);
+        setRfidGiveUid('');
+        loadRfidRegs(rfidEventId, { quiet: true });
         return;
       }
 
-      const res = await fetch('/api/rfid/event-checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid, eventId: rfidEventId, source: source || 'manual', actorId: userData?.id || null }),
+      // Give cards mode and nobody picked yet: the card is in hand, so ask
+      // who it is for (the picker in the tap pad) instead of checking in.
+      if (rfidEventMode === 'give') {
+        setRfidGiveUid(uid);
+        sendToReader('INFO', 'Pick who on screen');
+        return;
+      }
+
+      // The day picked on this page - it used to send none, and the server
+      // filed every tap here under Day 1, Day 2 of a two-day event included.
+      const data = await checkInEventCard({
+        uid, eventId: rfidEventId, source, dayNumber: rfidEventDay, actorId: userData?.id,
       });
-      const data = await res.json();
       if (!data.success) {
         sendToReader('NO', data.message);
         setRfidError(data.message); showToast(data.message, 'danger'); return;
@@ -13925,22 +14120,39 @@ Examples:
       // times out and the queue learns to ignore it.
       sendToReader(...doorVerdict(data));
 
-      setRfidLast({ ...data, mode: 'event' });
+      setRfidLast({ ...data, mode: 'event', at: new Date().toISOString() });
       showToast(
         data.message,
         data.result === 'checked_in' ? 'success'
           : data.result === 'already_in' ? 'info' : 'warning',
       );
-      if (data.result === 'checked_in') loadRfidRegs(rfidEventId);
-      loadRfidScans();
+      // The answer already says who and which days, so the one row and the
+      // tap list are updated in place - no reload of the whole door list for
+      // every person in the queue. The background refresh keeps the rest in
+      // step with the other desks.
+      const reg = data.registration;
+      if (reg && (data.result === 'checked_in' || data.result === 'already_in')) {
+        setRfidRegs((list) => list.map((r) => (r.id === reg.id
+          ? { ...r, attended: true, attended_at: reg.attended_at || r.attended_at || new Date().toISOString(), days: Array.isArray(data.days) ? data.days : r.days }
+          : r)));
+      }
+      setRfidEventScans((list) => [{
+        id: `local-${Date.now()}`,
+        uid: data.uid || uid,
+        result: data.result,
+        source,
+        scanned_at: new Date().toISOString(),
+        registration_id: reg?.id || null,
+        registration: reg ? { attendee_name: reg.attendee_name, church_name: reg.church_name } : null,
+      }, ...list].slice(0, 150));
     } catch (err) {
       setRfidError(err.message);
       showToast(err.message, 'danger');
     } finally {
       setRfidBusy(false);
-      setTimeout(() => rfidBoxRef.current?.focus(), 50);
+      refocusTapBox(rfidBoxRef);
     }
-  }, [rfidEventId, rfidHandTo, userData?.id, showToast, loadRfidRegs, loadRfidScans, sendToReader]);
+  }, [rfidEventId, rfidEventDay, rfidHandTo, rfidEventMode, userData?.id, showToast, loadRfidRegs, sendToReader]);
 
   // One tap, routed by what the desk is doing. The serial loop and the
   // keyboard listener both go through this, so neither needs to know.
@@ -13963,9 +14175,16 @@ Examples:
       if (!rfidSinkRef.current.answersBoard) sendToReader('INFO', 'Sent to the desk');
       return rfidSinkRef.current(rawUid, source);
     }
+    // The Setup tab is not a desk. Its own buttons (Add Cards, Set Access
+    // Card, Add Verifier) open the dialogs that take taps.
+    if (activeSection === 'rfid-reader' && rfidView === 'setup') {
+      sendToReader('INFO', 'Open Events or Members');
+      showToast('Open Events or Members to use a card. On Setup, press Add Cards or Set Access Card first.', 'info');
+      return undefined;
+    }
     if (rfidPurpose === 'event') return handleRfidEventTap(rawUid, source);
     return handleRfidScan(rawUid, source);
-  }, [rfidPurpose, handleRfidEventTap, handleRfidScan, sendToReader]);
+  }, [rfidPurpose, rfidView, activeSection, handleRfidEventTap, handleRfidScan, sendToReader, showToast]);
 
   // Keep the ref pointing at the current handler - see the note by the ref.
   useEffect(() => { rfidScanRef.current = routeRfidTap; }, [routeRfidTap]);
@@ -14093,10 +14312,12 @@ Examples:
       // action this lock exists to make deliberate, so it says so out loud.
       const what = kind === 'kit' ? 'Kit' : `Day ${dayNumber} ${kind}`;
       showToast(
-        data.claimed
-          ? `${what} recorded for ${reg.attendee_name}`
-          : `${what} taken back off ${reg.attendee_name}`,
-        data.claimed ? 'success' : 'warning',
+        data.already
+          ? `${reg.attendee_name} already had ${what.toLowerCase()}`
+          : data.claimed
+            ? `${what} recorded for ${reg.attendee_name}`
+            : `${what} taken back off ${reg.attendee_name}`,
+        data.already ? 'info' : data.claimed ? 'success' : 'warning',
       );
     } catch (err) {
       showToast(err.message, 'danger');
@@ -14110,18 +14331,33 @@ Examples:
   // Any other card is refused by name rather than ignored - a reader that
   // seems to do nothing is indistinguishable from a broken one, and the
   // commonest mistake here is reaching for an attendee's card.
-  const tryUnlockTable = useCallback((rawUid) => {
+  const unlockSeqRef = useRef(0);
+  const tryUnlockTable = useCallback(async (rawUid) => {
     const uid = normalizeUid(rawUid);
     if (!isPlausibleUid(uid)) return;
-    if (sameCard(uid, EVT_UNLOCK_UID)) {
-      setEvtUnlocked(true);
-      setEvtUnlockOpen(false);
-      setEvtUnlockError('');
-      showToast('Columns unlocked — click any cell to correct it', 'success');
-      return;
+    // The latest card wins: a second tap while the first is being checked
+    // is the one the desk is now waiting on.
+    const seq = ++unlockSeqRef.current;
+    setEvtUnlockBusy(true);
+    setEvtUnlockError('');
+    try {
+      const data = await checkMasterCard({ uid, eventId: eventRegsModal?.id, actorId: userData?.id });
+      if (seq !== unlockSeqRef.current) return;
+      if (data.success && data.ok) {
+        setEvtUnlocked(true);
+        setEvtUnlockOpen(false);
+        showToast('Columns unlocked — click any cell to correct it', 'success');
+        return;
+      }
+      setEvtUnlockError(data.success
+        ? `That is not the master card or a Super Admin access card (${formatUid(uid)}).`
+        : (data.message || 'That card could not be checked. Tap it again.'));
+    } catch (err) {
+      if (seq === unlockSeqRef.current) setEvtUnlockError(err.message || 'That card could not be checked. Tap it again.');
+    } finally {
+      if (seq === unlockSeqRef.current) setEvtUnlockBusy(false);
     }
-    setEvtUnlockError(`That is not the master card (${formatUid(uid)}). Only the master card unlocks editing.`);
-  }, [EVT_UNLOCK_UID, showToast]);
+  }, [eventRegsModal?.id, userData?.id, showToast]);
 
   // ---- The name screen at the Meals Counter ----
   // What the queue sees on /rfid-meals-display: the event, the meal, and the
@@ -14211,10 +14447,25 @@ Examples:
         return;
       }
       const claim = data.claim || { claimed_at: new Date().toISOString() };
+      setEvtClaims((prev) => ({ ...prev, [reg.id]: { ...(prev[reg.id] || {}), [key]: claim } }));
+      // Served a moment ago at another counter (the meals screen scans on its
+      // own): the record keeps that first time, and this tap says so.
+      if (data.already) {
+        setClaimWho((prev) => (prev?.registration?.id === reg.id
+          ? {
+            ...prev,
+            serving: '',
+            claims: { ...(prev.claims || {}), [key]: claim },
+            already: `Day ${day} ${meal} already taken${claim.claimed_at ? ` — ${formatStampLine(claim.claimed_at)}` : ''}`,
+          }
+          : prev));
+        showToast(`${reg.attendee_name} — day ${day} ${meal} already taken`, 'info');
+        patchMealTap(seq, { status: 'already', claimedAt: claim.claimed_at });
+        return;
+      }
       setClaimWho((prev) => (prev?.registration?.id === reg.id
         ? { ...prev, serving: '', served: key, claims: { ...(prev.claims || {}), [key]: claim } }
         : prev));
-      setEvtClaims((prev) => ({ ...prev, [reg.id]: { ...(prev[reg.id] || {}), [key]: claim } }));
       showToast(`Day ${day} ${meal} given to ${reg.attendee_name}`, 'success');
       patchMealTap(seq, { status: 'served', claimedAt: claim.claimed_at });
     } catch (err) {
@@ -14224,7 +14475,7 @@ Examples:
     } finally {
       setEvtClaimBusy('');
     }
-  }, [eventRegsModal?.id, userData?.id, showToast, patchMealTap]);
+  }, [eventRegsModal?.id, userData?.id, showToast, patchMealTap, formatStampLine]);
 
   // A tap at a counter. Who is this, and what do they already hold?
   //
@@ -14270,10 +14521,7 @@ Examples:
     setClaimLookupBusy(true);
     setClaimTicked([]);
     try {
-      const res = await fetch(
-        `/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}&uid=${encodeURIComponent(uid)}`,
-      );
-      const data = await res.json();
+      const data = await lookupEventCard(eventId, uid, userData?.id);
       if (!data.success) {
         setClaimWho({ result: 'error', message: data.message, uid, seq });
         screen({ status: 'error', note: data.message || 'That card could not be read' });
@@ -14395,7 +14643,7 @@ Examples:
       setClaimLookupBusy(false);
     }
     await serving;
-  }, [eventRegsModal?.id, claimDesk, claimWho, evtCheckinDay, evtEventDayNumbers, formatStampLine, showToast, mealServing, serveDeskMeal, patchMealTap]);
+  }, [eventRegsModal?.id, userData?.id, claimDesk, claimWho, evtCheckinDay, evtEventDayNumbers, formatStampLine, showToast, mealServing, serveDeskMeal, patchMealTap]);
 
   // The kit, handed over. One button at the end rather than a write per tick:
   // the person at the counter is checking a bag against a list, and each item
@@ -14484,10 +14732,12 @@ Examples:
       // silently, because the same chip is what a server presses to hand a
       // meal over and pressing it on a green one does the opposite.
       showToast(
-        data.claimed
-          ? `Day ${day} ${meal} given to ${reg.attendee_name}`
-          : `Day ${day} ${meal} taken back off ${reg.attendee_name}`,
-        data.claimed ? 'success' : 'warning',
+        data.already
+          ? `${reg.attendee_name} already had day ${day} ${meal}`
+          : data.claimed
+            ? `Day ${day} ${meal} given to ${reg.attendee_name}`
+            : `Day ${day} ${meal} taken back off ${reg.attendee_name}`,
+        data.already ? 'info' : data.claimed ? 'success' : 'warning',
       );
       // Both the desk's own copy and the table behind it, so closing the
       // dialog does not show stale ticks.
@@ -14656,16 +14906,7 @@ Examples:
 
     setEvtRfidBusy(true);
     try {
-      const res = await fetch('/api/rfid/event-checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uid, eventId, source: source || 'manual',
-          dayNumber,
-          actorId: userData?.id || null,
-        }),
-      });
-      const data = await res.json();
+      const data = await checkInEventCard({ uid, eventId, source, dayNumber, actorId: userData?.id });
       if (!data.success) {
         logTap({ result: 'error' });
         sendToReader('NO', data.message);
@@ -14762,12 +15003,7 @@ Examples:
     setDoorAssignBusy(reg.id);
     setDoorAssignError('');
     try {
-      const res = await fetch('/api/rfid/event-checkin', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid, registrationId: reg.id, eventId, actorId: userData?.id || null }),
-      });
-      const data = await res.json();
+      const data = await giveEventCard({ uid, registrationId: reg.id, eventId, actorId: userData?.id });
       if (!data.success) { setDoorAssignError(data.message || 'Could not assign the card.'); return; }
       const link = { registration_id: reg.id, uid: data.data?.uid || uid, assigned_at: data.data?.assigned_at };
       setIdRfidLinks((prev) => ({ ...prev, [reg.id]: link }));
@@ -14786,45 +15022,96 @@ Examples:
     }
   };
 
+  // ---- "Who gets this card?" - one search for every place that gives one ----
+  // The door (a card it does not know) and the Event Desk's Give card mode
+  // both find the attendee standing there the same way. verifiedOnly is the
+  // door's rule: it checks them in at once, so only a settled registration.
+  // Give card lists everybody still on the list - the ID desk hands cards out
+  // with the ID, before the money is in - and says who is not verified yet.
+  const renderGiveSearch = ({
+    uid, query, onQuery, onCardTyped, onPick, busyId, error, verifiedOnly, note, actionLabel,
+  }) => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const typed = words.join('').length;
+    const hits = typed >= 2
+      ? eventRegs
+        .filter((r) => !r.deleted_at && r.status !== 'cancelled'
+          && (!verifiedOnly || VERIFIED_STATUSES.includes(r.status))
+          && words.every((w) => `${r.attendee_name || ''} ${r.church_name || ''} ${r.representative || ''}`.toLowerCase().includes(w)))
+        .sort((a, b) => formatPersonName(a.attendee_name).localeCompare(formatPersonName(b.attendee_name)))
+        .slice(0, 8)
+      : [];
+    const who = verifiedOnly ? 'verified attendee' : 'attendee';
+    return (
+      <div className="evt-door-assign">
+        <p className="evt-door-assign-head">
+          <i className="fas fa-link"></i>
+          <span>
+            <b>Give card <code>{formatUid(uid)}</code> to {verifiedOnly ? 'a verified attendee' : 'an attendee'}</b>
+            {note && <small>{note}</small>}
+          </span>
+        </p>
+        <div className="evt-door-assign-search">
+          <i className="fas fa-magnifying-glass"></i>
+          <input
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // Another card tapped while the caret is here: read it.
+              if (e.key === 'Enter' && /^[0-9A-Fa-f:\s-]{6,}$/.test(query.trim()) && /\d/.test(query)) {
+                e.preventDefault();
+                const v = query;
+                onQuery('');
+                if (isPlausibleUid(v)) onCardTyped(v);
+              }
+            }}
+            placeholder="Search the attendee's name or church"
+            aria-label={`Search a ${who}`}
+            autoComplete="off"
+          />
+        </div>
+        {typed < 2 ? (
+          <small className="evt-muted">Type at least two letters.{verifiedOnly ? ' Only verified attendees are listed.' : ''}</small>
+        ) : hits.length === 0 ? (
+          <small className="evt-muted">No {who} matches &ldquo;{query.trim()}&rdquo;.</small>
+        ) : (
+          <ul className="evt-door-assign-list">
+            {hits.map((r) => {
+              const has = idRfidLinks[r.id];
+              const sameCardAlready = has && sameCard(has.uid, uid);
+              const inToday = !!evtDayAttend[r.id]?.[String(evtCheckinDay)];
+              const unverified = !VERIFIED_STATUSES.includes(r.status);
+              return (
+                <li key={r.id}>
+                  <span className="evt-door-assign-who">
+                    <b>{formatPersonName(r.attendee_name)}</b>
+                    <small>{[formatChurchName(r.church_name), r.price_tier].filter(Boolean).join(' · ') || '—'}</small>
+                    {has && !sameCardAlready && <small className="evt-door-assign-has"><i className="fas fa-id-card"></i> Has card {formatUid(has.uid)} - this one replaces it</small>}
+                    {unverified && <small className="evt-door-assign-has"><i className="fas fa-hourglass-half"></i> Not verified yet - the door will not let them in until they are</small>}
+                  </span>
+                  {inToday && <span className="evt-status evt-verify-registered">In · Day {evtCheckinDay}</span>}
+                  <button type="button" className="btn-primary" onClick={() => onPick(r)} disabled={!!busyId || sameCardAlready}>
+                    <i className={`fas ${busyId === r.id ? 'fa-spinner fa-spin' : 'fa-link'}`}></i> {sameCardAlready ? 'Already theirs' : actionLabel}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {error && <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i>{error}</p>}
+      </div>
+    );
+  };
+
   // ============================================
-  // The room desk: putting names in the rooms
+  // The event's rooms (the Accommodation tab)
   // ============================================
-  // The Accommodation screen books the rooms; this puts people in them, from
-  // inside the event being run. A room is opened, a card is tapped, and the
-  // name appears in it - the same motion as the kit and meal counters, for the
-  // same reason: the card in somebody's hand is the only proof of who is
-  // standing there, and a dropdown of forty names is how the person behind
-  // them gets given the bed.
-  //
-  // The one refusal this desk exists for: a room goes to somebody who PAID
-  // for accommodation. lib/rooms.js decides which extra that is and the API
-  // enforces it; both are checked here too, so the refusal lands with the tap
-  // rather than after a round trip.
+  // The Accommodation tab is the room board: it books the rooms and puts
+  // people in them. A room goes to somebody who PAID for accommodation -
+  // lib/rooms.js decides which extra that is and the API enforces it.
   const [evtRooms, setEvtRooms] = useState([]);
   const [evtRoomsLoading, setEvtRoomsLoading] = useState(false);
   const [evtRoomGuests, setEvtRoomGuests] = useState([]);
-  // The room currently open at the desk. Null means the desk is closed, and
-  // it is what points the card reader at this dialog.
-  const [roomDesk, setRoomDesk] = useState(null);
-  const [roomDeskResult, setRoomDeskResult] = useState(null);
-  const [roomDeskBusy, setRoomDeskBusy] = useState(false);
-  const [roomDeskManual, setRoomDeskManual] = useState('');
-  const [roomGuestBusy, setRoomGuestBusy] = useState('');
-  // ---- Scan Attendee: the person first, then the room ----
-  // The other way round from the room desk: tap (or search) the attendee, see
-  // who they came with, and pick a room that fits them all.
-  const [accScanOpen, setAccScanOpen] = useState(false);
-  const [accScanRegId, setAccScanRegId] = useState('');
-  const [accScanSearch, setAccScanSearch] = useState('');
-  const [accScanSkip, setAccScanSkip] = useState(() => new Set()); // group members left out
-  const [accScanRoomId, setAccScanRoomId] = useState('');
-  const [accScanBusy, setAccScanBusy] = useState(false);
-  const [accScanMsg, setAccScanMsg] = useState(null);   // { tone, text }
-  const [accScanDone, setAccScanDone] = useState([]);     // [{ name, ok, message }]
-  const [accOccBusy, setAccOccBusy] = useState('');
-
-  // "Use a reserved bed?" - kept on a ref for the memoised card reader.
-  const askHeldBedRef = useRef(null);
   const loadEvtRooms = useCallback(async (eventId) => {
     if (!eventId) { setEvtRooms([]); return; }
     setEvtRoomsLoading(true);
@@ -14872,198 +15159,8 @@ Examples:
     return room ? { room, reserved: !g } : null;
   };
 
-  const openRoomDesk = (room) => {
-    setRoomDeskResult(null);
-    setRoomDeskManual('');
-    setRoomDesk(room);
-  };
-
-  // A tap at the room desk.
-  //
-  // Two steps, and the first is somebody else's: the card is resolved to a
-  // registration by /api/rfid/event-checkin?uid=.. , the same lookup the kit
-  // and meal counters use. A card that works at one desk therefore works at
-  // all of them, and this file does not get its own copy of the two-step
-  // card-to-registration search to drift from the others.
-  //
-  // Deliberately NOT a check-in: being given a room key is not walking
-  // through the door of the event, and a tap here must not mark somebody as
-  // having arrived.
-  const assignRoomCard = useCallback(async (rawUid) => {
-    const eventId = eventRegsModal?.id;
-    const room = roomDesk;
-    if (!eventId || !room) return;
-    const uid = normalizeUid(rawUid);
-    if (!isPlausibleUid(uid)) return;
-
-    setRoomDeskBusy(true);
-    try {
-      const res = await fetch(
-        `/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}&uid=${encodeURIComponent(uid)}`,
-      );
-      const found = await res.json();
-      if (!found.success || found.result !== 'matched' || !found.registration) {
-        setRoomDeskResult({
-          result: found.result || 'error',
-          uid,
-          message: found.message || 'That card could not be used',
-          registration: found.registration || null,
-        });
-        return;
-      }
-
-      const reg = found.registration;
-
-      // ---- Did they pay for a bed? ----
-      // Answered here from the registrations already on screen, so the
-      // refusal appears with the tap instead of after a write that was always
-      // going to be refused. The API checks the same thing against the
-      // database and is the authority - this is the fast path, not the rule.
-      const local = eventRegs.find((r) => r.id === reg.id);
-      if (local) {
-        const entitled = roomEntitlement(local.addons, eventRegsModal?.event_addons);
-        if (!entitled.ok) {
-          setRoomDeskResult({
-            result: 'not_entitled',
-            uid,
-            registration: reg,
-            message: `${formatPersonName(reg.attendee_name)} ${entitled.why}.`,
-          });
-          showToast(`${reg.attendee_name} did not avail accommodation`, 'warning');
-          return;
-        }
-      }
-
-      const data = await writeRoomGuest('POST', {
-        eventId,
-        roomId: room.id,
-        registrationId: reg.id,
-        actorId: userData?.id || null,
-      }, (m) => askHeldBedRef.current(m));
-
-      setRoomDeskResult({
-        result: data.success ? (data.result || 'assigned') : (data.result || 'error'),
-        uid,
-        registration: data.registration || reg,
-        room: data.room || room,
-        message: data.message,
-      });
-      if (!data.success) {
-        if (!data.cancelled) showToast(data.message, 'warning');
-        return;
-      }
-      showToast(data.message, 'success');
-      loadEvtRoomGuests(eventId);
-    } catch (err) {
-      setRoomDeskResult({ result: 'error', uid, message: err.message });
-    } finally {
-      setRoomDeskBusy(false);
-    }
-  }, [eventRegsModal?.id, eventRegsModal?.event_addons, roomDesk, eventRegs, userData?.id, showToast, loadEvtRoomGuests]);
-
-  // ---- Scan Attendee ----
-  const openAccScan = () => {
-    setAccScanOpen(true);
-    setAccScanRegId('');
-    setAccScanSearch('');
-    setAccScanSkip(new Set());
-    setAccScanRoomId('');
-    setAccScanMsg(null);
-    setAccScanDone([]);
-    setRfidError('');
-  };
-  const pickAccScanReg = (id) => {
-    setAccScanRegId(id);
-    setAccScanSkip(new Set());
-    setAccScanRoomId('');
-    setAccScanMsg(null);
-    setAccScanDone([]);
-  };
-
-  // A card tapped while the popup is open: whose is it? The same lookup every
-  // desk uses. An unpaid attendee is still shown - the desk wants to see who
-  // is standing there and who they came with - and is stopped at "assign".
-  const lookupAccScanCard = useCallback(async (rawUid) => {
-    const eventId = eventRegsModal?.id;
-    const uid = normalizeUid(rawUid);
-    if (!eventId || !isPlausibleUid(uid)) return;
-    setAccScanBusy(true);
-    setAccScanMsg(null);
-    try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}&uid=${encodeURIComponent(uid)}`);
-      const found = await res.json();
-      if (found.success && found.registration?.id) {
-        pickAccScanReg(found.registration.id);
-        return;
-      }
-      setAccScanMsg({ tone: 'bad', text: `${found.message || 'That card is not linked to anyone at this event.'} (UID ${formatUid(uid)})` });
-    } catch (err) {
-      setAccScanMsg({ tone: 'bad', text: err.message });
-    } finally {
-      setAccScanBusy(false);
-    }
-  }, [eventRegsModal?.id]);
-
-  // Who a room is for. Saved on the room straight away, so the next person
-  // at the desk sees it on the suggestion too.
-  const setRoomOccupancy = async (room, occupancy) => {
-    if (!room) return;
-    const next = room.occupancy === occupancy ? null : occupancy;
-    setAccOccBusy(room.id);
-    try {
-      const res = await fetch('/api/events/rooms', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: room.id, actorId: userData?.id || null, occupancy: next }),
-      });
-      const data = await res.json();
-      if (!data.success) { showToast(data.message, 'danger'); return; }
-      setEvtRooms((rooms) => rooms.map((r) => (r.id === room.id ? { ...r, occupancy: data.data?.occupancy ?? next } : r)));
-      showToast(next ? `${room.room_number} is now ${occupancyLabel(next)}` : `${room.room_number} label cleared`, 'success');
-    } catch (err) {
-      showToast(err.message, 'danger');
-    } finally {
-      setAccOccBusy('');
-    }
-  };
-
-  // Everybody ticked goes into the chosen room, one write each - the API is
-  // the authority on space and turn, and stops the run at the first "full".
-  const assignAccScan = async (targets, room) => {
-    const eventId = eventRegsModal?.id;
-    if (!eventId || !room || targets.length === 0) return;
-    setAccScanBusy(true);
-    setAccScanMsg(null);
-    const done = [];
-    try {
-      // Reserved beds are asked about once for the group, not once a person.
-      let useReserved = false;
-      for (const reg of targets) {
-        const data = await writeRoomGuest('POST', {
-          eventId, roomId: room.id, registrationId: reg.id, actorId: userData?.id || null,
-        }, askUseHeldBed, { useReserved });
-        if (data.cancelled) break;
-        if (data.usedReserved) useReserved = true;
-        done.push({ name: reg.attendee_name, ok: !!data.success, message: data.message });
-        if (!data.success) break;
-      }
-      setAccScanDone(done);
-      const okCount = done.filter((d) => d.ok).length;
-      if (okCount > 0) {
-        showToast(`${okCount} ${okCount === 1 ? 'person' : 'people'} given ${room.room_number}`, 'success');
-        setAccScanRoomId('');
-        loadEvtRoomGuests(eventId);
-      }
-    } catch (err) {
-      setAccScanMsg({ tone: 'bad', text: err.message });
-    } finally {
-      setAccScanBusy(false);
-    }
-  };
-
-  // Somebody in the wrong room. One write, because a remove-then-add is two
-  // and the second one gets forgotten.
-  // A room left empty has lost its label on the server; drop it here too.
+  // "Use a reserved bed?" - asked before somebody is put in a bed held for
+  // another attendee by name.
   const askUseHeldBed = (message) => new Promise((resolve) => {
     askConfirm(`${message} Put them in a reserved bed anyway?`, () => resolve(true), {
       title: 'Use a reserved bed?',
@@ -15074,7 +15171,7 @@ Examples:
       onCancel: () => resolve(false),
     });
   });
-  askHeldBedRef.current = askUseHeldBed;
+  // A room left empty has lost its label on the server; drop it here too.
   const applyClearedRooms = (data) => {
     const ids = Array.isArray(data?.clearedRooms) ? data.clearedRooms : [];
     const lab = data?.labelled;
@@ -15085,70 +15182,23 @@ Examples:
       }));
     }
   };
-  const moveRoomGuest = async (guest, roomId) => {
-    if (!roomId || roomId === guest.room_id) return;
-    setRoomGuestBusy(guest.id);
-    try {
-      const data = await writeRoomGuest('PATCH', { id: guest.id, roomId, actorId: userData?.id || null }, askUseHeldBed);
-      if (data.cancelled) return;
-      if (!data.success) { showToast(data.message, 'danger'); return; }
-      showToast(data.message, 'success');
-      applyClearedRooms(data);
-      loadEvtRoomGuests(eventRegsModal?.id);
-    } catch (err) {
-      showToast(err.message, 'danger');
-    } finally {
-      setRoomGuestBusy('');
-    }
-  };
-
-  const removeRoomGuest = (guest) => {
-    const who = formatPersonName(guest.registration?.attendee_name) || 'This attendee';
-    askConfirm(
-      `${who} will be taken out of ${guest.room?.room_number || 'this room'}. They keep their registration and their accommodation extra — only the room is cleared, so they can be given another one.`,
-      async () => {
-        setRoomGuestBusy(guest.id);
-        try {
-          const res = await fetch(
-            `/api/events/room-guests?id=${encodeURIComponent(guest.id)}&actorId=${encodeURIComponent(userData?.id || '')}`,
-            { method: 'DELETE' },
-          );
-          const data = await res.json();
-          if (!data.success) { showToast(data.message, 'danger'); return; }
-          showToast(data.message, 'warning');
-          setEvtRoomGuests((prev) => prev.filter((g) => g.id !== guest.id));
-          applyClearedRooms(data);
-        } catch (err) {
-          showToast(err.message, 'danger');
-        } finally {
-          setRoomGuestBusy('');
-        }
-      },
-      {
-        title: 'Take them out of this room?',
-        subtitle: eventRegsModal?.title || 'Accommodation',
-        confirmLabel: 'Remove from room',
-        icon: 'fa-bed',
-      },
-    );
-  };
-
   // ---- Assign RFID, from the ID Cards tab ----
   // The card goes out with the printed ID, so it is given here rather than on
   // the RFID Reader screen. Same link as that screen makes (rfid_event_cards),
   // so the door, the kit counter and the room desk all know the card at once.
   const loadIdRfidLinks = useCallback(async (eventId) => {
     if (!eventId) { setIdRfidLinks({}); return; }
+    // Staff-only route: wait for the account (this runs again when it loads).
+    if (!userData?.id) return;
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventId)}&links=1`);
-      const data = await res.json();
+      const data = await eventCardLinks(eventId, userData?.id);
       if (data.success) {
         setIdRfidLinks(Object.fromEntries((data.data || []).map((l) => [l.registration_id, l])));
       } else if (/rfid_event_cards/i.test(data.message || '')) {
         showToast('RFID cards need their migration: run supabase/migrations/rfid_event_checkin.sql', 'warning');
       }
     } catch { /* the numbers redraw on the next load */ }
-  }, [showToast]);
+  }, [showToast, userData?.id]);
   // The door scanner: who already holds a card, for assigning one it does not know.
   useEffect(() => {
     if (evtRfidScanOpen && eventRegsModal?.id) loadIdRfidLinks(eventRegsModal.id);
@@ -15197,12 +15247,7 @@ Examples:
     if (!reg || !isPlausibleUid(uid) || !eventRegsModal?.id) return;
     setIdRfidBusy(true);
     try {
-      const res = await fetch('/api/rfid/event-checkin', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid, registrationId: reg.id, eventId: eventRegsModal.id, actorId: userData?.id || null }),
-      });
-      const data = await res.json();
+      const data = await giveEventCard({ uid, registrationId: reg.id, eventId: eventRegsModal.id, actorId: userData?.id });
       if (!data.success) {
         setIdRfidResult({ ok: false, uid, message: data.message });
         return;
@@ -15226,25 +15271,25 @@ Examples:
     setIdRfidResult(null);
     setIdRfidPending({ uid, busy: true });
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventRegsModal.id)}&uid=${encodeURIComponent(uid)}`);
-      const data = await res.json();
+      const data = await lookupEventCard(eventRegsModal.id, uid, userData?.id);
       if (!data.success) { setIdRfidPending(null); setIdRfidResult({ ok: false, uid, message: data.message }); return; }
       setIdRfidPending({ uid: data.uid || uid, holder: data.registration || null, returned: data.returned || null });
     } catch (err) {
       setIdRfidPending(null);
       setIdRfidResult({ ok: false, uid, message: err.message });
     }
-  }, [idRfidReg, eventRegsModal?.id]);
+  }, [idRfidReg, eventRegsModal?.id, userData?.id]);
 
   const removeIdRfid = (reg) => {
     askConfirm(
-      `The card will no longer be ${formatPersonName(reg.attendee_name)}'s at this event. It can then be given to somebody else.`,
+      `The card will no longer be ${formatPersonName(reg.attendee_name)}'s at this event. It is logged under Return RFID, and can then be given to somebody else.`,
       async () => {
         try {
-          const res = await fetch(`/api/rfid/event-checkin?registrationId=${encodeURIComponent(reg.id)}`, { method: 'DELETE' });
-          const data = await res.json();
+          const data = await takeBackEventCard({ registrationId: reg.id, actorId: userData?.id });
           if (!data.success) { showToast(data.message, 'danger'); return; }
           setIdRfidLinks((prev) => { const next = { ...prev }; delete next[reg.id]; return next; });
+          // On the Return RFID list straight away - it is a return like any other.
+          if (Array.isArray(data.returns) && data.returns.length > 0) setCardReturns((prev) => [...data.returns, ...prev]);
           setIdRfidResult(null);
           showToast(data.message, 'warning');
         } catch (err) {
@@ -15305,11 +15350,8 @@ Examples:
   // The card on the return desk is back: just now, or tapped again later.
   const returnScanDone = !!returnScan?.done || !!(returnScan?.reg && cardReturnOf(returnScan.reg.id));
 
-  const openReturnDesk = () => {
-    setReturnScan(null);
-    setRfidError('');
-    setReturnDeskOpen(true);
-  };
+  // The Event Desk on Returns (see openDesk).
+  const openReturnDesk = () => openDesk('returns');
 
   const lookupReturnCard = useCallback(async (rawUid) => {
     const uid = normalizeUid(rawUid);
@@ -15317,8 +15359,7 @@ Examples:
     const seq = Date.now();
     setReturnScan((prev) => ({ ...(prev || {}), seq: prev?.seq || seq, uid, busy: true, done: false }));
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventRegsModal.id)}&uid=${encodeURIComponent(uid)}`);
-      const data = await res.json();
+      const data = await lookupEventCard(eventRegsModal.id, uid, userData?.id);
       const reg = data.success ? data.registration || null : null;
       setReturnScan({
         seq,
@@ -15333,7 +15374,7 @@ Examples:
     } catch (err) {
       setReturnScan({ seq, uid, reg: null, message: err.message });
     }
-  }, [eventRegsModal?.id]);
+  }, [eventRegsModal?.id, userData?.id]);
 
   const markCardReturned = async (reg) => {
     if (!reg || !eventRegsModal?.id) return;
@@ -16068,25 +16109,6 @@ Examples:
     return () => { clearTimeout(fade); clearTimeout(go); };
   }, [verifyWelcomeStaff]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // TEMPORARY: start verification with the test password instead of a card.
-  const submitVerifyPassword = async () => {
-    if (!verifyPw?.value || !eventRegsModal?.id) return;
-    setVerifyPw((p) => ({ ...p, busy: true, error: '' }));
-    try {
-      const res = await fetch('/api/events/verification', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eventId: eventRegsModal.id, actorId: userData?.id, password: verifyPw.value }),
-      });
-      const data = await res.json();
-      if (!data.success || !data.ok) { setVerifyPw((p) => ({ ...p, busy: false, error: data.message || 'Wrong password.' })); return; }
-      setVerifyPw(null);
-      setVerifyScan({ ok: true, staff: data.staff });
-    } catch (err) {
-      setVerifyPw((p) => ({ ...p, busy: false, error: err.message }));
-    }
-  };
-
   // ---- Registration Verifiers (Events RFID) ----
   const loadRegVerifiers = useCallback(async () => {
     try {
@@ -16163,7 +16185,9 @@ Examples:
   // ---- Super Admin Access card (Events RFID) ----
   // The Super Admin's own card. Tapped at Registration Verification it signs
   // the desk in as them, in place of the test password - and the logs say
-  // "Super Admin Access card". Their own account only; see api/rfid/super-access.
+  // "Super Admin Access card". It also unlocks the Attendance columns for
+  // corrections, alongside the event master card (api/rfid/master-card).
+  // Their own account only; see api/rfid/super-access.
   const isSuperAdmin = userRole === 'Super Admin';
   const myStaffName = formatPersonName(`${userData?.firstname || ''} ${userData?.lastname || ''}`.trim()) || 'Super Admin';
   const [superAccessCards, setSuperAccessCards] = useState(null);
@@ -16203,7 +16227,7 @@ Examples:
     }
   }, [userData?.id, showToast, loadRfidCards]);
   const removeSuperAccessCard = async (card) => {
-    if (!window.confirm(`Remove card ${formatUid(card.uid)} as your Super Admin access card? It will no longer sign you in at Registration Verification.`)) return;
+    if (!window.confirm(`Remove card ${formatUid(card.uid)} as your Super Admin access card? It will no longer sign you in at Registration Verification or unlock Attendance corrections.`)) return;
     try {
       const res = await fetch(`/api/rfid/super-access?id=${encodeURIComponent(card.id)}&actorId=${encodeURIComponent(userData?.id || '')}`, { method: 'DELETE' });
       const data = await res.json();
@@ -16222,7 +16246,7 @@ Examples:
         <div className="rfid-verifiers-head">
           <div>
             <h3><i className="fas fa-user-shield"></i> Super Admin Access <span className="evt-tab-count">{list.length}</span></h3>
-            <p>Your own card. Tap it at Registration Verification to sign in as Super Admin - no password needed.</p>
+            <p>Your own card. Tap it at Registration Verification to sign in as Super Admin - no password needed. It also unlocks an event&rsquo;s Attendance columns for corrections.</p>
           </div>
           <button type="button" className="btn-primary" onClick={() => setSuperAccessScan({ busy: false, error: '', manual: '' })}>
             <i className="fas fa-wifi"></i> {list.length ? 'Add Access Card' : 'Set Access Card'}
@@ -16270,7 +16294,7 @@ Examples:
                 <i className={`fas ${st.busy ? 'fa-spinner fa-spin' : 'fa-wifi'}`}></i>
               </div>
               <h4>{st.busy ? 'Reading the card…' : 'Tap your access card'}</h4>
-              <p className="evt-muted">Use the card you will carry. Tapped at Registration Verification, it signs you in as Super Admin.</p>
+              <p className="evt-muted">Use the card you will carry. Tapped at Registration Verification, it signs you in as Super Admin; at an event&rsquo;s Attendance lock, it unlocks corrections.</p>
               {st.error && <p className="evt-verify-scan-error"><i className="fas fa-circle-exclamation"></i> {st.error}</p>}
               <div className="rfid-manual">
                 <input
@@ -16649,8 +16673,7 @@ Examples:
     // it may be somebody from the same booking, who is added to them.
     setVerifyTap((cur) => (cur?.regId ? { ...cur, reading: true } : { busy: true, uid }));
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventRegsModal.id)}&uid=${encodeURIComponent(uid)}`);
-      const data = await res.json();
+      const data = await lookupEventCard(eventRegsModal.id, uid, userData?.id);
       if (!data.success) { setVerifyTap((cur) => (cur?.regId ? { ...cur, reading: false, tapError: data.message || 'Could not read that card.' } : { uid, message: data.message || 'Could not read that card.' })); return; }
       if (!data.registration) {
         // Nobody's attendee card. With an attendee open it may be the
@@ -21268,7 +21291,7 @@ ${row('Change', rc.change, 'change')}
   // Waiting for the verifier's own card.
   const renderVerifierScan = () => {
     if (!verifyScanOpen) return null;
-    const close = () => { setVerifyScanOpen(false); setVerifyScan(null); setVerifyPw(null); };
+    const close = () => { setVerifyScanOpen(false); setVerifyScan(null); };
     const s = verifyScan;
     return createPortal(
       <div className={`evt-modal-overlay ${s?.leaving ? 'evt-verify-welcome-out' : ''}`} onClick={close}>
@@ -21284,28 +21307,6 @@ ${row('Change', rc.change, 'change')}
                 <h4>{s?.busy ? 'Checking the card…' : 'Tap the verifier’s RFID card'}</h4>
                 <p className="evt-muted">The person assigned to Registration for this event taps their own staff card on the reader.</p>
                 {s && !s.busy && s.message && <p className="evt-verify-scan-error"><i className="fas fa-circle-exclamation"></i> {s.message}</p>}
-                {/* TEMPORARY, for testing without a card - remove with the POST in /api/events/verification. */}
-                {verifyPw === null ? (
-                  <button type="button" className="evt-verify-pwlink" onClick={() => setVerifyPw({ value: '', busy: false, error: '' })}>
-                    <i className="fas fa-key"></i> Use test password instead
-                  </button>
-                ) : (
-                  <form className="evt-verify-pw" onSubmit={(e) => { e.preventDefault(); submitVerifyPassword(); }}>
-                    <input
-                      type="password"
-                      className="form-control"
-                      value={verifyPw.value}
-                      onChange={(e) => setVerifyPw({ ...verifyPw, value: e.target.value, error: '' })}
-                      placeholder="Test password"
-                      autoFocus
-                      autoComplete="off"
-                    />
-                    <button type="submit" className="btn-primary" disabled={verifyPw.busy || !verifyPw.value}>
-                      {verifyPw.busy ? <i className="fas fa-spinner fa-spin"></i> : 'Enter'}
-                    </button>
-                    {verifyPw.error && <p className="evt-verify-scan-error"><i className="fas fa-circle-exclamation"></i> {verifyPw.error}</p>}
-                  </form>
-                )}
               </div>
             ) : (
               <div className="evt-verify-scan evt-verify-welcome">
@@ -21326,41 +21327,228 @@ ${row('Change', rc.change, 'change')}
     );
   };
 
-  // The ID Cards tab listens for cards on its own: a tap shows who holds the
-  // card. Nothing is changed by it - assigning stays in the Assign RFID dialog.
+  // ============================================
+  // The Event Desk
+  // ============================================
+  // Which mode the one desk dialog is in, read off the state each mode has
+  // always had - so every effect keyed on evtRfidScanOpen, claimDesk or
+  // returnDeskOpen (the reader, the name screens, the meal line) works as it
+  // did when they were separate dialogs. Only one is ever set: openDesk.
+  const deskMode = evtRfidScanOpen ? 'checkin'
+    : claimDesk === 'kit' ? 'kit'
+      : claimDesk === 'meals' ? 'meals'
+        : deskGiveOpen ? 'give'
+          : returnDeskOpen ? 'returns'
+            : deskLookupOpen ? 'lookup'
+              : null;
+  // Returns are Admin and Super Admin only (api/rfid/card-returns).
+  const deskModes = [
+    DESK_MODES.checkin, DESK_MODES.kit, DESK_MODES.meals, DESK_MODES.give,
+    canEditRegistrations && DESK_MODES.returns, DESK_MODES.lookup,
+  ].filter(Boolean);
+
+  // One mode at a time: the others are closed in the same render, so the
+  // reader is never pointed at two of them.
+  const showDeskMode = (mode) => {
+    setEvtRfidScanOpen(false);
+    setClaimDesk(null);
+    setReturnDeskOpen(false);
+    setDeskLookupOpen(false);
+    setDeskGiveOpen(false);
+    if (mode === 'checkin') {
+      followEventToday();
+      setEvtRfidResult(null);
+      setEvtRfidInput('');
+      setEvtRfidScanOpen(true);
+    } else if (mode === 'kit') {
+      setClaimWho(null);
+      setClaimTicked([]);
+      setClaimManual('');
+      setClaimDesk('kit');
+    } else if (mode === 'meals') {
+      // On today's day, so a card ticks today's meal.
+      followEventToday();
+      setClaimWho(null);
+      setClaimManual('');
+      setClaimDesk('meals');
+    } else if (mode === 'give') {
+      setDeskGive(null);
+      setDeskGiveQuery('');
+      setDeskGiveOpen(true);
+    } else if (mode === 'returns') {
+      setReturnScan(null);
+      setRfidError('');
+      setReturnDeskOpen(true);
+    } else if (mode === 'lookup') {
+      setDeskLookup(null);
+      setDeskLookupOpen(true);
+    }
+  };
+  // Moving to another mode never loses anybody quietly: cards still waiting
+  // in the meal line are asked about first, and a kit nobody recorded is
+  // named - the same warnings the counters give on their own.
+  const openDesk = (mode) => {
+    if (mode === deskMode) return;
+    const inLine = claimDesk === 'meals' ? mealLineRef.current.filter((e) => MEAL_LINE_BUSY.includes(e.status)).length : 0;
+    if (mode && inLine > 0) {
+      askConfirm(
+        `${inLine} card${inLine === 1 ? ' is' : 's are'} still in the meal line and will need to tap again.`,
+        () => showDeskMode(mode),
+        { title: 'Leave the Meals Counter?', subtitle: eventRegsModal?.title || 'Event Desk', confirmLabel: 'Leave anyway', icon: 'fa-utensils' },
+      );
+      return;
+    }
+    if (claimDesk === 'kit' && claimWho?.result === 'matched' && !claimDeskRecorded('kit', claimWho, evtCheckinDay)) {
+      showToast(`Nothing was recorded for ${claimWho.registration?.attendee_name || 'the last card'}`, 'warning');
+    }
+    showDeskMode(mode);
+  };
+  const closeDesk = () => showDeskMode(null);
+
+  // The ID Cards tab listens for cards on its own: a tap opens the desk on
+  // Look up, which shows who holds the card. Nothing is changed by it -
+  // assigning stays in the Assign RFID dialog.
   const idsTabScan = canEditRegistrations && !!eventRegsModal?.id && manageTab === 'ids'
     && (activeSection === 'events' || activeSection === 'events-management')
-    && !idModalReg && !showAdminAddReg && !returnDeskOpen;
+    && !idModalReg && !showAdminAddReg && !deskMode;
   // The Walk-In form listens while it is open: their card is tapped first.
   // Read through a ref, so a tap always sees the latest stock.
   const walkinCardScan = showAdminAddReg && adminWalkIn && !!eventRegsModal?.id;
   const scanWalkinCardRef = useRef(null);
   scanWalkinCardRef.current = scanWalkinCard;
-  // The Return RFID tab listens too: a tap opens the return desk on that card,
-  // even after the desk was closed.
+  // The Return RFID tab listens too: a tap opens the desk on Returns with that
+  // card, even after the desk was closed - but not while the desk is open on
+  // another mode, which then has the reader.
   const returnsTabScan = canEditRegistrations && !!eventRegsModal?.id && manageTab === 'returns'
     && (activeSection === 'events' || activeSection === 'events-management')
-    && !idModalReg && !showAdminAddReg && !idRfidReg;
-  const lookupIdTap = useCallback(async (rawUid) => {
+    && !idModalReg && !showAdminAddReg && !idRfidReg && (!deskMode || deskMode === 'returns');
+
+  // ---- Look up ----
+  // Whose card this is at the event, and what they have had: the days they
+  // came, the kit, the meals. Changes nothing. The latest tap wins.
+  const deskLookupSeqRef = useRef(0);
+  const lookupDeskCard = useCallback(async (rawUid) => {
     const uid = normalizeUid(rawUid);
     if (!isPlausibleUid(uid) || !eventRegsModal?.id) return;
-    const seq = Date.now();
-    setIdTapView((prev) => ({ ...(prev || {}), seq: prev?.seq || seq, uid, busy: true }));
+    const seq = ++deskLookupSeqRef.current;
+    // The same card read again (after a take-back) keeps its holder on screen
+    // while it reloads; a different card never shows the last one's name.
+    setDeskLookup((prev) => (prev && sameCard(prev.uid, uid) ? { ...prev, busy: true } : { seq, uid, busy: true }));
     try {
-      const res = await fetch(`/api/rfid/event-checkin?eventId=${encodeURIComponent(eventRegsModal.id)}&uid=${encodeURIComponent(uid)}`);
-      const data = await res.json();
-      setIdTapView({
+      const data = await lookupEventCard(eventRegsModal.id, uid, userData?.id);
+      if (seq !== deskLookupSeqRef.current) return;
+      setDeskLookup({
         seq,
         uid: data.uid || uid,
-        reg: data.success ? data.registration || null : null,
-        returned: data.success ? data.returned || null : null,
-        message: data.success ? '' : data.message,
+        data: data.success ? data : null,
+        message: data.success ? '' : (data.message || 'That card could not be read.'),
       });
     } catch (err) {
-      setIdTapView({ seq, uid, reg: null, message: err.message });
+      if (seq === deskLookupSeqRef.current) setDeskLookup({ seq, uid, data: null, message: err.message });
     }
-  }, [eventRegsModal?.id]);
-  useEffect(() => { if (!idsTabScan) setIdTapView(null); }, [idsTabScan]);
+  }, [eventRegsModal?.id, userData?.id]);
+
+  // The holder as the desk knows them: the lookup's row, with what the list
+  // has on top of it (the price tier, whether their ID is printed).
+  const deskLookupReg = deskLookup?.data?.registration
+    ? { ...(eventRegs.find((r) => r.id === deskLookup.data.registration.id) || {}), ...deskLookup.data.registration }
+    : null;
+
+  // Taking a card back from Look up or Give card: logged as a return, like
+  // every other way. The card is read again afterwards (then = which mode).
+  const takeBackDeskCard = (reg, uid, then) => {
+    if (!reg || deskBackBusy) return;
+    askConfirm(
+      `Card ${formatUid(uid)} will no longer be ${formatPersonName(reg.attendee_name)}'s at this event. It is logged under Return RFID, and can then be given to somebody else.`,
+      async () => {
+        setDeskBackBusy(true);
+        try {
+          const data = await takeBackEventCard({ registrationId: reg.id, actorId: userData?.id });
+          if (!data.success) { showToast(data.message, 'danger'); return; }
+          setIdRfidLinks((prev) => { const next = { ...prev }; delete next[reg.id]; return next; });
+          if (Array.isArray(data.returns) && data.returns.length > 0) setCardReturns((prev) => [...data.returns, ...prev]);
+          showToast(data.message, 'success');
+          (then || lookupDeskCard)(uid);
+        } catch (err) {
+          showToast(err.message, 'danger');
+        } finally {
+          setDeskBackBusy(false);
+        }
+      },
+      { title: 'Take the card back?', subtitle: eventRegsModal?.title || 'Event Desk', confirmLabel: 'Take card back', icon: 'fa-rotate-left' },
+    );
+  };
+
+  // ---- Give card ----
+  // A card is tapped first, then the attendee standing there is found and
+  // given it. Nobody is checked in - that is the door's job (Check-in gives
+  // an unknown card and checks them in, in one go).
+  const deskGiveSeqRef = useRef(0);
+  const readGiveCard = useCallback(async (rawUid) => {
+    const uid = normalizeUid(rawUid);
+    if (!isPlausibleUid(uid) || !eventRegsModal?.id) return;
+    const seq = ++deskGiveSeqRef.current;
+    setDeskGive({ seq, uid, busy: true });
+    try {
+      const data = await lookupEventCard(eventRegsModal.id, uid, userData?.id);
+      if (seq !== deskGiveSeqRef.current) return;
+      if (!data.success) { setDeskGive({ seq, uid, message: data.message || 'That card could not be read.' }); return; }
+      setDeskGive({ seq, uid: data.uid || uid, holder: data.registration || null, returned: data.returned || null });
+    } catch (err) {
+      if (seq === deskGiveSeqRef.current) setDeskGive({ seq, uid, message: err.message });
+    }
+  }, [eventRegsModal?.id, userData?.id]);
+  useEffect(() => { setDeskGiveQuery(''); }, [deskGive?.uid]);
+
+  const giveDeskCard = async (reg) => {
+    const uid = deskGive?.uid;
+    const eventId = eventRegsModal?.id;
+    if (!uid || !reg || !eventId || deskGiveBusy) return;
+    setDeskGiveBusy(reg.id);
+    setDeskGive((prev) => (prev ? { ...prev, error: '' } : prev));
+    try {
+      const data = await giveEventCard({ uid, registrationId: reg.id, eventId, actorId: userData?.id });
+      if (!data.success) { setDeskGive((prev) => (prev ? { ...prev, error: data.message || 'Could not give the card.' } : prev)); return; }
+      const link = { registration_id: reg.id, uid: data.data?.uid || uid, assigned_at: data.data?.assigned_at };
+      setIdRfidLinks((prev) => ({ ...prev, [reg.id]: link }));
+      // Known at once to the door's quick guess too (see assignDoorCard).
+      mealCardsRef.current = { ...mealCardsRef.current, links: { ...mealCardsRef.current.links, [reg.id]: link } };
+      setDeskGive((prev) => (prev?.uid === uid ? { ...prev, done: reg, holder: reg } : prev));
+      showToast(`Card ${formatUid(uid)} is ${formatPersonName(reg.attendee_name)}'s now`, 'success');
+    } catch (err) {
+      setDeskGive((prev) => (prev ? { ...prev, error: err.message || 'Could not give the card.' } : prev));
+    } finally {
+      setDeskGiveBusy('');
+    }
+  };
+  // A card number typed in, for a card the reader will not read. A reader that
+  // types like a keyboard lands here too while the box has the caret (the
+  // page's own listener steps aside for a focused box), and its Enter reads it.
+  const renderDeskCardInput = (onCard, disabled) => (
+    <form
+      className="evt-desk-manual"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const box = e.currentTarget.elements.namedItem('deskUid');
+        const v = String(box?.value || '').trim();
+        if (!v) return;
+        if (!isPlausibleUid(v)) { showToast('That does not look like a card number', 'warning'); return; }
+        box.value = '';
+        onCard(v);
+      }}
+    >
+      <i className="fas fa-keyboard" aria-hidden="true"></i>
+      <input name="deskUid" placeholder="Or type the card number" autoComplete="off" spellCheck={false} aria-label="Card number" />
+      <button type="submit" className="btn-secondary" disabled={disabled}>Read</button>
+    </form>
+  );
+
+  // Give card and Look up need the event's cards on hand, as the door does.
+  useEffect(() => {
+    if ((deskGiveOpen || deskLookupOpen) && eventRegsModal?.id) loadIdRfidLinks(eventRegsModal.id);
+  }, [deskGiveOpen, deskLookupOpen, eventRegsModal?.id, loadIdRfidLinks]);
+  // Another event's desk starts closed.
+  useEffect(() => { setDeskLookupOpen(false); setDeskGiveOpen(false); }, [eventRegsModal?.id]);
 
   // Point the reader at whichever dialog is open. Cleared on close so taps go
   // back to wherever they were going before.
@@ -21374,8 +21562,8 @@ ${row('Change', rc.change, 'change')}
     else if (walkinCardScan) rfidSinkRef.current = (uid) => scanWalkinCardRef.current?.(uid);
     else if (returnDeskOpen || returnsTabScan) rfidSinkRef.current = (uid) => { setReturnDeskOpen(true); lookupReturnCard(uid); };
     else if (idRfidReg) rfidSinkRef.current = (uid) => { if (!idRfidBusy) checkIdRfidCard(uid); };
-    else if (accScanOpen) rfidSinkRef.current = (uid) => lookupAccScanCard(uid);
-    else if (roomDesk) rfidSinkRef.current = (uid) => assignRoomCard(uid);
+    else if (deskGiveOpen) rfidSinkRef.current = (uid) => { if (!deskGiveBusy) readGiveCard(uid); };
+    else if (deskLookupOpen) rfidSinkRef.current = (uid) => lookupDeskCard(uid);
     else if (claimDesk === 'meals') rfidSinkRef.current = (uid) => enqueueMealTap(uid);
     else if (claimDesk) rfidSinkRef.current = (uid) => lookupClaimCard(uid);
     else if (evtRfidScanOpen) {
@@ -21385,11 +21573,12 @@ ${row('Change', rc.change, 'change')}
       sink.answersBoard = true;
       rfidSinkRef.current = sink;
     }
-    else if (idsTabScan) rfidSinkRef.current = (uid) => lookupIdTap(uid);
+    // The ID Cards tab: a tap opens the desk on Look up, with that card.
+    else if (idsTabScan) rfidSinkRef.current = (uid) => { setDeskLookupOpen(true); lookupDeskCard(uid); };
     else if (verifyAttendeeScan) rfidSinkRef.current = (uid) => lookupVerifyTap(uid);
     else rfidSinkRef.current = null;
     return () => { rfidSinkRef.current = null; };
-  }, [evtUnlockOpen, tryUnlockTable, cardStockOpen, addStockCard, walkinCardScan, returnDeskOpen, returnsTabScan, lookupReturnCard, idRfidReg, idRfidBusy, checkIdRfidCard, accScanOpen, lookupAccScanCard, roomDesk, assignRoomCard, claimDesk, lookupClaimCard, enqueueMealTap, evtRfidScanOpen, scanEventRfid, idsTabScan, lookupIdTap, verifyScanOpen, verifyScan, checkVerifierCard, verifyAttendeeScan, lookupVerifyTap, verifierForm?.step, onVerifierCard, superAccessScan, onSuperAccessCard]);
+  }, [evtUnlockOpen, tryUnlockTable, cardStockOpen, addStockCard, walkinCardScan, returnDeskOpen, returnsTabScan, lookupReturnCard, idRfidReg, idRfidBusy, checkIdRfidCard, deskGiveOpen, deskGiveBusy, readGiveCard, deskLookupOpen, lookupDeskCard, claimDesk, lookupClaimCard, enqueueMealTap, evtRfidScanOpen, scanEventRfid, idsTabScan, verifyScanOpen, verifyScan, checkVerifierCard, verifyAttendeeScan, lookupVerifyTap, verifierForm?.step, onVerifierCard, superAccessScan, onSuperAccessCard]);
 
   // The claims grid and the attendance grid for the event on screen.
   useEffect(() => {
@@ -21679,12 +21868,13 @@ ${row('Change', rc.change, 'change')}
     </div>
   );
 
+  // Logged as a return (api/rfid/event-checkin DELETE), the same as the
+  // Return RFID tab - it used to leave no record at all.
   const takeBackRfidEventCard = async (reg) => {
     try {
-      const res = await fetch(`/api/rfid/event-checkin?registrationId=${encodeURIComponent(reg.id)}`, { method: 'DELETE' });
-      const data = await res.json();
+      const data = await takeBackEventCard({ registrationId: reg.id, actorId: userData?.id });
       if (!data.success) { showToast(data.message, 'danger'); return; }
-      showToast('Card taken back', 'success');
+      showToast(data.message || 'Card taken back', 'success');
       loadRfidRegs(rfidEventId);
     } catch (err) {
       showToast(err.message, 'danger');
@@ -22083,21 +22273,70 @@ ${row('Change', rc.change, 'change')}
   // The reader is let go when nothing needs it. "Nothing" means neither the
   // RFID Reader section nor an assign/scan dialog somewhere else - a port
   // closed out from under an open dialog would leave it silently dead.
-  const rfidInUse = activeSection === 'rfid-reader' || evtRfidScanOpen || !!claimDesk
-    || !!roomDesk || evtUnlockOpen || !!idRfidReg || accScanOpen || idsTabScan || returnDeskOpen || returnsTabScan
+  const rfidInUse = activeSection === 'rfid-reader' || !!deskMode
+    || evtUnlockOpen || !!idRfidReg || idsTabScan || returnsTabScan
     || walkinCardScan;
 
-  // The events as the cards show them, filtered by the search box.
-  const rfidVisibleEventCards = rfidEventCards.filter((ev) => {
-    const q = rfidEventSearch.trim().toLowerCase();
-    if (!q) return true;
-    return `${ev.title || ''} ${ev.location || ''}`.toLowerCase().includes(q);
-  });
   // The event being worked on. Taken from the overview rather than the events
   // list, so the header cannot go blank while the events list is still loading.
   const rfidChosenEvent = rfidEventCards.find((ev) => ev.id === rfidEventId)
     || events.find((ev) => ev.id === rfidEventId)
     || null;
+  // Which day a tap here checks somebody in for. It used to be left out, and
+  // the server took Day 1 - so on Day 2 every card tapped on this page was
+  // written against Day 1. It follows the calendar like the Event Desk does
+  // (eventDayForToday), and a day picked by hand is kept until the date moves.
+  // Kept as one array while the event is the same, so the door view's
+  // counts are not worked out again on every render of the dashboard.
+  const rfidEventDays = useMemo(() => (rfidChosenEvent ? eventDaysOf(rfidChosenEvent) : []), [rfidChosenEvent]);
+  const rfidEventDaysRef = useRef(rfidEventDays);
+  rfidEventDaysRef.current = rfidEventDays;
+  const rfidAutoDayRef = useRef(null);
+  const rfidDaysKey = rfidEventDays.map((d) => `${d.number}:${d.dateKey || ''}`).join('|');
+  useEffect(() => {
+    rfidAutoDayRef.current = null;
+    if (!rfidEventId || !rfidDaysKey) { setRfidEventDay(null); return undefined; }
+    const follow = () => {
+      const day = eventDayForToday(rfidEventDaysRef.current);
+      if (day == null || day === rfidAutoDayRef.current) return;
+      rfidAutoDayRef.current = day;
+      setRfidEventDay(day);
+    };
+    follow();
+    const timer = setInterval(follow, 30000);
+    return () => clearInterval(timer);
+  }, [rfidEventId, rfidDaysKey]);
+
+  // ---- Events RFID: the redesigned page (components/rfidPage) ----
+  // An event's door: its own taps when it opens, then a quiet refresh every
+  // 20 seconds while it is on screen, so check-ins at the other desks (the
+  // Committee desk, a phone at a second door) show up here too. Skipped
+  // while the tab is in the background.
+  useEffect(() => {
+    if (activeSection !== 'rfid-reader' || !rfidEventId || !userData?.id) return undefined;
+    loadRfidEventScans(rfidEventId);
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      loadRfidRegs(rfidEventId, { quiet: true });
+      loadRfidEventScans(rfidEventId);
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [activeSection, rfidEventId, userData?.id, loadRfidRegs, loadRfidEventScans]);
+
+  // Members needs every account, not only the ones holding a card. Asked
+  // once per visit to the tab (opened straight from a reload, the section
+  // never went through showSection).
+  const rfidUsersAskedRef = useRef(false);
+  const [rfidUsersLoading, setRfidUsersLoading] = useState(false);
+  useEffect(() => {
+    if (activeSection !== 'rfid-reader' || rfidView !== 'members' || !userData?.id) return;
+    if (adminUsers.length || rfidUsersAskedRef.current) return;
+    rfidUsersAskedRef.current = true;
+    setRfidUsersLoading(true);
+    Promise.resolve(loadAdminUsers()).finally(() => setRfidUsersLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection, rfidView, userData?.id, adminUsers.length]);
+  const rfidMembers = useMemo(() => rfidMemberRowsOf(adminUsers, rfidCards), [adminUsers, rfidCards]);
 
   // A phone: it has an NFC aerial and cannot ever have a serial port. Worth
   // naming because it decides whether a keyboard capture box is worth showing
@@ -22113,23 +22352,6 @@ ${row('Change', rc.change, 'change')}
   // else, and a computer cannot use its own aerial because it has none.
   const rfidMethod = rfidBothMethods ? rfidScanMethod : (rfidCanUseNfc ? 'nfc' : 'usb');
 
-  // What to tell somebody standing at the pad. Every reader that is actually
-  // live gets a mention, because with all of them listening at once "hold it
-  // on the reader" is ambiguous - and when none is live, saying so is the
-  // only useful thing on the screen.
-  const rfidReadyHint = (() => {
-    const live = [];
-    if (rfidSerialStatus === 'open') live.push('the RC522 aerial');
-    if (rfidNfcStatus === 'scanning') live.push('the back of the phone');
-    if (rfidFocus) live.push('the USB reader');
-    if (live.length === 0) {
-      return rfidIsPhone
-        ? 'Start the phone scan above first.'
-        : 'No reader is listening yet. Click the box below for a USB reader, or connect the Arduino above.';
-    }
-    if (live.length === 1) return `Hold the card on ${live[0]}.`;
-    return `Hold the card on ${live.slice(0, -1).join(', ')} or ${live[live.length - 1]}.`;
-  })();
   useEffect(() => {
     if (!rfidInUse && rfidPortRef.current) disconnectRfidSerial();
   }, [rfidInUse, disconnectRfidSerial]);
@@ -22307,8 +22529,8 @@ ${row('Change', rc.change, 'change')}
     // Always, on this screen - not only when a "USB reader" mode is selected.
     // A wedge reader is a keyboard: listening for it costs nothing when there
     // is none, and not listening for it is indistinguishable from a broken one.
-    const wanted = activeSection === 'rfid-reader' || evtRfidScanOpen || !!claimDesk
-      || !!roomDesk || evtUnlockOpen || !!idRfidReg || accScanOpen || idsTabScan || returnDeskOpen || returnsTabScan
+    const wanted = activeSection === 'rfid-reader' || !!deskMode
+      || evtUnlockOpen || !!idRfidReg || idsTabScan || returnsTabScan
       || verifyScanOpen || verifyAttendeeScan || verifierForm?.step === 'scan' || walkinCardScan;
     if (!wanted) return undefined;
 
@@ -22346,7 +22568,7 @@ ${row('Change', rc.change, 'change')}
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSection, evtRfidScanOpen, claimDesk, roomDesk, evtUnlockOpen, idRfidReg, accScanOpen, idsTabScan, returnDeskOpen, returnsTabScan, verifyScanOpen, verifyAttendeeScan, verifierForm?.step, walkinCardScan]);
+  }, [activeSection, deskMode, evtUnlockOpen, idRfidReg, idsTabScan, returnsTabScan, verifyScanOpen, verifyAttendeeScan, verifierForm?.step, walkinCardScan]);
 
   // ============================================
   // ACCOMMODATION - the rooms booked for an event
@@ -22762,6 +22984,341 @@ ${row('Change', rc.change, 'change')}
   const accFormNumbers = parseRoomNumbers(accForm.roomNumbers);
 
 
+  // ---- Events RFID: the redesigned page's wiring ----
+  // The views (components/rfidPage) are memo'd. Everything handed to them is
+  // state, a memo, or a callback that never changes - those read the page's
+  // current functions through rfidActsRef - so the Arduino's heartbeat
+  // redrawing the dashboard every second does not redraw a door list of a
+  // few hundred rows.
+  const rfidActsRef = useRef({});
+  rfidActsRef.current = {
+    // setRfidCardActive and removeRfidCard join below, where they are defined.
+    ...rfidActsRef.current,
+    takeBackRfidEventCard, loadRfidRegs, loadRfidEventCards,
+    loadRfidCards, loadRfidScans, loadAdminUsers, showToast, sendToReader, connectRfidSerial, startRfidNfcScan,
+    eventId: rfidEventId, day: rfidEventDay, actorId: userData?.id || null, isPhone: rfidIsPhone,
+    eventsCount: events.length, adminCount: adminUsers.length, memberMode: rfidMemberMode, giveUid: rfidGiveUid,
+  };
+
+  const rfidOpenEvent = useCallback((ev) => {
+    const a = rfidActsRef.current;
+    rfidEventIdRef.current = ev.id;
+    setRfidRegs([]);
+    setRfidRegSummary(null);
+    setRfidEventScans([]);
+    setRfidEventId(ev.id);
+    setRfidHandTo(null);
+    setRfidGiveUid('');
+    setRfidLast(null);
+    setRfidDoorFilter('all');
+    setRfidEventMode('checkin');
+    a.loadRfidRegs(ev.id);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+  const rfidBackToEvents = useCallback(() => {
+    rfidEventIdRef.current = '';
+    setRfidEventId('');
+    setRfidHandTo(null);
+    setRfidGiveUid('');
+    setRfidLast(null);
+    setRfidEventScans([]);
+    // The counts on the cards have just been changed by whatever was done in here.
+    rfidActsRef.current.loadRfidEventCards();
+  }, []);
+  const rfidRefreshDoor = useCallback(() => {
+    const a = rfidActsRef.current;
+    if (!a.eventId) return;
+    a.loadRfidRegs(a.eventId);
+    loadRfidEventScans(a.eventId);
+  }, [loadRfidEventScans]);
+  const rfidRefreshEvents = useCallback(() => rfidActsRef.current.loadRfidEventCards(), []);
+  const rfidRefreshMembers = useCallback(() => {
+    const a = rfidActsRef.current;
+    a.loadRfidCards();
+    a.loadRfidScans();
+  }, []);
+  const rfidPickDay = useCallback((n) => setRfidEventDay(Number(n) || null), []);
+  const rfidSetDoorFilter = useCallback((f) => setRfidDoorFilter(RFID_DOOR_FILTERS.has(f) ? f : 'all'), []);
+  const rfidSetMemberFilter = useCallback((f) => setRfidMemberFilter(RFID_MEMBER_FILTERS.has(f) ? f : 'all'), []);
+
+  const rfidSwitchView = useCallback((view) => {
+    const a = rfidActsRef.current;
+    setRfidView(view);
+    setRfidHandTo(null);
+    setRfidMemberHandTo(null);
+    setRfidGiveUid('');
+    if (view === 'members') {
+      setRfidPurpose('members');
+      setRfidAutoAttend(a.memberMode === 'present');
+      a.loadRfidCards();
+      a.loadRfidScans();
+    } else {
+      setRfidPurpose('event');
+      setRfidAutoAttend(false);
+      if (view === 'events') {
+        a.loadRfidEventCards();
+        if (a.eventId) a.loadRfidRegs(a.eventId, { quiet: true });
+      }
+    }
+  }, []);
+
+  // Check in / Give cards.
+  const rfidSetEventMode = useCallback((mode) => {
+    setRfidEventMode(mode);
+    setRfidHandTo(null);
+    setRfidGiveUid('');
+    refocusTapBox(rfidBoxRef);
+  }, []);
+  const rfidSetMemberMode = useCallback((mode) => {
+    setRfidMemberMode(mode);
+    setRfidAutoAttend(mode === 'present');
+    setRfidMemberHandTo(null);
+    refocusTapBox(rfidBoxRef);
+  }, []);
+  const rfidCancelHand = useCallback(() => setRfidHandTo(null), []);
+  const rfidCancelMemberHand = useCallback(() => setRfidMemberHandTo(null), []);
+
+  // The ⋯ menu and the buttons on a door-list row.
+  const rfidDoorAction = useCallback(async (kind, reg) => {
+    const a = rfidActsRef.current;
+    if (kind === 'give') {
+      setRfidGiveUid('');
+      setRfidHandTo(reg);
+      refocusTapBox(rfidBoxRef);
+      return;
+    }
+    if (kind === 'cancel-give') { setRfidHandTo(null); return; }
+    if (kind === 'takeback') {
+      if (!window.confirm(`Take the card back from ${reg.attendee_name || 'this person'}? It stops working for this event straight away.`)) return;
+      await a.takeBackRfidEventCard(reg);
+      return;
+    }
+    if (kind === 'checkin') {
+      if (!reg.card?.uid || !a.eventId) return;
+      try {
+        const data = await checkInEventCard({ uid: reg.card.uid, eventId: a.eventId, source: 'manual', dayNumber: a.day, actorId: a.actorId });
+        if (!data.success) { a.showToast(data.message || 'Could not check them in', 'danger'); return; }
+        a.showToast(data.message, data.result === 'checked_in' ? 'success' : data.result === 'already_in' ? 'info' : 'warning');
+        setRfidLast({ ...data, mode: 'event', at: new Date().toISOString() });
+        const got = data.registration;
+        if (got && (data.result === 'checked_in' || data.result === 'already_in')) {
+          setRfidRegs((list) => list.map((r) => (r.id === got.id
+            ? { ...r, attended: true, attended_at: got.attended_at || r.attended_at || new Date().toISOString(), days: Array.isArray(data.days) ? data.days : r.days }
+            : r)));
+        }
+        loadRfidEventScans(a.eventId);
+      } catch (err) {
+        a.showToast(err.message, 'danger');
+      }
+    }
+  }, [loadRfidEventScans]);
+
+  // Give cards mode: a card was tapped first, then a name picked.
+  const rfidGivePick = useCallback(async (reg) => {
+    const a = rfidActsRef.current;
+    const uid = a.giveUid;
+    if (!uid || !a.eventId) return;
+    setRfidGiveBusy(reg.id);
+    try {
+      const data = await giveEventCard({ uid, registrationId: reg.id, eventId: a.eventId, actorId: a.actorId });
+      if (!data.success) { a.showToast(data.message, 'danger'); a.sendToReader('NO', data.message); return; }
+      a.showToast(data.message, 'success');
+      a.sendToReader('OK', `Card: ${reg.attendee_name || 'given'}`);
+      setRfidLast({ mode: 'give', result: 'given', uid, registration: reg, message: data.message, at: Date.now() });
+      setRfidGiveUid('');
+      a.loadRfidRegs(a.eventId, { quiet: true });
+    } catch (err) {
+      a.showToast(err.message, 'danger');
+    } finally {
+      setRfidGiveBusy('');
+      refocusTapBox(rfidBoxRef);
+    }
+  }, []);
+  const rfidGiveCancel = useCallback(() => setRfidGiveUid(''), []);
+  // An unknown card at the door: give it to someone instead.
+  const rfidGiveUnknown = useCallback((uid) => {
+    setRfidEventMode('give');
+    setRfidHandTo(null);
+    setRfidGiveUid(uid);
+  }, []);
+
+  // The ⋯ menu and the buttons on a member row.
+  const rfidMemberAction = useCallback((kind, m) => {
+    const a = rfidActsRef.current;
+    if (kind === 'link') { setRfidMemberHandTo(m); refocusTapBox(rfidBoxRef); return; }
+    if (kind === 'cancel-link') { setRfidMemberHandTo(null); return; }
+    if (!m.card) return;
+    if (kind === 'lost') a.setRfidCardActive(m.card, false);
+    else if (kind === 'active') a.setRfidCardActive(m.card, true);
+    else if (kind === 'remove') a.removeRfidCard(m.card);
+  }, []);
+  // An unregistered member card whose dialog was closed: open it again.
+  const rfidRegisterUnknown = useCallback((uid) => {
+    setRfidAssign({ uid });
+    setRfidAssignUser('');
+    setRfidAssignLabel('');
+    setRfidAssignSearch('');
+    if (!rfidActsRef.current.adminCount) rfidActsRef.current.loadAdminUsers();
+  }, []);
+
+  const rfidPadSubmit = useCallback((uid, source) => rfidScanRef.current?.(uid, source), []);
+  const rfidPadFocus = useCallback(() => setRfidFocus(true), []);
+  const rfidPadBlur = useCallback(() => setRfidFocus(false), []);
+
+  // Ask Joy and Export.
+  const rfidAskJoy = useCallback((question) => setRfidJoy({ open: true, ask: typeof question === 'string' ? question : '' }), []);
+  const rfidCloseJoy = useCallback(() => setRfidJoy((j) => ({ ...j, open: false })), []);
+  const rfidJoyAsked = useCallback(() => setRfidJoy((j) => (j.ask ? { ...j, ask: '' } : j)), []);
+  const rfidOpenExport = useCallback((preset) => setRfidExport(preset || {}), []);
+  const rfidCloseExport = useCallback(() => setRfidExport(null), []);
+  const rfidJoyShowFilter = useCallback((filter) => {
+    if (rfidActsRef.current.eventId && RFID_DOOR_FILTERS.has(filter)) setRfidDoorFilter(filter);
+    else if (RFID_MEMBER_FILTERS.has(filter)) setRfidMemberFilter(filter);
+    requestAnimationFrame(() => {
+      document.querySelector('.rp [data-rp-list]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, []);
+  const rfidJoyExportList = useCallback((list, filter) => {
+    setRfidJoy((j) => ({ ...j, open: false }));
+    setRfidExport({ kind: 'joy', list, filter });
+  }, []);
+
+  // Which readers are listening, said once in the title bar and once on the pad.
+  const rfidLiveReaders = [];
+  if (rfidSerialStatus === 'open') rfidLiveReaders.push('the Arduino');
+  if (rfidNfcStatus === 'scanning') rfidLiveReaders.push('the back of this phone');
+  if (!rfidIsPhone) rfidLiveReaders.push('the USB reader');
+  const rfidReaderChip = rfidIsPhone
+    ? (rfidNfcStatus === 'scanning' ? { tone: 'ok', label: 'Phone NFC on' }
+      : rfidNfcStatus === 'starting' ? { tone: 'warn', label: 'Starting NFC…' }
+        : { tone: 'warn', label: 'Phone NFC is off' })
+    : rfidSerialStatus === 'open' ? { tone: 'ok', label: 'USB + Arduino ready' }
+      : rfidSerialStatus === 'opening' ? { tone: 'warn', label: 'Connecting the Arduino…' }
+        : rfidSerialStatus === 'error' ? { tone: 'warn', label: 'Arduino disconnected' }
+          : { tone: 'ok', label: 'USB reader ready' };
+  const rfidReaderNeed = rfidIsPhone
+    ? (rfidNfcSupported && rfidNfcStatus !== 'scanning' ? 'nfc' : '')
+    : (rfidWebSerialSupported && rfidPaired && (rfidSerialStatus === 'idle' || rfidSerialStatus === 'error') ? 'serial' : '');
+  const rfidPadReaderAction = useMemo(() => {
+    if (rfidReaderNeed === 'nfc') {
+      return { label: 'Start phone NFC', icon: 'fa-wifi', disabled: !rfidSecureContext, onClick: () => rfidActsRef.current.startRfidNfcScan() };
+    }
+    if (rfidReaderNeed === 'serial') {
+      return { label: 'Connect the Arduino', icon: 'fa-plug', disabled: false, onClick: () => rfidActsRef.current.connectRfidSerial() };
+    }
+    return null;
+  }, [rfidReaderNeed, rfidSecureContext]);
+  const rfidReadersSaid = rfidLiveReaders.length === 0 ? ''
+    : rfidLiveReaders.length === 1 ? rfidLiveReaders[0]
+      : `${rfidLiveReaders.slice(0, -1).join(', ')} or ${rfidLiveReaders[rfidLiveReaders.length - 1]}`;
+  const rfidDayChosen = rfidEventDays.length > 1
+    ? rfidEventDays.find((d) => d.number === rfidEventDay) || null
+    : null;
+  const rfidPadHint = !rfidReadersSaid
+    ? (rfidIsPhone ? 'Start phone NFC first, then hold the card to the top back of the phone.' : 'Connect a reader to start.')
+    : `Hold the card on ${rfidReadersSaid}.${rfidDayChosen ? ` Taps count for ${rfidDayChosen.label}.` : ''}`;
+
+  const rfidEventResultBase = useMemo(() => rfidEventResultOf(rfidLast), [rfidLast]);
+  const rfidEventResult = useMemo(() => {
+    if (!rfidEventResultBase || rfidLast?.result !== 'unknown' || rfidEventMode === 'give') return rfidEventResultBase;
+    const uid = rfidLast.uid;
+    return {
+      ...rfidEventResultBase,
+      action: (
+        <button type="button" className="rp-btn gold rp-sm" onClick={() => rfidGiveUnknown(uid)}>
+          <i className="fas fa-id-card"></i>Give it to someone
+        </button>
+      ),
+    };
+  }, [rfidEventResultBase, rfidLast, rfidEventMode, rfidGiveUnknown]);
+  const rfidMemberResult = useMemo(() => {
+    const base = rfidMemberResultOf(rfidLast);
+    if (!base || rfidLast?.result !== 'unknown') return base;
+    const uid = rfidLast.uid;
+    return {
+      ...base,
+      action: (
+        <button type="button" className="rp-btn gold rp-sm" onClick={() => rfidRegisterUnknown(uid)}>
+          <i className="fas fa-user-plus"></i>Choose who
+        </button>
+      ),
+    };
+  }, [rfidLast, rfidRegisterUnknown]);
+
+  const rfidHandArmed = useMemo(() => (rfidHandTo ? {
+    name: rfidHandTo.attendee_name || 'this person',
+    hint: rfidHandTo.card ? 'The next card tapped replaces the one they have.' : 'The next card tapped becomes theirs for this event.',
+    onCancel: rfidCancelHand,
+  } : null), [rfidHandTo, rfidCancelHand]);
+  const rfidMemberArmed = useMemo(() => (rfidMemberHandTo ? {
+    name: rfidMemberHandTo.name || 'this member',
+    hint: 'The next card tapped is linked to them.',
+    onCancel: rfidCancelMemberHand,
+  } : null), [rfidMemberHandTo, rfidCancelMemberHand]);
+
+  const rfidGivePicker = useMemo(() => (rfidGiveUid && !rfidHandTo ? (
+    <RfidGivePicker uid={rfidGiveUid} regs={rfidRegs} busyId={rfidGiveBusy} onPick={rfidGivePick} onCancel={rfidGiveCancel} />
+  ) : null), [rfidGiveUid, rfidHandTo, rfidRegs, rfidGiveBusy, rfidGivePick, rfidGiveCancel]);
+
+  // On a phone the box is only for typing a number: tying the reader's
+  // focus to it would pull the keyboard up over the card being tapped.
+  const rfidPadInputRef = rfidIsPhone ? null : rfidBoxRef;
+  const rfidDoorPad = useMemo(() => (
+    <RfidTapPad
+      modes={RFID_EVENT_MODES}
+      mode={rfidEventMode}
+      onMode={rfidSetEventMode}
+      busy={rfidBusy}
+      armed={rfidHandArmed}
+      result={rfidEventResult}
+      title={rfidEventMode === 'give' ? 'Tap a card to give it out' : 'Tap a card to check in'}
+      hint={rfidEventMode === 'give' && !rfidHandTo ? `Tap the card first, then pick who gets it - or press Give card on the list. ${rfidReadersSaid ? `Readers: ${rfidReadersSaid}.` : ''}` : rfidPadHint}
+      readerAction={rfidPadReaderAction}
+      liveUid={rfidLiveUid}
+      inputRef={rfidPadInputRef}
+      submitLabel={rfidEventMode === 'give' ? 'Use card' : 'Check in'}
+      onSubmit={rfidPadSubmit}
+      onInputFocus={rfidPadFocus}
+      onInputBlur={rfidPadBlur}
+      extra={rfidGivePicker}
+    />
+  ), [rfidEventMode, rfidSetEventMode, rfidBusy, rfidHandArmed, rfidHandTo, rfidEventResult, rfidPadHint, rfidReadersSaid,
+    rfidPadReaderAction, rfidLiveUid, rfidPadInputRef, rfidPadSubmit, rfidPadFocus, rfidPadBlur, rfidGivePicker]);
+  const rfidMemberPad = useMemo(() => (
+    <RfidTapPad
+      modes={RFID_MEMBER_MODES}
+      mode={rfidMemberMode === 'present' ? 'present' : 'lookup'}
+      onMode={rfidSetMemberMode}
+      busy={rfidBusy}
+      armed={rfidMemberArmed}
+      result={rfidMemberResult}
+      title={rfidMemberMode === 'present' ? 'Tap a card to mark present' : 'Tap a card to see whose it is'}
+      hint={rfidMemberMode === 'present' ? `${rfidPadHint} It counts for today's attendance.` : rfidPadHint}
+      readerAction={rfidPadReaderAction}
+      liveUid={rfidLiveUid}
+      inputRef={rfidPadInputRef}
+      submitLabel="Look up"
+      onSubmit={rfidPadSubmit}
+      onInputFocus={rfidPadFocus}
+      onInputBlur={rfidPadBlur}
+    />
+  ), [rfidMemberMode, rfidSetMemberMode, rfidBusy, rfidMemberArmed, rfidMemberResult, rfidPadHint,
+    rfidPadReaderAction, rfidLiveUid, rfidPadInputRef, rfidPadSubmit, rfidPadFocus, rfidPadBlur]);
+
+  // What the Export dialog reads. Only built while it is open.
+  const rfidExportCtx = useMemo(() => {
+    if (!rfidExport) return null;
+    if (rfidView === 'members') return { type: 'members', members: rfidMembers, memberScans: rfidScans };
+    if (rfidEventId) {
+      return {
+        type: 'event', event: rfidChosenEvent, days: rfidEventDays, day: rfidEventDay,
+        regs: rfidRegs, summary: rfidRegSummary, scans: rfidEventScans,
+      };
+    }
+    return { type: 'events', cards: rfidEventCards };
+  }, [rfidExport, rfidView, rfidMembers, rfidScans, rfidEventId, rfidChosenEvent, rfidEventDays, rfidEventDay,
+    rfidRegs, rfidRegSummary, rfidEventScans, rfidEventCards]);
+
   if (!userData || !permissionsLoaded) {
     return (
       <div className="dashboard-loading-screen">
@@ -22836,6 +23393,7 @@ ${row('Change', rc.change, 'change')}
           userId: rfidAssignUser,
           label: rfidAssignLabel.trim() || null,
           assignedBy: userData?.id || null,
+          actorId: userData?.id || null,
         }),
       });
       const data = await res.json();
@@ -22845,7 +23403,7 @@ ${row('Change', rc.change, 'change')}
       setRfidAssignUser('');
       setRfidAssignLabel('');
       loadRfidCards();
-      setTimeout(() => rfidBoxRef.current?.focus(), 50);
+      refocusTapBox(rfidBoxRef);
     } catch (err) {
       showToast(err.message, 'danger');
     } finally {
@@ -22858,7 +23416,7 @@ ${row('Change', rc.change, 'change')}
       const res = await fetch('/api/rfid/cards', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: card.id, isActive }),
+        body: JSON.stringify({ id: card.id, isActive, actorId: userData?.id || null }),
       });
       const data = await res.json();
       if (!data.success) { showToast(data.message, 'danger'); return; }
@@ -22873,7 +23431,7 @@ ${row('Change', rc.change, 'change')}
     const who = `${card.users?.firstname || ''} ${card.users?.lastname || ''}`.trim() || 'this member';
     if (!window.confirm(`Remove this card from ${who}? It will stop working immediately.`)) return;
     try {
-      const res = await fetch(`/api/rfid/cards?id=${encodeURIComponent(card.id)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/rfid/cards?id=${encodeURIComponent(card.id)}&actorId=${encodeURIComponent(userData?.id || '')}`, { method: 'DELETE' });
       const data = await res.json();
       if (!data.success) { showToast(data.message, 'danger'); return; }
       showToast('Card removed', 'success');
@@ -22882,6 +23440,9 @@ ${row('Change', rc.change, 'change')}
       showToast(err.message, 'danger');
     }
   };
+
+  rfidActsRef.current.setRfidCardActive = setRfidCardActive;
+  rfidActsRef.current.removeRfidCard = removeRfidCard;
 
   // Members to choose from when registering a card, narrowed by the search box.
   const rfidPickableUsers = (() => {
@@ -22898,12 +23459,7 @@ ${row('Change', rc.change, 'change')}
       .slice(0, 60);
   })();
 
-  const rfidVisibleCards = (() => {
-    const q = rfidCardSearch.trim().toLowerCase();
-    if (!q) return rfidCards;
-    return rfidCards.filter((c) => `${c.users?.firstname || ''} ${c.users?.lastname || ''} ${c.uid} ${c.label || ''} ${c.users?.ministry || ''}`
-      .toLowerCase().includes(q));
-  })();
+
 
   // ---- The event modal's Accommodation tab ----
   //
@@ -22959,87 +23515,6 @@ ${row('Change', rc.change, 'change')}
   const evtRoomEntitled = eventRegs.filter((r) => r.status !== 'cancelled'
     && roomEntitlement(r.addons, eventRegsModal?.event_addons).ok);
   const evtRoomUnhoused = evtRoomEntitled.filter((r) => !evtRoomGuests.some((g) => g.registration_id === r.id));
-
-  // The room open at the desk, and what is in it. Read back off the loaded
-  // rooms rather than trusted from the click, so a room deleted in another
-  // tab cannot leave the desk assigning people into it.
-  const roomDeskRoom = roomDesk ? evtRooms.find((r) => r.id === roomDesk.id) || roomDesk : null;
-  const roomDeskGuests = roomDeskRoom ? (evtGuestsByRoom.get(roomDeskRoom.id) || []) : [];
-  const roomDeskFull = !!roomDeskRoom && roomDeskGuests.length >= (Number(roomDeskRoom.pax) || 1);
-  const roomDeskHeld = roomDeskRoom ? roomHoldOf(roomDeskRoom).held : 0;
-
-  // ---- Scan Attendee: what the popup shows ----
-  const accScanReg = accScanRegId ? eventRegs.find((r) => r.id === accScanRegId) || null : null;
-  const accLive = (r) => r && r.status !== 'cancelled' && !r.deleted_at;
-  const accScanSearchHits = (() => {
-    const q = accScanSearch.trim().toLowerCase();
-    if (q.length < 2) return [];
-    return eventRegs.filter((r) => accLive(r) && regMatchesSearch(r, q))
-      .sort((a, b) => regNameRank(a, q) - regNameRank(b, q))
-      .slice(0, 8);
-  })();
-  const accGuestOf = (regId) => evtRoomGuests.find((g) => g.registration_id === regId) || null;
-  const accRoomOf = (regId) => {
-    const g = accGuestOf(regId);
-    return g ? evtRooms.find((r) => r.id === g.room_id) || null : null;
-  };
-  const accIsRep = (r) => !!r.representative
-    && String(r.representative).trim().toLowerCase() === String(r.attendee_name || '').trim().toLowerCase();
-  // Everyone on the same booking: the whole group for a bulk registration,
-  // the one person otherwise. Representative first.
-  const accScanMembers = !accScanReg ? [] : (accScanReg.group_ref
-    ? eventRegs.filter((r) => accLive(r) && r.group_ref === accScanReg.group_ref)
-    : [accScanReg])
-    .map((r) => {
-      const entitled = roomEntitlement(r.addons, eventRegsModal?.event_addons);
-      const paid = ROOM_QUEUE_STATUSES.includes(r.status);
-      const room = accRoomOf(r.id);
-      return {
-        reg: r,
-        rep: accIsRep(r),
-        entitled,
-        paid,
-        room,
-        // Can be given a room in this go.
-        eligible: entitled.ok && paid && !room,
-      };
-    })
-    .sort((a, b) => (b.rep - a.rep) || String(a.reg.attendee_name).localeCompare(String(b.reg.attendee_name)));
-  const accScanIsBulk = !!accScanReg && (accScanReg.registration_type === 'bulk' || accScanMembers.length > 1);
-  const accScanRepName = accScanReg?.representative || null;
-  const accScanTargets = accScanMembers.filter((m) => m.eligible && !accScanSkip.has(m.reg.id)).map((m) => m.reg);
-  const accBookedAt = accScanReg
-    ? accScanMembers.reduce((t, m) => (!t || String(m.reg.created_at) < t ? String(m.reg.created_at) : t), '')
-    : '';
-
-  // Rooms worth offering, best first:
-  //   1. a room the rest of their group is already in - keep them together
-  //   2. a room with space for everybody being assigned, tightest fit first,
-  //      so a couple does not take the last four-bed room from a family
-  //   3. a Family room for a group, before an unlabelled one
-  //   4. anything else with a free bed, most space first
-  const accScanSuggestions = (() => {
-    if (!accScanReg) return [];
-    const n = Math.max(1, accScanTargets.length);
-    const groupRoomIds = new Set(accScanMembers.map((m) => m.room?.id).filter(Boolean));
-    return evtRooms
-      .map((room) => {
-        const used = (evtGuestsByRoom.get(room.id) || []).length;
-        // Held beds are not offered as space; the room still shows, flagged.
-        const { open: free, held } = roomHold(room, used);
-        return { room, used, free, held, fits: free >= n, together: groupRoomIds.has(room.id) };
-      })
-      .filter((x) => x.free > 0 || x.held > 0)
-      .sort((a, b) => (b.together - a.together)
-        || (b.fits - a.fits)
-        || (a.fits && b.fits ? (a.free - n) - (b.free - n) : b.free - a.free)
-        || ((n > 1 ? (a.room.occupancy === 'family' ? 0 : 1) - (b.room.occupancy === 'family' ? 0 : 1) : 0))
-        || compareRoomNumbers(a.room.room_number, b.room.room_number));
-  })();
-  const accScanRoom = accScanRoomId ? evtRooms.find((r) => r.id === accScanRoomId) || null : null;
-  const accScanRoomFree = accScanRoom
-    ? (Number(accScanRoom.pax) || 1) - (evtGuestsByRoom.get(accScanRoom.id) || []).length
-    : 0;
 
   // ---- Moving the queue on at a counter ----
   //
@@ -23120,7 +23595,7 @@ ${row('Change', rc.change, 'change')}
             <p className="account-deleted-subtext">
               If you believe this is a mistake, please contact the church administration.
             </p>
-            <button className="account-deleted-btn" onClick={() => { router.replace('/login'); }}>
+            <button type="button" className="account-deleted-btn" onClick={() => { router.replace('/'); }}>
               <i className="fas fa-home"></i> Return Home
             </button>
           </div>
@@ -25427,18 +25902,18 @@ ${row('Change', rc.change, 'change')}
                           {/* Both open on today's day: on the date of Day 2
                               the door checks in for Day 2, and a card at the
                               Meals Counter ticks Day 2's lunch. */}
-                          <button className="btn-primary" onClick={() => { followEventToday(); setEvtRfidResult(null); setEvtRfidInput(''); setEvtRfidScanOpen(true); }}>
+                          <button className="btn-primary" onClick={() => openDesk('checkin')}>
                             <i className="fas fa-id-card"></i> Scan RFID to Check In
                           </button>
                           <button
                             className="btn-primary"
-                            onClick={() => { setClaimWho(null); setClaimTicked([]); setClaimManual(''); setClaimDesk('kit'); }}
+                            onClick={() => openDesk('kit')}
                           >
                             <i className="fas fa-box-open"></i> Event Kit Counter
                           </button>
                           <button
                             className="btn-primary"
-                            onClick={() => { followEventToday(); setClaimWho(null); setClaimManual(''); setClaimDesk('meals'); }}
+                            onClick={() => openDesk('meals')}
                           >
                             <i className="fas fa-utensils"></i> Meals Counter
                           </button>
@@ -26457,11 +26932,11 @@ ${row('Change', rc.change, 'change')}
                     {renderRfidStatus()}
 
                     <div className={`evt-claim-who ${evtUnlockError ? 'bad' : ''}`}>
-                      <i className={`fas ${evtUnlockError ? 'fa-circle-exclamation' : 'fa-key'}`}></i>
+                      <i className={`fas ${evtUnlockBusy ? 'fa-spinner fa-spin' : evtUnlockError ? 'fa-circle-exclamation' : 'fa-key'}`}></i>
                       <div>
-                        <b>{evtUnlockError ? 'Wrong card' : 'Tap the master card'}</b>
+                        <b>{evtUnlockBusy ? 'Checking the card…' : evtUnlockError ? 'Wrong card' : 'Tap the master card'}</b>
                         <em>
-                          {evtUnlockError || 'Only the master card unlocks editing. An attendee\u2019s card will not do it.'}
+                          {evtUnlockError || 'The event master card or a Super Admin access card unlocks editing. An attendee\u2019s card will not do it.'}
                         </em>
                       </div>
                     </div>
@@ -26482,7 +26957,7 @@ ${row('Change', rc.change, 'change')}
                       <button
                         type="button"
                         className="btn-secondary"
-                        disabled={!isPlausibleUid(evtUnlockManual)}
+                        disabled={!isPlausibleUid(evtUnlockManual) || evtUnlockBusy}
                         onClick={() => { tryUnlockTable(evtUnlockManual); setEvtUnlockManual(''); }}
                       >
                         Unlock
@@ -26504,599 +26979,917 @@ ${row('Change', rc.change, 'change')}
               </div>
             )}
 
-            {/* ---- The kit counter and the meal counter ----
-                 One dialog, two jobs, because they are the same shape: a card
-                 is tapped, a name appears, and only then is anything
-                 tickable. Nothing can be filled in before a card is read -
-                 that is the point, not a limitation. A checklist that works
-                 without a card is one that gets filled in for the person
-                 behind the person standing there. */}
-            {claimDesk && (
-              <div className="evt-modal-overlay" onClick={() => setClaimDesk(null)}>
-                <div className="evt-modal evt-claim-modal" onClick={(e) => e.stopPropagation()}>
+            {/* ---- The Event Desk ----
+                 One dialog for everything a card does at an event - the door,
+                 the kit and meal counters, giving a card out, taking cards
+                 back and looking one up - with the mode on a tab instead of a
+                 separate dialog for each. The reader belongs to this page, not
+                 to the dialog, so moving from Check-in to Meals never drops
+                 it. Each mode is the dialog it used to be on its own; which
+                 one is open is deskMode. */}
+            {deskMode && eventRegsModal && (
+              <div className="evt-modal-overlay" onClick={() => { if (!returnBusy && !doorAssignBusy && !deskGiveBusy) closeDesk(); }}>
+                <div
+                  className={`evt-modal evt-desk-modal ${deskMode === 'checkin' ? 'evt-rfid-modal' : 'evt-claim-modal'} ${['returns', 'lookup', 'give'].includes(deskMode) ? 'evt-tapview' : ''}`}
+                  onClick={(e) => e.stopPropagation()}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Event Desk"
+                >
                   <div className="evt-modal-head">
                     <div>
-                      <h3>
-                        <i className={`fas ${claimDesk === 'kit' ? 'fa-box-open' : 'fa-utensils'}`}></i>
-                        {claimDesk === 'kit' ? ' Event Kit Counter' : ' Meals Counter'}
-                      </h3>
-                      <p>{eventRegsModal?.title || 'Event'}</p>
+                      <h3><i className="fas fa-id-card"></i> Event Desk</h3>
+                      <p>
+                        {eventRegsModal.title}
+                        {(deskMode === 'checkin' || deskMode === 'meals') && evtEventDays.length > 1 ? ` · Day ${evtCheckinDay}` : ''}
+                      </p>
                     </div>
-                    <button type="button" className="evt-modal-close" onClick={() => setClaimDesk(null)}>
+                    <button type="button" className="evt-modal-close" onClick={closeDesk} disabled={returnBusy} aria-label="Close the Event Desk">
                       <i className="fas fa-times"></i>
                     </button>
                   </div>
+                  <DeskModeTabs
+                    modes={deskModes}
+                    mode={deskMode}
+                    onChange={openDesk}
+                    // Held only while a card is being given or taken back. Not
+                    // for a meal being ticked: at a busy counter that is every
+                    // tap, and the tabs would flicker - leaving Meals with
+                    // cards still in line is asked about instead (openDesk).
+                    disabled={returnBusy || !!doorAssignBusy || !!deskGiveBusy || deskBackBusy}
+                  />
 
-                  <div className="evt-modal-body">
-                    {renderRfidStatus()}
-                    {rfidError && (
-                      <p className="evt-rfid-hint bad">
-                        <i className="fas fa-triangle-exclamation"></i>
-                        {rfidError}
-                      </p>
-                    )}
-                    {/* Which day a meal belongs to. The kit has one day - the
-                        day they arrive - so the picker is only for meals. */}
-                    {claimDesk === 'meals' && renderDayPicker({ label: 'Serving' })}
-                    {/* Which meal a card ticks by itself - and the screen the
-                        queue reads the names off. */}
-                    {claimDesk === 'meals' && (
-                      <div className="evt-daypick evt-mealpick">
-                        <span className="evt-daypick-label"><i className="fas fa-utensils"></i> Now serving</span>
-                        <div className="evt-mealpick-row">
-                          {[
-                            { v: 'lunch', label: 'Lunch', icon: 'fa-sun' },
-                            { v: 'dinner', label: 'Dinner', icon: 'fa-moon' },
-                            { v: 'manual', label: 'Tick by hand', icon: 'fa-hand-pointer' },
-                          ].map((o) => (
-                            <button
-                              type="button"
-                              key={o.v}
-                              className={`evt-mealpick-btn ${mealServing === o.v ? 'on' : ''}`}
-                              onClick={() => setMealServing(o.v)}
-                            >
-                              <i className={`fas ${o.icon}`}></i> {o.label}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="evt-mealpick-foot">
-                          <em>
-                            {mealServing === 'lunch' || mealServing === 'dinner'
-                              ? `A card tapped gets Day ${Number(evtCheckinDay) || 1} ${mealServing} ticked straight away. Cards tapped quickly wait in line.`
-                              : 'Tick the meal below after each card. Cards tapped meanwhile wait in line.'}
-                          </em>
-                          <button type="button" className="evt-chip-btn" onClick={() => window.open('/rfid-meals-display', 'jsci-meals-display')}>
-                            <i className="fas fa-display"></i> Name screen
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* ---- Who is standing here ---- */}
-                    <div className={`evt-claim-who ${
-                      claimWho?.result === 'matched'
-                        ? (claimWho.blocked ? 'blocked' : claimWho.already ? 'already' : 'ok')
-                        : claimWho ? 'bad' : ''}`}>
-                      {claimLookupBusy ? (
-                        <>
-                          <i className="fas fa-spinner fa-spin"></i>
-                          <div>
-                            <b>Reading the card…</b>
-                            {claimDesk === 'meals' && mealLine.find((e) => e.status === 'reading')?.name && (
-                              <em>{formatPersonName(mealLine.find((e) => e.status === 'reading').name)}</em>
+                  {/* ---- Check-in: the door ----
+                      Stays open between taps: at a door there is a queue, and
+                      closing after each person would make it unusable. */}
+                  {deskMode === 'checkin' && (
+                    <>
+                      <div className="evt-modal-body">
+                        {renderRfidStatus()}
+                        {/* Which day every tap in this queue counts for. Above the
+                            scan pad, because getting it wrong records a whole
+                            morning against the wrong session and nobody notices
+                            until the reports are run. */}
+                        {/* The day map of whoever was just read, so the days they
+                            have already been through show as attended. Null until
+                            a card is read, and null again on Next attendee. */}
+                        {renderDayPicker({
+                          attendedDays: evtRfidResult?.registration?.id
+                            ? evtDayAttend[evtRfidResult.registration.id]
+                            : null,
+                        })}
+                        {rfidError && (
+                          <p className="evt-rfid-hint bad">
+                            <i className="fas fa-triangle-exclamation"></i>
+                            {rfidError}
+                          </p>
+                        )}
+                        {/* The name is the whole point of this dialog and is sized
+                            accordingly - it has to be read at arm's length, across
+                            a desk, by someone who is also looking at a queue. */}
+                        {evtRfidResult ? (
+                          <div className={`evt-rfid-shout ${evtRfidResult.result} ${evtRfidResult.pending ? 'pending' : ''}`}>
+                            {/* pending: the name off this screen's own list, while
+                                the server writes the check-in - it turns into the
+                                tick a moment later. */}
+                            <i className={`fas ${
+                              evtRfidResult.pending ? 'fa-spinner fa-spin'
+                                : evtRfidResult.result === 'checked_in' ? 'fa-circle-check'
+                                : evtRfidResult.result === 'already_in' ? 'fa-clock-rotate-left'
+                                  : 'fa-circle-exclamation'}`}></i>
+                            <strong>
+                              {evtRfidResult.registration
+                                ? formatPersonName(evtRfidResult.registration.attendee_name)
+                                : 'Not recognised'}
+                            </strong>
+                            <span>{evtRfidResult.message}</span>
+                            {evtRfidResult.registration?.church_name && (
+                              <em>{evtRfidResult.registration.church_name}</em>
                             )}
+                            <code>{formatUid(evtRfidResult.uid)}</code>
                           </div>
-                        </>
-                      ) : !claimWho ? (
-                        <>
-                          <i className="fas fa-id-card"></i>
-                          <div>
-                            <b>Tap a card</b>
-                            <em>
-                              The list below stays locked until a card is read, so what is
-                              ticked is always recorded against the person holding it.
-                            </em>
+                        ) : (
+                          <div className="evt-rfid-pad">
+                            <i className={`fas ${evtRfidBusy ? 'fa-spinner fa-spin' : 'fa-id-card'}`}></i>
+                            <h4>{evtRfidBusy ? 'Reading…' : 'Tap a card'}</h4>
+                            <p>The attendee&apos;s name appears here and they are checked in.</p>
                           </div>
-                        </>
-                      ) : claimWho.result === 'matched' ? (
-                        <>
-                          <div className="rfid-avatar">
-                            {personInitials(claimWho.registration.attendee_name)}
-                          </div>
-                          <div>
-                            <b>{formatPersonName(claimWho.registration.attendee_name)}</b>
-                            {/* The refusal comes first. Somebody who has not
-                                arrived collects nothing, and that is the only
-                                thing worth saying about them here. */}
-                            {claimWho.blocked ? (
-                              <strong className="evt-claim-blocked">
-                                <i className="fas fa-user-clock"></i> {claimWho.blocked}
-                              </strong>
-                            ) : claimWho.already ? (
-                              <strong className="evt-claim-already">
-                                <i className="fas fa-clock-rotate-left"></i> {claimWho.already}
-                              </strong>
-                            ) : null}
-                            {claimWho.serving ? (
-                              <strong className="evt-claim-served is-busy">
-                                <i className="fas fa-spinner fa-spin"></i> Giving Day {claimWho.serving.split('-')[1]} {claimWho.serving.split('-')[0]}…
-                              </strong>
-                            ) : claimWho.served && !claimWho.already && (
-                              <strong className="evt-claim-served">
-                                <i className="fas fa-circle-check"></i> Day {claimWho.served.split('-')[1]} {claimWho.served.split('-')[0]} given
-                              </strong>
-                            )}
-                            <em>
-                              {claimWho.registration.church_name
-                                ? formatChurchName(claimWho.registration.church_name)
-                                : claimWho.registration.attendee_mobile || 'Attendee'}
-                              {' · verified'}
-                            </em>
-                          </div>
-                          {/* Locked until this person's visit is recorded -
-                              see claimDeskGate. A queue moves faster than
-                              anybody's memory, and this is the only thing
-                              standing between "next" and a kit nobody can
-                              account for. */}
-                          <button
-                            type="button"
-                            className="btn-small btn-secondary"
-                            disabled={!claimDeskGate.ok}
-                            title={claimDeskGate.why}
-                            onClick={() => { if (claimDesk === 'meals') releaseMealDesk(); setClaimWho(null); setClaimTicked([]); }}
-                          >
-                            Next person
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <i className="fas fa-circle-exclamation"></i>
-                          <div>
-                            <b>{claimWho.message || 'That card could not be used'}</b>
-                            {/* Not verified is a different problem from an
-                                unknown card, and only one of them is fixed at
-                                this counter. */}
-                            <em>
-                              {claimWho.result === 'not_verified'
-                                ? 'Verify their registration first — nothing is owed until the payment is settled.'
-                                : claimWho.result === 'unknown'
-                                  ? 'Give them a card on the Events RFID screen first.'
-                                  : 'Try the card again.'}
-                            </em>
-                          </div>
-                          <button type="button" className="btn-small btn-secondary" onClick={() => setClaimWho(null)}>
-                            Try again
-                          </button>
-                        </>
-                      )}
-                    </div>
+                        )}
 
-                    {/* Why Next person will not move yet. A disabled button
-                        with nothing beside it reads as a broken one. */}
-                    {claimWho?.result === 'matched' && !claimWho.blocked && !claimDeskGate.ok && (
-                      <p className="evt-rfid-hint">
-                        <i className="fas fa-circle-info"></i>
-                        {claimDeskGate.why}
-                      </p>
-                    )}
+                        {/* A card nobody holds at this event: give it to the verified
+                            attendee standing here, and they are checked in with it. */}
+                        {evtRfidResult && !evtRfidResult.registration && !evtRfidResult.pending
+                          && evtRfidResult.uid && evtRfidResult.result !== 'error' && renderGiveSearch({
+                          uid: evtRfidResult.uid,
+                          query: doorAssignQuery,
+                          onQuery: (v) => { setDoorAssignQuery(v); setDoorAssignError(''); },
+                          onCardTyped: (v) => scanEventRfid(v, 'keyboard'),
+                          onPick: assignDoorCard,
+                          busyId: doorAssignBusy,
+                          error: doorAssignError,
+                          verifiedOnly: true,
+                          note: `It is saved as theirs, and they are checked in for Day ${evtCheckinDay}.`,
+                          actionLabel: 'Assign & check in',
+                        })}
 
-                    {/* ---- The line ----
-                        Cards tapped while the counter was still answering the
-                        last one, in the order they were tapped - each a name
-                        the moment it is read, so nobody is lost under the card
-                        behind them - and the last few answered. */}
-                    {claimDesk === 'meals' && mealLine.length > 0 && (() => {
-                      const waiting = mealLine.filter((e) => e.status === 'waiting' || e.status === 'reading');
-                      const answered = mealLine.filter((e) => !MEAL_LINE_BUSY.includes(e.status)).slice(-5).reverse();
-                      const held = mealLine.find((e) => e.status === 'matched');
-                      const nameOf = (e) => (e.name ? formatPersonName(e.name) : `Card ${formatUid(e.uid)}`);
-                      return (
-                        <div className="evt-meal-line">
-                          {waiting.length > 0 && (
-                            <div className="evt-meal-line-group">
-                              <div className="evt-meal-line-head">
-                                <b>
-                                  <i className="fas fa-people-line"></i> In line
-                                  <span className="evt-meal-line-count">{waiting.length}</span>
-                                </b>
-                                {held && (
-                                  <button type="button" className="evt-chip-btn" onClick={skipMealDesk} title="Move on without recording a meal for them">
-                                    <i className="fas fa-forward"></i> Skip {nameOf(held)}
-                                  </button>
-                                )}
-                              </div>
-                              {held && (
-                                <p className="evt-meal-line-held">
-                                  <i className="fas fa-hand"></i>
-                                  Waiting for a meal to be ticked for {nameOf(held)} &mdash; the line moves on once it is.
-                                </p>
-                              )}
-                              <ol>
-                                {waiting.map((e, i) => (
-                                  <li key={e.seq} className={e.status === 'reading' ? 'is-reading' : ''}>
-                                    <span className="evt-meal-line-num">{i + 1}</span>
-                                    <span className={`evt-meal-line-name ${e.name ? '' : 'is-card'}`}>{nameOf(e)}</span>
-                                    {e.status === 'reading' ? (
-                                      <em><i className="fas fa-spinner fa-spin"></i> Reading</em>
-                                    ) : (
-                                      <>
-                                        <em>Waiting</em>
-                                        <button
-                                          type="button"
-                                          className="evt-meal-line-x"
-                                          onClick={() => dropMealTap(e.seq)}
-                                          title="Take this card out of the line"
-                                          aria-label={`Take ${nameOf(e)} out of the line`}
-                                        >
-                                          <i className="fas fa-xmark"></i>
-                                        </button>
-                                      </>
-                                    )}
-                                  </li>
-                                ))}
-                              </ol>
-                            </div>
-                          )}
-                          {answered.length > 0 && (
-                            <div className="evt-meal-line-group">
-                              <div className="evt-meal-line-head">
-                                <b><i className="fas fa-clock-rotate-left"></i> Just now</b>
-                              </div>
-                              <ul>
-                                {answered.map((e) => {
-                                  const say = mealLineSay(e);
-                                  return (
-                                    <li key={e.seq} className={`is-${say.tone}`}>
-                                      <i className={`fas ${say.icon}`}></i>
-                                      <span className={`evt-meal-line-name ${e.name ? '' : 'is-card'}`}>{nameOf(e)}</span>
-                                      <em>{say.text}</em>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    {/* Typing a number in, for a card whose reader is not to
-                        hand and for testing before the queue arrives. At the
-                        Meals Counter it joins the line like a tap. */}
-                    {(!claimWho || claimDesk === 'meals') && (
-                      <div className="rfid-manual">
                         <input
-                          className="form-control"
-                          value={claimManual}
-                          onChange={(e) => setClaimManual(e.target.value)}
-                          placeholder="…or type a card number"
+                          ref={evtRfidBoxRef}
+                          className="rfid-catch"
+                          type="text"
+                          /* Armed for a USB reader on a computer. Not on a phone:
+                             there is no wedge to catch, and the caret would only
+                             raise the keyboard over the name. */
+                          autoFocus={!rfidIsPhone}
+                          autoComplete="off"
+                          spellCheck="false"
+                          value={evtRfidInput}
+                          placeholder={rfidIsPhone ? 'Or type a card number' : 'Waiting for a card…'}
+                          aria-label="Card number"
+                          onChange={(e) => setEvtRfidInput(e.target.value)}
+                          onFocus={() => setEvtRfidFocus(true)}
+                          onBlur={() => setEvtRfidFocus(false)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' && isPlausibleUid(claimManual)) {
-                              if (claimDesk === 'meals') enqueueMealTap(claimManual); else lookupClaimCard(claimManual);
-                              setClaimManual('');
-                            }
+                            if (e.key !== 'Enter') return;
+                            e.preventDefault();
+                            const v = e.currentTarget.value;
+                            setEvtRfidInput('');
+                            if (isPlausibleUid(v)) scanEventRfid(v, 'keyboard');
                           }}
                         />
+
+                        {evtRfidRecent.length > 0 && (
+                          <div className="evt-rfid-recent">
+                            <div className="evt-rfid-recent-head">Recent taps</div>
+                            <ul>
+                              {evtRfidRecent.map((t) => (
+                                <li key={t.id} className={t.result}>
+                                  <time dateTime={new Date(t.id).toISOString()}>
+                                    {new Date(t.id).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+                                  </time>
+                                  <span>{t.name ? formatPersonName(t.name) : 'Not recognised'}</span>
+                                  <em>
+                                    {t.result === 'checked_in' ? 'Checked in'
+                                      : t.result === 'already_in' ? 'Already in' : 'Not checked in'}
+                                  </em>
+                                  <code>{formatUid(t.uid)}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                      <div className="evt-modal-foot">
+                        {/* The screen the queue reads the names off - a second
+                            window here, or /rfid-chekin-display on a TV or tablet. */}
                         <button
                           type="button"
-                          className="btn-secondary"
-                          disabled={!isPlausibleUid(claimManual) || (claimDesk !== 'meals' && claimLookupBusy)}
-                          onClick={() => {
-                            if (claimDesk === 'meals') enqueueMealTap(claimManual); else lookupClaimCard(claimManual);
-                            setClaimManual('');
-                          }}
+                          className="evt-chip-btn"
+                          style={{ marginRight: 'auto' }}
+                          onClick={() => window.open('/rfid-chekin-display', 'jsci-checkin-display')}
                         >
-                          Look up
+                          <i className="fas fa-display"></i> Name screen
                         </button>
+                        <button type="button" className="btn-secondary" onClick={closeDesk}>Done</button>
+                        {evtRfidResult && (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => {
+                              setEvtRfidResult(null);
+                              checkinScreenRef.current();
+                              if (!rfidIsPhone) setTimeout(() => evtRfidBoxRef.current?.focus(), 50);
+                            }}
+                          >
+                            <i className="fas fa-forward"></i> Next attendee
+                          </button>
+                        )}
                       </div>
-                    )}
+                    </>
+                  )}
 
-                    {/* ---- The kit checklist ---- */}
-                    {claimDesk === 'kit' && (() => {
-                      const ready = claimWho?.result === 'matched' && !claimWho.blocked;
-                      const already = ready && claimWho.claims?.['kit-0'];
-                      if (evtMerchItems.length === 0) {
-                        return (
-                          <p className="evt-rfid-hint">
-                            <i className="fas fa-circle-info"></i>
-                            This event has no merch list, so the kit is one thing. Add items under
-                            Events &rarr; Merch if it should be itemised; the button below still
-                            records the kit as handed over.
+                  {/* ---- Kit and Meals: the counters ----
+                      Same shape, two jobs: a card is tapped, a name appears,
+                      and only then is anything tickable. A checklist that
+                      works without a card is one that gets filled in for the
+                      person behind the person standing there. */}
+                  {(deskMode === 'kit' || deskMode === 'meals') && (
+                    <>
+                      <div className="evt-modal-body">
+                        {renderRfidStatus()}
+                        {rfidError && (
+                          <p className="evt-rfid-hint bad">
+                            <i className="fas fa-triangle-exclamation"></i>
+                            {rfidError}
                           </p>
-                        );
-                      }
-                      return (
-                        <div className={`evt-claim-list ${ready ? '' : 'locked'}`}>
-                          <div className="evt-claim-list-head">
-                            <b>What was handed over</b>
-                            {ready ? (
+                        )}
+                        {/* Which day a meal belongs to. The kit has one day - the
+                            day they arrive - so the picker is only for meals. */}
+                        {claimDesk === 'meals' && renderDayPicker({ label: 'Serving' })}
+                        {/* Which meal a card ticks by itself - and the screen the
+                            queue reads the names off. */}
+                        {claimDesk === 'meals' && (
+                          <div className="evt-daypick evt-mealpick">
+                            <span className="evt-daypick-label"><i className="fas fa-utensils"></i> Now serving</span>
+                            <div className="evt-mealpick-row">
+                              {[
+                                { v: 'lunch', label: 'Lunch', icon: 'fa-sun' },
+                                { v: 'dinner', label: 'Dinner', icon: 'fa-moon' },
+                                { v: 'manual', label: 'Tick by hand', icon: 'fa-hand-pointer' },
+                              ].map((o) => (
+                                <button
+                                  type="button"
+                                  key={o.v}
+                                  className={`evt-mealpick-btn ${mealServing === o.v ? 'on' : ''}`}
+                                  onClick={() => setMealServing(o.v)}
+                                >
+                                  <i className={`fas ${o.icon}`}></i> {o.label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="evt-mealpick-foot">
+                              <em>
+                                {mealServing === 'lunch' || mealServing === 'dinner'
+                                  ? `A card tapped gets Day ${Number(evtCheckinDay) || 1} ${mealServing} ticked straight away. Cards tapped quickly wait in line.`
+                                  : 'Tick the meal below after each card. Cards tapped meanwhile wait in line.'}
+                              </em>
+                              <button type="button" className="evt-chip-btn" onClick={() => window.open('/rfid-meals-display', 'jsci-meals-display')}>
+                                <i className="fas fa-display"></i> Name screen
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* ---- Who is standing here ---- */}
+                        <div className={`evt-claim-who ${
+                          claimWho?.result === 'matched'
+                            ? (claimWho.blocked ? 'blocked' : claimWho.already ? 'already' : 'ok')
+                            : claimWho ? 'bad' : ''}`}>
+                          {claimLookupBusy ? (
+                            <>
+                              <i className="fas fa-spinner fa-spin"></i>
+                              <div>
+                                <b>Reading the card…</b>
+                                {claimDesk === 'meals' && mealLine.find((e) => e.status === 'reading')?.name && (
+                                  <em>{formatPersonName(mealLine.find((e) => e.status === 'reading').name)}</em>
+                                )}
+                              </div>
+                            </>
+                          ) : !claimWho ? (
+                            <>
+                              <i className="fas fa-id-card"></i>
+                              <div>
+                                <b>Tap a card</b>
+                                <em>
+                                  The list below stays locked until a card is read, so what is
+                                  ticked is always recorded against the person holding it.
+                                </em>
+                              </div>
+                            </>
+                          ) : claimWho.result === 'matched' ? (
+                            <>
+                              <div className="rfid-avatar">
+                                {personInitials(claimWho.registration.attendee_name)}
+                              </div>
+                              <div>
+                                <b>{formatPersonName(claimWho.registration.attendee_name)}</b>
+                                {/* The refusal comes first. Somebody who has not
+                                    arrived collects nothing, and that is the only
+                                    thing worth saying about them here. */}
+                                {claimWho.blocked ? (
+                                  <strong className="evt-claim-blocked">
+                                    <i className="fas fa-user-clock"></i> {claimWho.blocked}
+                                  </strong>
+                                ) : claimWho.already ? (
+                                  <strong className="evt-claim-already">
+                                    <i className="fas fa-clock-rotate-left"></i> {claimWho.already}
+                                  </strong>
+                                ) : null}
+                                {claimWho.serving ? (
+                                  <strong className="evt-claim-served is-busy">
+                                    <i className="fas fa-spinner fa-spin"></i> Giving Day {claimWho.serving.split('-')[1]} {claimWho.serving.split('-')[0]}…
+                                  </strong>
+                                ) : claimWho.served && !claimWho.already && (
+                                  <strong className="evt-claim-served">
+                                    <i className="fas fa-circle-check"></i> Day {claimWho.served.split('-')[1]} {claimWho.served.split('-')[0]} given
+                                  </strong>
+                                )}
+                                <em>
+                                  {claimWho.registration.church_name
+                                    ? formatChurchName(claimWho.registration.church_name)
+                                    : claimWho.registration.attendee_mobile || 'Attendee'}
+                                  {' · verified'}
+                                </em>
+                              </div>
+                              {/* Locked until this person's visit is recorded -
+                                  see claimDeskGate. A queue moves faster than
+                                  anybody's memory, and this is the only thing
+                                  standing between "next" and a kit nobody can
+                                  account for. */}
                               <button
                                 type="button"
-                                className="evt-claim-all"
-                                onClick={() => setClaimTicked(
-                                  claimTicked.length === evtMerchItems.length
-                                    ? []
-                                    : evtMerchItems.map((m) => m.name),
-                                )}
+                                className="btn-small btn-secondary"
+                                disabled={!claimDeskGate.ok}
+                                title={claimDeskGate.why}
+                                onClick={() => { if (claimDesk === 'meals') releaseMealDesk(); setClaimWho(null); setClaimTicked([]); }}
                               >
-                                {claimTicked.length === evtMerchItems.length ? 'Clear all' : 'Tick all'}
+                                Next person
                               </button>
-                            ) : (
-                              <em>
-                                <i className="fas fa-lock"></i>
-                                {claimWho?.blocked ? ' not checked in' : ' waiting for a card'}
-                              </em>
-                            )}
-                          </div>
-                          {evtMerchItems.map((m) => {
-                            const on = claimTicked.includes(m.name);
-                            return (
-                              <label key={m.name} className={`evt-claim-item ${on ? 'on' : ''}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={on}
-                                  disabled={!ready}
-                                  onChange={(e) => setClaimTicked((prev) => (e.target.checked
-                                    ? [...prev, m.name]
-                                    : prev.filter((n) => n !== m.name)))}
-                                />
-                                {m.image_url && <img src={m.image_url} alt="" />}
-                                <span>{m.name}</span>
-                              </label>
-                            );
-                          })}
-                          {already && (
-                            <p className="evt-claim-note">
-                              <i className="fas fa-triangle-exclamation"></i>
-                              This kit is already on their record. Pressing Mark kit claimed again
-                              <b> replaces</b> the list above &mdash; untick anything they did not get.
-                            </p>
+                            </>
+                          ) : (
+                            <>
+                              <i className="fas fa-circle-exclamation"></i>
+                              <div>
+                                <b>{claimWho.message || 'That card could not be used'}</b>
+                                {/* Not verified is a different problem from an
+                                    unknown card, and only one of them is fixed at
+                                    this counter. */}
+                                <em>
+                                  {claimWho.result === 'not_verified'
+                                    ? 'Verify their registration first — nothing is owed until the payment is settled.'
+                                    : claimWho.result === 'unknown'
+                                      ? 'Give them a card on the Events RFID screen first.'
+                                      : 'Try the card again.'}
+                                </em>
+                              </div>
+                              <button type="button" className="btn-small btn-secondary" onClick={() => setClaimWho(null)}>
+                                Try again
+                              </button>
+                            </>
                           )}
                         </div>
-                      );
-                    })()}
 
-                    {/* ---- The meal grid ---- */}
-                    {claimDesk === 'meals' && (() => {
-                      const ready = claimWho?.result === 'matched' && !claimWho.blocked;
-                      return (
-                        <div className={`evt-claim-list ${ready ? '' : 'locked'}`}>
-                          <div className="evt-claim-list-head">
-                            <b>Meals</b>
-                            {!ready && (
-                              <em>
-                                <i className="fas fa-lock"></i>
-                                {claimWho?.blocked ? ' not checked in' : ' waiting for a card'}
-                              </em>
-                            )}
-                          </div>
-                          {/* Ticked as they are served - a meal is one thing
-                              and there is nothing to check it against, so
-                              there is no Save to forget to press. */}
-                          {evtEventDayNumbers.map((day) => (
-                            <div className="evt-claim-mealrow" key={day}>
-                              <span className="evt-meal-daylabel">Day {day}</span>
-                              {['lunch', 'dinner'].map((meal) => {
-                                const key = `${meal}-${day}`;
-                                const on = ready && !!claimWho.claims?.[key];
-                                const busy = ready && evtClaimBusy === `${claimWho.registration.id}:${key}`;
-                                return (
-                                  <button
-                                    type="button"
-                                    key={meal}
-                                    className={`evt-meal-chip big ${on ? 'yes' : ''}`}
-                                    disabled={!ready || !!evtClaimBusy}
-                                    onClick={() => toggleDeskMeal(meal, day)}
-                                    title={on ? 'Taken — click to take back' : `Click when ${meal} is served`}
-                                  >
-                                    <i className={`fas ${busy ? 'fa-spinner fa-spin' : on ? 'fa-square-check' : 'fa-square'}`}></i>
-                                    {meal === 'lunch' ? 'Lunch' : 'Dinner'}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })()}
-                  </div>
+                        {/* Why Next person will not move yet. A disabled button
+                            with nothing beside it reads as a broken one. */}
+                        {claimWho?.result === 'matched' && !claimWho.blocked && !claimDeskGate.ok && (
+                          <p className="evt-rfid-hint">
+                            <i className="fas fa-circle-info"></i>
+                            {claimDeskGate.why}
+                          </p>
+                        )}
 
-                  <div className="evt-modal-foot">
-                    <button type="button" className="btn-secondary" onClick={() => setClaimDesk(null)}>Close</button>
-                    {/* The kit is one decision at the end: the person at the
-                        counter is checking a bag against a list, and each
-                        item is provisional until the whole bag is right.
-                        Meals have no such button - each is written as it is
-                        ticked, above. */}
-                    {claimDesk === 'kit' && (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={claimWho?.result !== 'matched' || !!claimWho?.blocked || !!evtClaimBusy
-                          || (evtMerchItems.length > 0 && claimTicked.length === 0)}
-                        onClick={commitKitClaim}
-                      >
-                        <i className="fas fa-box-open"></i>
-                        {claimWho?.already ? ' Update kit claim' : ' Mark kit claimed'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ---- The room desk ----
-                 One room open, and a card tapped puts the person holding it
-                 in that room. Stays open between taps: a family arrives at
-                 the front desk together and closing after each one would make
-                 it unusable.
-
-                 The refusal this desk exists for is the one below in red - a
-                 bed goes to somebody who PAID for accommodation. It is
-                 checked here and again on the server, and it names the person
-                 and what they actually availed, because "not allowed" on its
-                 own is the kind of refusal that gets worked around. */}
-            {/* ---- Card holder, from a tap on the ID Cards tab ----
-                 Read-only on purpose: it answers "whose card is this?" and
-                 nothing else. Changing a card stays behind Change RFID. Each
-                 new tap slides the next person in over the last. */}
-            {idTapView && idsTabScan && !idRfidReg && (() => {
-              const holder = idTapView.reg
-                ? { ...idTapView.reg, ...(eventRegs.find((x) => x.id === idTapView.reg.id) || {}) }
-                : null;
-              return (
-                <div className="evt-modal-overlay" onClick={() => setIdTapView(null)}>
-                  <div className="evt-modal evt-claim-modal evt-tapview" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-                    <div className="evt-modal-head">
-                      <div>
-                        <h3><i className="fas fa-wifi"></i> Card Holder</h3>
-                        <p>{eventRegsModal?.title} · Tap another card to check it</p>
-                      </div>
-                      <button type="button" className="evt-modal-close" onClick={() => setIdTapView(null)}>
-                        <i className="fas fa-times"></i>
-                      </button>
-                    </div>
-                    <div className="evt-modal-body">
-                      <div key={idTapView.seq} className={`evt-tapview-card ${idTapView.busy ? 'busy' : ''}`}>
-                        {holder ? (
-                          <>
-                            <div className="evt-tapview-avatar">{personInitials(holder.attendee_name)}</div>
-                            <span className="evt-tapview-lead">This card is assigned to</span>
-                            <div className="evt-tapview-name"><b className="evt-tapview-last">{splitPersonName(holder.attendee_name).last}</b>{splitPersonName(holder.attendee_name).first ? `, ${splitPersonName(holder.attendee_name).first}` : ''}</div>
-                            {holder.church_name && (
-                              <div className="evt-tapview-church"><i className="fas fa-church"></i> {formatChurchName(holder.church_name)}</div>
-                            )}
-                            <div className="evt-tapview-tags">
-                              <span className={`evt-id-print-tag ${holder.id_printed_at ? 'done' : 'todo'}`}>
-                                <i className={`fas ${holder.id_printed_at ? 'fa-circle-check' : 'fa-print'}`}></i>
-                                {holder.id_printed_at ? ' ID printed' : ' ID not printed'}
-                              </span>
-                              {holder.price_tier && <span className="evt-tapview-tag">{holder.price_tier}</span>}
-                              {idTapView.reg.status && !['registered', 'payment_verified', 'paid_pending_turnover'].includes(idTapView.reg.status) && (
-                                <span className="evt-tapview-tag warn">{String(idTapView.reg.status).replace(/_/g, ' ')}</span>
+                        {/* ---- The line ----
+                            Cards tapped while the counter was still answering the
+                            last one, in the order they were tapped - each a name
+                            the moment it is read, so nobody is lost under the card
+                            behind them - and the last few answered. */}
+                        {claimDesk === 'meals' && mealLine.length > 0 && (() => {
+                          const waiting = mealLine.filter((e) => e.status === 'waiting' || e.status === 'reading');
+                          const answered = mealLine.filter((e) => !MEAL_LINE_BUSY.includes(e.status)).slice(-5).reverse();
+                          const held = mealLine.find((e) => e.status === 'matched');
+                          const nameOf = (e) => (e.name ? formatPersonName(e.name) : `Card ${formatUid(e.uid)}`);
+                          return (
+                            <div className="evt-meal-line">
+                              {waiting.length > 0 && (
+                                <div className="evt-meal-line-group">
+                                  <div className="evt-meal-line-head">
+                                    <b>
+                                      <i className="fas fa-people-line"></i> In line
+                                      <span className="evt-meal-line-count">{waiting.length}</span>
+                                    </b>
+                                    {held && (
+                                      <button type="button" className="evt-chip-btn" onClick={skipMealDesk} title="Move on without recording a meal for them">
+                                        <i className="fas fa-forward"></i> Skip {nameOf(held)}
+                                      </button>
+                                    )}
+                                  </div>
+                                  {held && (
+                                    <p className="evt-meal-line-held">
+                                      <i className="fas fa-hand"></i>
+                                      Waiting for a meal to be ticked for {nameOf(held)} &mdash; the line moves on once it is.
+                                    </p>
+                                  )}
+                                  <ol>
+                                    {waiting.map((e, i) => (
+                                      <li key={e.seq} className={e.status === 'reading' ? 'is-reading' : ''}>
+                                        <span className="evt-meal-line-num">{i + 1}</span>
+                                        <span className={`evt-meal-line-name ${e.name ? '' : 'is-card'}`}>{nameOf(e)}</span>
+                                        {e.status === 'reading' ? (
+                                          <em><i className="fas fa-spinner fa-spin"></i> Reading</em>
+                                        ) : (
+                                          <>
+                                            <em>Waiting</em>
+                                            <button
+                                              type="button"
+                                              className="evt-meal-line-x"
+                                              onClick={() => dropMealTap(e.seq)}
+                                              title="Take this card out of the line"
+                                              aria-label={`Take ${nameOf(e)} out of the line`}
+                                            >
+                                              <i className="fas fa-xmark"></i>
+                                            </button>
+                                          </>
+                                        )}
+                                      </li>
+                                    ))}
+                                  </ol>
+                                </div>
+                              )}
+                              {answered.length > 0 && (
+                                <div className="evt-meal-line-group">
+                                  <div className="evt-meal-line-head">
+                                    <b><i className="fas fa-clock-rotate-left"></i> Just now</b>
+                                  </div>
+                                  <ul>
+                                    {answered.map((e) => {
+                                      const say = mealLineSay(e);
+                                      return (
+                                        <li key={e.seq} className={`is-${say.tone}`}>
+                                          <i className={`fas ${say.icon}`}></i>
+                                          <span className={`evt-meal-line-name ${e.name ? '' : 'is-card'}`}>{nameOf(e)}</span>
+                                          <em>{say.text}</em>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                </div>
                               )}
                             </div>
-                          </>
-                        ) : idTapView.busy ? (
-                          <>
+                          );
+                        })()}
+
+                        {/* Typing a number in, for a card whose reader is not to
+                            hand and for testing before the queue arrives. At the
+                            Meals Counter it joins the line like a tap. */}
+                        {(!claimWho || claimDesk === 'meals') && (
+                          <div className="rfid-manual">
+                            <input
+                              className="form-control"
+                              value={claimManual}
+                              onChange={(e) => setClaimManual(e.target.value)}
+                              placeholder="…or type a card number"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && isPlausibleUid(claimManual)) {
+                                  if (claimDesk === 'meals') enqueueMealTap(claimManual); else lookupClaimCard(claimManual);
+                                  setClaimManual('');
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              disabled={!isPlausibleUid(claimManual) || (claimDesk !== 'meals' && claimLookupBusy)}
+                              onClick={() => {
+                                if (claimDesk === 'meals') enqueueMealTap(claimManual); else lookupClaimCard(claimManual);
+                                setClaimManual('');
+                              }}
+                            >
+                              Look up
+                            </button>
+                          </div>
+                        )}
+
+                        {/* ---- The kit checklist ---- */}
+                        {claimDesk === 'kit' && (() => {
+                          const ready = claimWho?.result === 'matched' && !claimWho.blocked;
+                          const already = ready && claimWho.claims?.['kit-0'];
+                          if (evtMerchItems.length === 0) {
+                            return (
+                              <p className="evt-rfid-hint">
+                                <i className="fas fa-circle-info"></i>
+                                This event has no merch list, so the kit is one thing. Add items under
+                                Events &rarr; Merch if it should be itemised; the button below still
+                                records the kit as handed over.
+                              </p>
+                            );
+                          }
+                          return (
+                            <div className={`evt-claim-list ${ready ? '' : 'locked'}`}>
+                              <div className="evt-claim-list-head">
+                                <b>What was handed over</b>
+                                {ready ? (
+                                  <button
+                                    type="button"
+                                    className="evt-claim-all"
+                                    onClick={() => setClaimTicked(
+                                      claimTicked.length === evtMerchItems.length
+                                        ? []
+                                        : evtMerchItems.map((m) => m.name),
+                                    )}
+                                  >
+                                    {claimTicked.length === evtMerchItems.length ? 'Clear all' : 'Tick all'}
+                                  </button>
+                                ) : (
+                                  <em>
+                                    <i className="fas fa-lock"></i>
+                                    {claimWho?.blocked ? ' not checked in' : ' waiting for a card'}
+                                  </em>
+                                )}
+                              </div>
+                              {evtMerchItems.map((m) => {
+                                const on = claimTicked.includes(m.name);
+                                return (
+                                  <label key={m.name} className={`evt-claim-item ${on ? 'on' : ''}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={on}
+                                      disabled={!ready}
+                                      onChange={(e) => setClaimTicked((prev) => (e.target.checked
+                                        ? [...prev, m.name]
+                                        : prev.filter((n) => n !== m.name)))}
+                                    />
+                                    {m.image_url && <img src={m.image_url} alt="" />}
+                                    <span>{m.name}</span>
+                                  </label>
+                                );
+                              })}
+                              {already && (
+                                <p className="evt-claim-note">
+                                  <i className="fas fa-triangle-exclamation"></i>
+                                  This kit is already on their record. Pressing Mark kit claimed again
+                                  <b> replaces</b> the list above &mdash; untick anything they did not get.
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {/* ---- The meal grid ---- */}
+                        {claimDesk === 'meals' && (() => {
+                          const ready = claimWho?.result === 'matched' && !claimWho.blocked;
+                          return (
+                            <div className={`evt-claim-list ${ready ? '' : 'locked'}`}>
+                              <div className="evt-claim-list-head">
+                                <b>Meals</b>
+                                {!ready && (
+                                  <em>
+                                    <i className="fas fa-lock"></i>
+                                    {claimWho?.blocked ? ' not checked in' : ' waiting for a card'}
+                                  </em>
+                                )}
+                              </div>
+                              {/* Ticked as they are served - a meal is one thing
+                                  and there is nothing to check it against, so
+                                  there is no Save to forget to press. */}
+                              {evtEventDayNumbers.map((day) => (
+                                <div className="evt-claim-mealrow" key={day}>
+                                  <span className="evt-meal-daylabel">Day {day}</span>
+                                  {['lunch', 'dinner'].map((meal) => {
+                                    const key = `${meal}-${day}`;
+                                    const on = ready && !!claimWho.claims?.[key];
+                                    const busy = ready && evtClaimBusy === `${claimWho.registration.id}:${key}`;
+                                    return (
+                                      <button
+                                        type="button"
+                                        key={meal}
+                                        className={`evt-meal-chip big ${on ? 'yes' : ''}`}
+                                        disabled={!ready || !!evtClaimBusy}
+                                        onClick={() => toggleDeskMeal(meal, day)}
+                                        title={on ? 'Taken — click to take back' : `Click when ${meal} is served`}
+                                      >
+                                        <i className={`fas ${busy ? 'fa-spinner fa-spin' : on ? 'fa-square-check' : 'fa-square'}`}></i>
+                                        {meal === 'lunch' ? 'Lunch' : 'Dinner'}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
+                      </div>
+
+                      <div className="evt-modal-foot">
+                        <button type="button" className="btn-secondary" onClick={closeDesk}>Close</button>
+                        {/* The kit is one decision at the end: the person at the
+                            counter is checking a bag against a list, and each
+                            item is provisional until the whole bag is right.
+                            Meals have no such button - each is written as it is
+                            ticked, above. */}
+                        {claimDesk === 'kit' && (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            disabled={claimWho?.result !== 'matched' || !!claimWho?.blocked || !!evtClaimBusy
+                              || (evtMerchItems.length > 0 && claimTicked.length === 0)}
+                            onClick={commitKitClaim}
+                          >
+                            <i className="fas fa-box-open"></i>
+                            {claimWho?.already ? ' Update kit claim' : ' Mark kit claimed'}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* ---- Give card ---- */}
+                  {deskMode === 'give' && (
+                    <>
+                      <div className="evt-modal-body">
+                        {!deskGive ? (
+                          <div className="evt-late-scan">
+                            <div className="evt-late-scan-ring"><i className="fas fa-wifi"></i></div>
+                            <h4>Tap the card to give</h4>
+                            <p>Then find the attendee it goes to. Nobody is checked in here - the door does that when they tap.</p>
+                          </div>
+                        ) : deskGive.busy ? (
+                          <div className="evt-tapview-card busy">
                             <div className="evt-tapview-avatar none"><i className="fas fa-spinner fa-spin"></i></div>
                             <span className="evt-tapview-lead">Reading the card&hellip;</span>
-                          </>
-                        ) : (
-                          <>
-                            <div className="evt-tapview-avatar none"><i className={`fas ${idTapView.returned ? 'fa-rotate-left' : 'fa-id-card'}`}></i></div>
-                            <span className="evt-tapview-lead">{idTapView.message ? 'Could not read this card' : idTapView.returned ? 'Returned - free to use again' : 'Not assigned'}</span>
-                            <div className="evt-tapview-name muted">
-                              {idTapView.message || (idTapView.returned
-                                ? `Returned by ${formatPersonName(idTapView.returned.name) || 'another attendee'}. Give it to somebody else with Assign RFID.`
-                                : 'No attendee holds this card at this event.')}
+                            <div className="evt-late-scan-uid"><span>UID</span><code>{formatUid(deskGive.uid)}</code></div>
+                          </div>
+                        ) : deskGive.message ? (
+                          <div className="evt-tapview-card">
+                            <div className="evt-tapview-avatar none"><i className="fas fa-id-card"></i></div>
+                            <span className="evt-tapview-lead">Could not read this card</span>
+                            <div className="evt-tapview-name muted">{deskGive.message}</div>
+                            <div className="evt-late-scan-uid"><span>UID</span><code>{formatUid(deskGive.uid)}</code></div>
+                          </div>
+                        ) : deskGive.holder ? (
+                          <div key={deskGive.seq} className="evt-tapview-card">
+                            <div className={`evt-tapview-avatar ${deskGive.done ? 'ok' : ''}`}>
+                              {deskGive.done ? <i className="fas fa-check"></i> : personInitials(deskGive.holder.attendee_name)}
                             </div>
-                          </>
-                        )}
-                        <div className="evt-late-scan-uid">
-                          <span>UID</span>
-                          <code>{formatUid(idTapView.uid)}</code>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* ---- Return RFID desk ----
-                 Same calm screen as Late Registration. A tap only shows whose
-                 card it is; the button is what takes it back. The next tap
-                 slides the next person in. */}
-            {returnDeskOpen && eventRegsModal && (
-              <div className="evt-modal-overlay" onClick={() => !returnBusy && setReturnDeskOpen(false)}>
-                <div className="evt-modal evt-claim-modal evt-tapview" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-                  <div className="evt-modal-head">
-                    <div>
-                      <h3><i className="fas fa-rotate-left"></i> Return RFID</h3>
-                      <p>{eventRegsModal.title}</p>
-                    </div>
-                    <button type="button" className="evt-modal-close" onClick={() => setReturnDeskOpen(false)} disabled={returnBusy}>
-                      <i className="fas fa-times"></i>
-                    </button>
-                  </div>
-                  <div className="evt-modal-body">
-                    {!returnScan ? (
-                      <div className="evt-late-scan">
-                        <div className="evt-late-scan-ring"><i className="fas fa-wifi"></i></div>
-                        <h4>Tap the card being returned</h4>
-                        <p>The attendee holding it will show here.</p>
-                      </div>
-                    ) : (
-                      <div key={returnScan.seq} className={`evt-tapview-card ${returnScan.busy ? 'busy' : ''}`}>
-                        {returnScan.reg ? (
-                          <>
-                            <div className={`evt-tapview-avatar ${returnScanDone ? 'ok' : ''}`}>
-                              {returnScanDone ? <i className="fas fa-check"></i> : personInitials(returnScan.reg.attendee_name)}
+                            <span className="evt-tapview-lead">{deskGive.done ? 'Card given to' : 'This card is already'}</span>
+                            <div className="evt-tapview-name">
+                              <b className="evt-tapview-last">{splitPersonName(deskGive.holder.attendee_name).last}</b>
+                              {splitPersonName(deskGive.holder.attendee_name).first ? `, ${splitPersonName(deskGive.holder.attendee_name).first}` : ''}
+                              {deskGive.done ? '' : '’s'}
                             </div>
-                            <span className="evt-tapview-lead">{returnScanDone ? 'Returned by' : 'This card is assigned to'}</span>
-                            <div className="evt-tapview-name"><b className="evt-tapview-last">{splitPersonName(returnScan.reg.attendee_name).last}</b>{splitPersonName(returnScan.reg.attendee_name).first ? `, ${splitPersonName(returnScan.reg.attendee_name).first}` : ''}</div>
-                            {returnScan.reg.church_name && (
-                              <div className="evt-tapview-church"><i className="fas fa-church"></i> {formatChurchName(returnScan.reg.church_name)}</div>
+                            {deskGive.holder.church_name && (
+                              <div className="evt-tapview-church"><i className="fas fa-church"></i> {formatChurchName(deskGive.holder.church_name)}</div>
                             )}
-                            <div className={`evt-late-scan-uid ${returnScanDone ? 'ok' : ''}`}>
-                              <span>UID</span>
-                              <code>{formatUid(returnScan.uid)}</code>
-                            </div>
-                            {returnScanDone ? (
+                            <div className={`evt-late-scan-uid ${deskGive.done ? 'ok' : ''}`}><span>UID</span><code>{formatUid(deskGive.uid)}</code></div>
+                            {deskGive.done ? (
                               <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
-                                <i className="fas fa-circle-check"></i> {returnScan.already ? 'Already returned earlier.' : 'Marked as returned.'} Tap the next card.
-                              </p>
-                            ) : returnBusy ? (
-                              <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
-                                <i className="fas fa-spinner fa-spin"></i> Marking as returned&hellip;
+                                <i className="fas fa-circle-check"></i> Saved as theirs at this event. Tap the next card.
                               </p>
                             ) : (
-                              <button
-                                type="button"
-                                className="btn-primary evt-ret-mark"
-                                disabled={returnBusy || returnScan.busy}
-                                onClick={() => markCardReturned(returnScan.reg)}
-                              >
-                                <i className={`fas ${returnBusy ? 'fa-spinner fa-spin' : 'fa-rotate-left'}`}></i> Mark as Returned
-                              </button>
+                              <>
+                                <p className="evt-rfid-hint" style={{ marginTop: 8 }}>
+                                  <i className="fas fa-circle-info"></i>
+                                  One card is one person at an event. Tap a different card - or take this one back first if it is being handed on.
+                                </p>
+                                <button
+                                  type="button"
+                                  className="btn-secondary evt-ret-mark"
+                                  disabled={deskBackBusy}
+                                  onClick={() => takeBackDeskCard(deskGive.holder, deskGive.uid, readGiveCard)}
+                                >
+                                  <i className={`fas ${deskBackBusy ? 'fa-spinner fa-spin' : 'fa-rotate-left'}`}></i> Take it back
+                                </button>
+                              </>
                             )}
-                          </>
-                        ) : returnScan.busy ? (
-                          <>
-                            <div className="evt-tapview-avatar none"><i className="fas fa-spinner fa-spin"></i></div>
-                            <span className="evt-tapview-lead">Reading the card&hellip;</span>
-                          </>
+                          </div>
                         ) : (
                           <>
-                            <div className={`evt-tapview-avatar ${returnScan.returned ? 'ok' : 'none'}`}><i className={`fas ${returnScan.returned ? 'fa-check' : 'fa-id-card'}`}></i></div>
-                            <span className="evt-tapview-lead">{returnScan.message ? 'Could not read this card' : returnScan.returned ? 'Already returned by' : 'Not assigned'}</span>
-                            <div className={`evt-tapview-name ${returnScan.returned ? '' : 'muted'}`}>
-                              {returnScan.message || (returnScan.returned
-                                ? formatPersonName(returnScan.returned.name) || 'another attendee'
-                                : 'Nobody holds this card at this event - nothing to return.')}
-                            </div>
-                            {returnScan.returned && !returnScan.message && (
-                              <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
-                                <i className="fas fa-circle-check"></i> It is free to give to somebody else. Tap the next card.
+                            {deskGive.returned && (
+                              <p className="evt-late-scan-good">
+                                <i className="fas fa-circle-check"></i>
+                                Returned{deskGive.returned.name ? ` by ${formatPersonName(deskGive.returned.name)}` : ''} - free to give again.
                               </p>
                             )}
-                            <div className="evt-late-scan-uid"><span>UID</span><code>{formatUid(returnScan.uid)}</code></div>
+                            {renderGiveSearch({
+                              uid: deskGive.uid,
+                              query: deskGiveQuery,
+                              onQuery: (v) => { setDeskGiveQuery(v); if (deskGive.error) setDeskGive((prev) => (prev ? { ...prev, error: '' } : prev)); },
+                              onCardTyped: readGiveCard,
+                              onPick: giveDeskCard,
+                              busyId: deskGiveBusy,
+                              error: deskGive.error,
+                              verifiedOnly: false,
+                              note: 'It is saved as theirs at this event. They are checked in when they tap at the door.',
+                              actionLabel: 'Give card',
+                            })}
                           </>
                         )}
+                        {renderDeskCardInput(readGiveCard, !!deskGiveBusy)}
+                        <details className="evt-late-scan-more">
+                          <summary><i className="fas fa-sliders"></i> Reader not working? Check the reader</summary>
+                          {renderRfidStatus()}
+                        </details>
                       </div>
-                    )}
-                    {rfidError && (
-                      <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i>{rfidError}</p>
-                    )}
-                    <details className="evt-late-scan-more">
-                      <summary><i className="fas fa-sliders"></i> Reader not working? Check the reader</summary>
-                      {renderRfidStatus()}
-                    </details>
-                  </div>
+                      <div className="evt-modal-foot">
+                        <button type="button" className="btn-secondary" onClick={closeDesk} disabled={!!deskGiveBusy}>Done</button>
+                      </div>
+                    </>
+                  )}
+
+                  {/* ---- Returns: a tap is the return ---- */}
+                  {deskMode === 'returns' && (
+                    <>
+                      <div className="evt-modal-body">
+                        {!returnScan ? (
+                          <div className="evt-late-scan">
+                            <div className="evt-late-scan-ring"><i className="fas fa-wifi"></i></div>
+                            <h4>Tap the card being returned</h4>
+                            <p>The attendee holding it will show here.</p>
+                          </div>
+                        ) : (
+                          <div key={returnScan.seq} className={`evt-tapview-card ${returnScan.busy ? 'busy' : ''}`}>
+                            {returnScan.reg ? (
+                              <>
+                                <div className={`evt-tapview-avatar ${returnScanDone ? 'ok' : ''}`}>
+                                  {returnScanDone ? <i className="fas fa-check"></i> : personInitials(returnScan.reg.attendee_name)}
+                                </div>
+                                <span className="evt-tapview-lead">{returnScanDone ? 'Returned by' : 'This card is assigned to'}</span>
+                                <div className="evt-tapview-name"><b className="evt-tapview-last">{splitPersonName(returnScan.reg.attendee_name).last}</b>{splitPersonName(returnScan.reg.attendee_name).first ? `, ${splitPersonName(returnScan.reg.attendee_name).first}` : ''}</div>
+                                {returnScan.reg.church_name && (
+                                  <div className="evt-tapview-church"><i className="fas fa-church"></i> {formatChurchName(returnScan.reg.church_name)}</div>
+                                )}
+                                <div className={`evt-late-scan-uid ${returnScanDone ? 'ok' : ''}`}>
+                                  <span>UID</span>
+                                  <code>{formatUid(returnScan.uid)}</code>
+                                </div>
+                                {returnScanDone ? (
+                                  <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
+                                    <i className="fas fa-circle-check"></i> {returnScan.already ? 'Already returned earlier.' : 'Marked as returned.'} Tap the next card.
+                                  </p>
+                                ) : returnBusy ? (
+                                  <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
+                                    <i className="fas fa-spinner fa-spin"></i> Marking as returned&hellip;
+                                  </p>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn-primary evt-ret-mark"
+                                    disabled={returnBusy || returnScan.busy}
+                                    onClick={() => markCardReturned(returnScan.reg)}
+                                  >
+                                    <i className={`fas ${returnBusy ? 'fa-spinner fa-spin' : 'fa-rotate-left'}`}></i> Mark as Returned
+                                  </button>
+                                )}
+                              </>
+                            ) : returnScan.busy ? (
+                              <>
+                                <div className="evt-tapview-avatar none"><i className="fas fa-spinner fa-spin"></i></div>
+                                <span className="evt-tapview-lead">Reading the card&hellip;</span>
+                              </>
+                            ) : (
+                              <>
+                                <div className={`evt-tapview-avatar ${returnScan.returned ? 'ok' : 'none'}`}><i className={`fas ${returnScan.returned ? 'fa-check' : 'fa-id-card'}`}></i></div>
+                                <span className="evt-tapview-lead">{returnScan.message ? 'Could not read this card' : returnScan.returned ? 'Already returned by' : 'Not assigned'}</span>
+                                <div className={`evt-tapview-name ${returnScan.returned ? '' : 'muted'}`}>
+                                  {returnScan.message || (returnScan.returned
+                                    ? formatPersonName(returnScan.returned.name) || 'another attendee'
+                                    : 'Nobody holds this card at this event - nothing to return.')}
+                                </div>
+                                {returnScan.returned && !returnScan.message && (
+                                  <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
+                                    <i className="fas fa-circle-check"></i> It is free to give to somebody else. Tap the next card.
+                                  </p>
+                                )}
+                                <div className="evt-late-scan-uid"><span>UID</span><code>{formatUid(returnScan.uid)}</code></div>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        {rfidError && (
+                          <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i>{rfidError}</p>
+                        )}
+                        <details className="evt-late-scan-more">
+                          <summary><i className="fas fa-sliders"></i> Reader not working? Check the reader</summary>
+                          {renderRfidStatus()}
+                        </details>
+                      </div>
+                      <div className="evt-modal-foot">
+                        <button type="button" className="btn-secondary" onClick={closeDesk} disabled={returnBusy}>Done</button>
+                      </div>
+                    </>
+                  )}
+
+                  {/* ---- Look up: whose card, and what they have had ---- */}
+                  {deskMode === 'lookup' && (
+                    <>
+                      <div className="evt-modal-body">
+                        {!deskLookup ? (
+                          <div className="evt-late-scan">
+                            <div className="evt-late-scan-ring"><i className="fas fa-wifi"></i></div>
+                            <h4>Tap a card to look it up</h4>
+                            <p>Whose it is at this event, and what they have had. Nothing is changed.</p>
+                          </div>
+                        ) : !deskLookupReg ? (
+                          <div key={deskLookup.seq} className={`evt-tapview-card ${deskLookup.busy ? 'busy' : ''}`}>
+                            {deskLookup.busy ? (
+                              <>
+                                <div className="evt-tapview-avatar none"><i className="fas fa-spinner fa-spin"></i></div>
+                                <span className="evt-tapview-lead">Reading the card&hellip;</span>
+                              </>
+                            ) : (
+                              <>
+                                <div className={`evt-tapview-avatar ${deskLookup.data?.returned ? 'ok' : 'none'}`}>
+                                  <i className={`fas ${deskLookup.data?.returned ? 'fa-check' : 'fa-id-card'}`}></i>
+                                </div>
+                                <span className="evt-tapview-lead">
+                                  {deskLookup.message ? 'Could not read this card' : deskLookup.data?.returned ? 'Returned by' : 'Not assigned'}
+                                </span>
+                                <div className={`evt-tapview-name ${deskLookup.data?.returned && !deskLookup.message ? '' : 'muted'}`}>
+                                  {deskLookup.message || (deskLookup.data?.returned
+                                    ? formatPersonName(deskLookup.data.returned.name) || 'another attendee'
+                                    : 'Nobody holds this card at this event.')}
+                                </div>
+                                {!deskLookup.message && (
+                                  <p className="evt-late-scan-good" style={{ marginTop: 8 }}>
+                                    <i className="fas fa-circle-check"></i> It is free to give.
+                                    <button type="button" className="evt-chip-btn" style={{ marginLeft: 8 }} onClick={() => { const uid = deskLookup.uid; openDesk('give'); readGiveCard(uid); }}>
+                                      <i className="fas fa-link"></i> Give it
+                                    </button>
+                                  </p>
+                                )}
+                              </>
+                            )}
+                            <div className="evt-late-scan-uid"><span>UID</span><code>{formatUid(deskLookup.uid)}</code></div>
+                          </div>
+                        ) : (() => {
+                          const d = deskLookup.data || {};
+                          const name = splitPersonName(deskLookupReg.attendee_name);
+                          const claims = Array.isArray(d.claims) ? d.claims : [];
+                          const kit = claims.find((c) => c.kind === 'kit');
+                          const attended = new Map((Array.isArray(d.days) ? d.days : []).map((x) => [Number(x.day_number), x.attended_at]));
+                          const mealOf = (kind, n) => claims.find((c) => c.kind === kind && Number(c.day_number) === n);
+                          const days = evtEventDays.length > 0 ? evtEventDays : [{ number: 1, label: 'Day 1', started: true }];
+                          const verified = d.result === 'matched';
+                          return (
+                            <div key={deskLookup.seq} className={`evt-tapview-card ${deskLookup.busy ? 'busy' : ''}`}>
+                              <div className="evt-tapview-avatar">{personInitials(deskLookupReg.attendee_name)}</div>
+                              <span className="evt-tapview-lead">This card is assigned to</span>
+                              <div className="evt-tapview-name"><b className="evt-tapview-last">{name.last}</b>{name.first ? `, ${name.first}` : ''}</div>
+                              {deskLookupReg.church_name && (
+                                <div className="evt-tapview-church"><i className="fas fa-church"></i> {formatChurchName(deskLookupReg.church_name)}</div>
+                              )}
+                              <div className="evt-tapview-tags">
+                                {deskLookupReg.price_tier && <span className="evt-tapview-tag">{deskLookupReg.price_tier}</span>}
+                                <span className={`evt-tapview-tag ${deskLookupReg.id_printed_at ? 'ok' : ''}`}>
+                                  <i className={`fas ${deskLookupReg.id_printed_at ? 'fa-print' : 'fa-hourglass-half'}`}></i>
+                                  {deskLookupReg.id_printed_at ? ' ID printed' : ' ID not printed'}
+                                </span>
+                                {!verified && <span className="evt-tapview-tag warn"><i className="fas fa-triangle-exclamation"></i> Not verified</span>}
+                              </div>
+                              <div className="evt-late-scan-uid"><span>UID</span><code>{formatUid(deskLookup.uid)}</code></div>
+                              {verified ? (
+                                <div className="evt-desk-sofar">
+                                  <span className="evt-desk-sofar-head">This event so far</span>
+                                  <ul>
+                                    {days.map((day) => {
+                                      const at = attended.get(day.number);
+                                      return (
+                                        <li key={day.number} className={at ? 'yes' : ''}>
+                                          <i className={`fas ${at ? 'fa-circle-check' : 'fa-circle'}`} aria-hidden="true"></i>
+                                          <span className="evt-desk-sofar-what">
+                                            <b>{day.label}</b>
+                                            <small>{at ? `In · ${formatStampLine(at)}` : day.started ? 'Not checked in' : 'Not yet'}</small>
+                                          </span>
+                                          <span className="evt-desk-sofar-meals">
+                                            {['lunch', 'dinner'].map((m) => {
+                                              const got = mealOf(m, day.number);
+                                              return (
+                                                <span key={m} className={`evt-desk-meal ${got ? 'on' : ''}`} title={got ? `${m} · ${formatStampLine(got.claimed_at)}` : `${m} not taken`}>
+                                                  <i className={`fas ${m === 'lunch' ? 'fa-sun' : 'fa-moon'}`}></i> {m === 'lunch' ? 'Lunch' : 'Dinner'}
+                                                </span>
+                                              );
+                                            })}
+                                          </span>
+                                        </li>
+                                      );
+                                    })}
+                                    <li className={kit ? 'yes' : ''}>
+                                      <i className={`fas ${kit ? 'fa-circle-check' : 'fa-box-open'}`} aria-hidden="true"></i>
+                                      <span className="evt-desk-sofar-what">
+                                        <b>Kit</b>
+                                        <small>
+                                          {kit
+                                            ? `Claimed · ${formatStampLine(kit.claimed_at)}${Array.isArray(kit.items) && kit.items.length ? ` · ${kit.items.join(', ')}` : ''}`
+                                            : 'Not claimed yet'}
+                                        </small>
+                                      </span>
+                                    </li>
+                                  </ul>
+                                </div>
+                              ) : (
+                                <p className="evt-rfid-hint bad" style={{ marginTop: 8 }}>
+                                  <i className="fas fa-triangle-exclamation"></i>
+                                  {d.message || 'Not verified yet - the door and the counters will not serve them until they are.'}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        {renderDeskCardInput(lookupDeskCard, false)}
+                        <details className="evt-late-scan-more">
+                          <summary><i className="fas fa-sliders"></i> Reader not working? Check the reader</summary>
+                          {renderRfidStatus()}
+                        </details>
+                      </div>
+                      <div className="evt-modal-foot">
+                        {deskLookupReg && !deskLookup?.busy && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ marginRight: 'auto' }}
+                            disabled={deskBackBusy}
+                            onClick={() => takeBackDeskCard(deskLookupReg, deskLookup.uid)}
+                          >
+                            <i className={`fas ${deskBackBusy ? 'fa-spinner fa-spin' : 'fa-rotate-left'}`}></i> Take card back
+                          </button>
+                        )}
+                        <button type="button" className="btn-secondary" onClick={closeDesk}>Done</button>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             )}
+
+
 
             {/* ---- Assign RFID, from the ID Cards tab ----
                  One person, one tap. The card is linked to this registration
@@ -27253,687 +28046,6 @@ ${row('Change', rc.change, 'change')}
               </div>
             )}
 
-            {/* ---- Scan Attendee ----
-                 Tap or search the attendee, see who they came with, pick a
-                 room that fits them. */}
-            {accScanOpen && (
-              <div className="evt-modal-overlay" onClick={() => !accScanBusy && setAccScanOpen(false)}>
-                <div className="evt-modal evt-claim-modal acc-scan-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-                  <div className="evt-modal-head">
-                    <div>
-                      <h3><i className="fas fa-id-card"></i> Scan Attendee</h3>
-                      <p>{eventRegsModal?.title} · Accommodation</p>
-                    </div>
-                    <button type="button" className="evt-modal-close" onClick={() => setAccScanOpen(false)} disabled={accScanBusy}>
-                      <i className="fas fa-times"></i>
-                    </button>
-                  </div>
-
-                  <div className="evt-modal-body">
-                    {/* ---- Find them ---- */}
-                    {!accScanReg ? (
-                      <>
-                        {renderRfidStatus()}
-                        {rfidError && (
-                          <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i> {rfidError}</p>
-                        )}
-                        <div className={`evt-claim-who ${accScanMsg?.tone === 'bad' ? 'bad' : ''}`}>
-                          <i className={`fas ${accScanBusy ? 'fa-spinner fa-spin' : 'fa-id-card'}`}></i>
-                          <div>
-                            <b>{accScanBusy ? 'Reading the card…' : 'Tap the attendee’s ID card'}</b>
-                            <em>{accScanMsg?.text || 'Or search their name below if the card is not on hand.'}</em>
-                          </div>
-                        </div>
-                        <div className="acc-scan-search">
-                          <i className="fas fa-magnifying-glass"></i>
-                          <input
-                            className="form-control"
-                            value={accScanSearch}
-                            onChange={(e) => setAccScanSearch(e.target.value)}
-                            placeholder="Search attendee name or church"
-                            autoComplete="off"
-                            aria-label="Search attendee"
-                          />
-                        </div>
-                        {accScanSearch.trim().length >= 2 && (
-                          accScanSearchHits.length === 0 ? (
-                            <p className="evt-rfid-hint"><i className="fas fa-circle-info"></i> No one matches &ldquo;{accScanSearch.trim()}&rdquo;.</p>
-                          ) : (
-                            <ul className="acc-scan-hits">
-                              {accScanSearchHits.map((r) => {
-                                const room = accRoomOf(r.id);
-                                return (
-                                  <li key={r.id}>
-                                    <button type="button" onClick={() => pickAccScanReg(r.id)}>
-                                      <span className="acc-scan-hit-name">
-                                        <b>{formatPersonName(r.attendee_name)}</b>
-                                        <em>{formatChurchName(r.church_name) || 'No church recorded'}</em>
-                                      </span>
-                                      <span className="acc-scan-hit-tags">
-                                        <span className={`acc-scan-type ${r.group_ref ? 'bulk' : 'solo'}`}>{r.group_ref ? 'Bulk' : 'Individual'}</span>
-                                        {room && <span className="acc-num-chip">{room.room_number}</span>}
-                                      </span>
-                                    </button>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        {/* ---- Who they are ---- */}
-                        <div className="acc-scan-person">
-                          <div className="rfid-avatar">{personInitials(accScanReg.attendee_name)}</div>
-                          <div className="acc-scan-person-main">
-                            <b>{formatPersonName(accScanReg.attendee_name)}</b>
-                            <em>{formatChurchName(accScanReg.church_name) || 'No church recorded'}</em>
-                            <span className="acc-scan-person-tags">
-                              <span className={`acc-scan-type ${accScanIsBulk ? 'bulk' : 'solo'}`}>
-                                <i className={`fas ${accScanIsBulk ? 'fa-users' : 'fa-user'}`}></i>
-                                {accScanIsBulk ? ` Bulk · ${accScanMembers.length} people` : ' Individual'}
-                              </span>
-                              {accBookedAt && (
-                                <span className="acc-scan-booked">
-                                  <i className="far fa-clock"></i> Booked {new Date(accBookedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })}
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                          <button type="button" className="btn-small btn-secondary" onClick={() => pickAccScanReg('')} disabled={accScanBusy}>
-                            <i className="fas fa-arrow-left"></i> Scan another
-                          </button>
-                        </div>
-
-                        {/* ---- The booking: the group, or the one person ---- */}
-                        <div className="evt-claim-list">
-                          <div className="evt-claim-list-head">
-                            <b>{accScanIsBulk ? 'Group' : 'Attendee'}</b>
-                            {accScanIsBulk && accScanRepName && (
-                              <em>Representative: <b>{formatPersonName(accScanRepName)}</b></em>
-                            )}
-                          </div>
-                          <ul className="acc-scan-members">
-                            {accScanMembers.map((m) => {
-                              const picked = m.eligible && !accScanSkip.has(m.reg.id);
-                              return (
-                                <li key={m.reg.id} className={`${m.reg.id === accScanReg.id ? 'scanned' : ''} ${m.eligible ? '' : 'muted'}`}>
-                                  <input
-                                    type="checkbox"
-                                    checked={picked}
-                                    disabled={!m.eligible || accScanBusy}
-                                    onChange={() => setAccScanSkip((prev) => {
-                                      const next = new Set(prev);
-                                      if (next.has(m.reg.id)) next.delete(m.reg.id); else next.add(m.reg.id);
-                                      return next;
-                                    })}
-                                    aria-label={`Give ${formatPersonName(m.reg.attendee_name)} a room`}
-                                  />
-                                  <span className="acc-scan-member-name">
-                                    <b>{formatPersonName(m.reg.attendee_name)}</b>
-                                    <em>
-                                      {[m.rep ? 'Representative' : null, m.reg.id === accScanReg.id ? 'Scanned' : null, m.reg.price_tier || null]
-                                        .filter(Boolean).join(' · ') || ' '}
-                                    </em>
-                                  </span>
-                                  <span className="acc-scan-member-state">
-                                    {m.room ? (
-                                      <span className="acc-num-chip" title={`${m.room.room_type} ${m.room.room_number}`}>{m.room.room_number}</span>
-                                    ) : !m.entitled.ok ? (
-                                      <span className="acc-scan-flag bad">No accommodation</span>
-                                    ) : !m.paid ? (
-                                      <span className="acc-scan-flag warn">Not paid yet</span>
-                                    ) : (
-                                      <span className="acc-scan-flag">Needs a room</span>
-                                    )}
-                                  </span>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-
-                        {accScanDone.length > 0 && (
-                          <ul className="acc-scan-done">
-                            {accScanDone.map((d, i) => (
-                              <li key={i} className={d.ok ? 'ok' : 'bad'}>
-                                <i className={`fas ${d.ok ? 'fa-circle-check' : 'fa-circle-exclamation'}`}></i> {d.message}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        {accScanMsg && <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i> {accScanMsg.text}</p>}
-
-                        {/* ---- Where to put them ---- */}
-                        {accScanTargets.length === 0 ? (
-                          accScanDone.length === 0 && (
-                            <p className="evt-rfid-hint">
-                              <i className="fas fa-circle-info"></i>
-                              {accScanMembers.every((m) => m.room)
-                                ? ' Everyone on this booking already has a room.'
-                                : ' Nobody here can be given a room yet — they need accommodation availed and their payment settled.'}
-                            </p>
-                          )
-                        ) : (
-                          <div className="acc-scan-rooms">
-                            <div className="evt-claim-list-head">
-                              <b>Suggested rooms</b>
-                              <em>for {accScanTargets.length} {accScanTargets.length === 1 ? 'person' : 'people'}</em>
-                            </div>
-                            {accScanSuggestions.length === 0 ? (
-                              <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i> Every room is full.</p>
-                            ) : (
-                              <div className="acc-scan-room-grid">
-                                {accScanSuggestions.slice(0, 8).map((x) => (
-                                  <button
-                                    type="button"
-                                    key={x.room.id}
-                                    className={`acc-scan-room ${accScanRoomId === x.room.id ? 'on' : ''}`}
-                                    onClick={() => setAccScanRoomId(accScanRoomId === x.room.id ? '' : x.room.id)}
-                                  >
-                                    <span className="acc-scan-room-top">
-                                      <b className="acc-num-chip">{x.room.room_number}</b>
-                                      <em>{x.used} / {x.room.pax} pax</em>
-                                    </span>
-                                    <span className="acc-scan-room-type">{x.room.room_type}</span>
-                                    <span className="acc-scan-room-tags">
-                                      {x.room.occupancy && <span className={`acc-occ-chip ${x.room.occupancy}`}>{occupancyLabel(x.room.occupancy)}</span>}
-                                      {x.together && <span className="acc-scan-flag ok">Group is here</span>}
-                                      {x.held > 0 && (
-                                        <span className="acc-scan-flag warn" title={reservedLabel(x.room)}>
-                                          <i className="fas fa-lock"></i> {x.held} reserved{x.room.reserved_for ? ` · ${x.room.reserved_for}` : ''}
-                                        </span>
-                                      )}
-                                      {x.fits
-                                        ? (accScanTargets.length > 1 && <span className="acc-scan-flag ok">Fits all {accScanTargets.length}</span>)
-                                        : x.free > 0 && <span className="acc-scan-flag warn">Only {x.free} free</span>}
-                                    </span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                            {accScanSuggestions.length > 8 && (
-                              <select
-                                className="form-control acc-scan-other"
-                                value={accScanSuggestions.slice(0, 8).some((x) => x.room.id === accScanRoomId) ? '' : accScanRoomId}
-                                onChange={(e) => setAccScanRoomId(e.target.value)}
-                                aria-label="Choose another room"
-                              >
-                                <option value="">Another room with space…</option>
-                                {accScanSuggestions.slice(8).map((x) => (
-                                  <option key={x.room.id} value={x.room.id}>
-                                    {x.room.room_number} — {x.room.room_type} ({x.used}/{x.room.pax})
-                                    {x.room.occupancy ? ` · ${occupancyLabel(x.room.occupancy)}` : ''}
-                                    {x.held > 0 ? ` · ${x.held} reserved` : ''}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-
-                            {/* ---- Who the chosen room is for ---- */}
-                            {accScanRoom && (
-                              <div className="acc-scan-occ">
-                                <span>Room {accScanRoom.room_number} is for:</span>
-                                <div className="acc-scan-occ-opts">
-                                  {ROOM_OCCUPANCY.map((o) => (
-                                    <button
-                                      type="button"
-                                      key={o.value}
-                                      className={`acc-occ-btn ${o.value} ${accScanRoom.occupancy === o.value ? 'on' : ''}`}
-                                      disabled={accOccBusy === accScanRoom.id}
-                                      onClick={() => setRoomOccupancy(accScanRoom, o.value)}
-                                    >
-                                      <i className={`fas ${o.icon}`}></i> {o.label}
-                                    </button>
-                                  ))}
-                                </div>
-                                {accScanRoomFree < accScanTargets.length && (
-                                  <p className="evt-rfid-hint bad">
-                                    <i className="fas fa-triangle-exclamation"></i> Only {accScanRoomFree} free in {accScanRoom.room_number} &mdash; the first {accScanRoomFree} ticked will go in, then it stops. Untick some, or pick a bigger room.
-                                  </p>
-                                )}
-                              </div>
-                            )}
-
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  <div className="evt-modal-foot">
-                    <button type="button" className="btn-secondary" onClick={() => setAccScanOpen(false)} disabled={accScanBusy}>Close</button>
-                    {accScanReg && accScanTargets.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={!accScanRoom || accScanBusy}
-                        onClick={() => assignAccScan(accScanTargets, accScanRoom)}
-                      >
-                        <i className={`fas ${accScanBusy ? 'fa-spinner fa-spin' : 'fa-bed'}`}></i>
-                        {accScanRoom
-                          ? ` Put ${accScanTargets.length} in ${accScanRoom.room_number}`
-                          : ' Pick a room'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {roomDeskRoom && (
-              <div className="evt-modal-overlay" onClick={() => setRoomDesk(null)}>
-                <div className="evt-modal evt-claim-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-                  <div className="evt-modal-head">
-                    <div>
-                      <h3>
-                        <i className="fas fa-bed"></i>
-                        {` ${roomDeskRoom.room_type} ${roomDeskRoom.room_number}`}
-                      </h3>
-                      <p>
-                        {`${roomDeskGuests.length} of ${roomDeskRoom.pax} pax`}
-                        {bedsToText(roomDeskRoom.beds) ? ` · ${bedsToText(roomDeskRoom.beds)}` : ''}
-                        {roomDeskRoom.notes ? ` · ${roomDeskRoom.notes}` : ''}
-                      </p>
-                    </div>
-                    <button type="button" className="evt-modal-close" onClick={() => setRoomDesk(null)}>
-                      <i className="fas fa-times"></i>
-                    </button>
-                  </div>
-
-                  <div className="evt-modal-body">
-                    {renderRfidStatus()}
-                    {rfidError && (
-                      <p className="evt-rfid-hint bad">
-                        <i className="fas fa-triangle-exclamation"></i>
-                        {rfidError}
-                      </p>
-                    )}
-
-                    {/* ---- Who just tapped ---- */}
-                    <div className={`evt-claim-who ${
-                      roomDeskBusy ? ''
-                        : !roomDeskResult ? ''
-                          : ['assigned', 'moved', 'already_here'].includes(roomDeskResult.result) ? 'ok' : 'bad'}`}>
-                      {roomDeskBusy ? (
-                        <>
-                          <i className="fas fa-spinner fa-spin"></i>
-                          <div><b>Reading the card…</b></div>
-                        </>
-                      ) : !roomDeskResult ? (
-                        <>
-                          <i className="fas fa-id-card"></i>
-                          <div>
-                            <b>{roomDeskFull ? 'This room is full' : 'Tap a card'}</b>
-                            <em>
-                              {roomDeskFull
-                                ? `${roomDeskRoom.room_number} already has ${roomDeskGuests.length} of ${roomDeskRoom.pax} pax. Take somebody out below, or use another room.`
-                                : `Whoever taps goes into ${roomDeskRoom.room_number} — if they availed accommodation.`
-                                  + (roomDeskHeld > 0 ? ` ${reservedLabel(roomDeskRoom)}: you are asked before a reserved bed is used.` : '')}
-                            </em>
-                          </div>
-                        </>
-                      ) : ['assigned', 'moved', 'already_here'].includes(roomDeskResult.result) ? (
-                        <>
-                          <div className="rfid-avatar">
-                            {personInitials(roomDeskResult.registration?.attendee_name)}
-                          </div>
-                          <div>
-                            <b>{formatPersonName(roomDeskResult.registration?.attendee_name)}</b>
-                            <strong className="rmn-ok">
-                              <i className="fas fa-circle-check"></i> {roomDeskResult.message}
-                            </strong>
-                            <em>
-                              {roomDeskResult.registration?.church_name
-                                ? formatChurchName(roomDeskResult.registration.church_name)
-                                : roomDeskResult.registration?.attendee_mobile || 'Attendee'}
-                            </em>
-                          </div>
-                          <button type="button" className="btn-small btn-secondary" onClick={() => setRoomDeskResult(null)}>
-                            Next person
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <i className={`fas ${roomDeskResult.result === 'not_entitled' ? 'fa-ban' : 'fa-circle-exclamation'}`}></i>
-                          <div>
-                            <b>
-                              {roomDeskResult.result === 'not_entitled'
-                                ? 'No accommodation on this registration'
-                                : roomDeskResult.result === 'full'
-                                  ? 'That room is full'
-                                  : (roomDeskResult.message || 'That card could not be used')}
-                            </b>
-                            <em>
-                              {roomDeskResult.result === 'not_entitled'
-                                ? `${roomDeskResult.message} A bed can only be given to somebody who availed accommodation — add the extra to their registration first, or take payment for it.`
-                                : roomDeskResult.result === 'full'
-                                  ? roomDeskResult.message
-                                  : roomDeskResult.result === 'unknown'
-                                    ? 'That card is not registered for this event. Give them one on the Events RFID screen first.'
-                                    : roomDeskResult.result === 'not_verified'
-                                      ? 'Verify their registration first — nothing is owed until the payment is settled.'
-                                      : roomDeskResult.message || 'Try the card again.'}
-                            </em>
-                          </div>
-                          <button type="button" className="btn-small btn-secondary" onClick={() => setRoomDeskResult(null)}>
-                            Try again
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Typing a number in, for a card whose reader is not to
-                        hand and for testing before the queue arrives. */}
-                    {!roomDeskResult && !roomDeskFull && (
-                      <div className="rfid-manual">
-                        <input
-                          className="form-control"
-                          value={roomDeskManual}
-                          onChange={(e) => setRoomDeskManual(e.target.value)}
-                          placeholder="…or type a card number"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && isPlausibleUid(roomDeskManual)) {
-                              assignRoomCard(roomDeskManual);
-                              setRoomDeskManual('');
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          disabled={!isPlausibleUid(roomDeskManual) || roomDeskBusy}
-                          onClick={() => { assignRoomCard(roomDeskManual); setRoomDeskManual(''); }}
-                        >
-                          Assign
-                        </button>
-                      </div>
-                    )}
-
-                    {/* ---- Who is in this room ----
-                         With the two corrections that get made at a desk:
-                         wrong room, and wrong person. */}
-                    <div className="evt-claim-list">
-                      <div className="evt-claim-list-head">
-                        <b>In this room</b>
-                        <em>{roomDeskGuests.length} of {roomDeskRoom.pax} pax</em>
-                      </div>
-                      {roomDeskGuests.length === 0 ? (
-                        <p className="evt-rfid-hint">
-                          <i className="fas fa-circle-info"></i>
-                          Nobody yet. The first card tapped goes in here.
-                        </p>
-                      ) : (
-                        <ul className="rmn-guests rmn-guests-lg">
-                          {roomDeskGuests.map((g) => (
-                            <li key={g.id} className={roomGuestBusy === g.id ? 'busy' : ''}>
-                              <span className="rmn-guest-name">
-                                {formatPersonName(g.registration?.attendee_name) || 'Attendee'}
-                                {g.registration?.church_name && (
-                                  <em>{formatChurchName(g.registration.church_name)}</em>
-                                )}
-                              </span>
-                              <span className="rmn-guest-acts">
-                                <select
-                                  className="rmn-move"
-                                  value={g.room_id}
-                                  disabled={roomGuestBusy === g.id}
-                                  aria-label={`Move ${g.registration?.attendee_name || 'attendee'} to another room`}
-                                  onChange={(e) => moveRoomGuest(g, e.target.value)}
-                                >
-                                  {evtRoomGroups.map((grp) => (
-                                    <optgroup key={grp.key} label={grp.type}>
-                                      {grp.rooms.map((room) => {
-                                        const used = (evtGuestsByRoom.get(room.id) || []).length;
-                                        const cap = Number(room.pax) || 1;
-                                        const here = room.id === g.room_id;
-                                        return (
-                                          <option key={room.id} value={room.id} disabled={!here && used >= cap}>
-                                            {room.room_number} ({used}/{cap})
-                                            {!here && roomHoldOf(room).held > 0 ? ' · reserved' : ''}
-                                            {here ? ' — here' : ''}
-                                          </option>
-                                        );
-                                      })}
-                                    </optgroup>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  className="evt-mini-btn danger"
-                                  disabled={roomGuestBusy === g.id}
-                                  onClick={() => removeRoomGuest({ ...g, room: roomDeskRoom })}
-                                >
-                                  <i className={`fas ${roomGuestBusy === g.id ? 'fa-spinner fa-spin' : 'fa-user-minus'}`}></i> Remove
-                                </button>
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="evt-modal-foot">
-                    <button type="button" className="btn-secondary" onClick={() => setRoomDesk(null)}>Close</button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ---- The door scanner ----
-                 Stays open between taps: at a door there is a queue, and
-                 closing after each person would make it unusable. */}
-            {evtRfidScanOpen && (
-              <div className="evt-modal-overlay" onClick={() => setEvtRfidScanOpen(false)}>
-                <div className="evt-modal evt-rfid-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="evt-modal-head">
-                    <div>
-                      <h3>Scan RFID to Check In</h3>
-                      <p>{eventRegsModal?.title}</p>
-                    </div>
-                    <button type="button" className="evt-modal-close" onClick={() => setEvtRfidScanOpen(false)}>
-                      <i className="fas fa-times"></i>
-                    </button>
-                  </div>
-                  <div className="evt-modal-body">
-                    {renderRfidStatus()}
-                    {/* Which day every tap in this queue counts for. Above the
-                        scan pad, because getting it wrong records a whole
-                        morning against the wrong session and nobody notices
-                        until the reports are run. */}
-                    {/* The day map of whoever was just read, so the days they
-                        have already been through show as attended. Null until
-                        a card is read, and null again on Next attendee. */}
-                    {renderDayPicker({
-                      attendedDays: evtRfidResult?.registration?.id
-                        ? evtDayAttend[evtRfidResult.registration.id]
-                        : null,
-                    })}
-                    {rfidError && (
-                      <p className="evt-rfid-hint bad">
-                        <i className="fas fa-triangle-exclamation"></i>
-                        {rfidError}
-                      </p>
-                    )}
-                    {/* The name is the whole point of this dialog and is sized
-                        accordingly - it has to be read at arm's length, across
-                        a desk, by someone who is also looking at a queue. */}
-                    {evtRfidResult ? (
-                      <div className={`evt-rfid-shout ${evtRfidResult.result} ${evtRfidResult.pending ? 'pending' : ''}`}>
-                        {/* pending: the name off this screen's own list, while
-                            the server writes the check-in - it turns into the
-                            tick a moment later. */}
-                        <i className={`fas ${
-                          evtRfidResult.pending ? 'fa-spinner fa-spin'
-                            : evtRfidResult.result === 'checked_in' ? 'fa-circle-check'
-                            : evtRfidResult.result === 'already_in' ? 'fa-clock-rotate-left'
-                              : 'fa-circle-exclamation'}`}></i>
-                        <strong>
-                          {evtRfidResult.registration
-                            ? formatPersonName(evtRfidResult.registration.attendee_name)
-                            : 'Not recognised'}
-                        </strong>
-                        <span>{evtRfidResult.message}</span>
-                        {evtRfidResult.registration?.church_name && (
-                          <em>{evtRfidResult.registration.church_name}</em>
-                        )}
-                        <code>{formatUid(evtRfidResult.uid)}</code>
-                      </div>
-                    ) : (
-                      <div className="evt-rfid-pad">
-                        <i className={`fas ${evtRfidBusy ? 'fa-spinner fa-spin' : 'fa-id-card'}`}></i>
-                        <h4>{evtRfidBusy ? 'Reading…' : 'Tap a card'}</h4>
-                        <p>The attendee&apos;s name appears here and they are checked in.</p>
-                      </div>
-                    )}
-
-                    {/* A card nobody holds at this event: give it to the verified
-                        attendee standing here, and they are checked in with it. */}
-                    {evtRfidResult && !evtRfidResult.registration && !evtRfidResult.pending
-                      && evtRfidResult.uid && evtRfidResult.result !== 'error' && (() => {
-                      const words = doorAssignQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-                      const hits = words.join('').length >= 2
-                        ? eventRegs
-                          .filter((r) => !r.deleted_at && ['registered', 'payment_verified', 'paid_pending_turnover'].includes(r.status)
-                            && words.every((w) => `${r.attendee_name || ''} ${r.church_name || ''} ${r.representative || ''}`.toLowerCase().includes(w)))
-                          .sort((a, b) => formatPersonName(a.attendee_name).localeCompare(formatPersonName(b.attendee_name)))
-                          .slice(0, 8)
-                        : [];
-                      return (
-                        <div className="evt-door-assign">
-                          <p className="evt-door-assign-head">
-                            <i className="fas fa-link"></i>
-                            <span>
-                              <b>Give card <code>{formatUid(evtRfidResult.uid)}</code> to a verified attendee</b>
-                              <small>It is saved as theirs, and they are checked in for Day {evtCheckinDay}.</small>
-                            </span>
-                          </p>
-                          <div className="evt-door-assign-search">
-                            <i className="fas fa-magnifying-glass"></i>
-                            <input
-                              value={doorAssignQuery}
-                              onChange={(e) => { setDoorAssignQuery(e.target.value); setDoorAssignError(''); }}
-                              onKeyDown={(e) => {
-                                // Another card tapped while the caret is here: read it.
-                                if (e.key === 'Enter' && /^[0-9A-Fa-f:\s-]{6,}$/.test(doorAssignQuery.trim()) && /\d/.test(doorAssignQuery)) {
-                                  e.preventDefault();
-                                  const v = doorAssignQuery;
-                                  setDoorAssignQuery('');
-                                  if (isPlausibleUid(v)) scanEventRfid(v, 'keyboard');
-                                }
-                              }}
-                              placeholder="Search the attendee's name or church"
-                              aria-label="Search a verified attendee"
-                              autoComplete="off"
-                            />
-                          </div>
-                          {words.join('').length < 2 ? (
-                            <small className="evt-muted">Type at least two letters. Only verified attendees are listed.</small>
-                          ) : hits.length === 0 ? (
-                            <small className="evt-muted">No verified attendee matches &ldquo;{doorAssignQuery.trim()}&rdquo;.</small>
-                          ) : (
-                            <ul className="evt-door-assign-list">
-                              {hits.map((r) => {
-                                const has = idRfidLinks[r.id];
-                                const inToday = !!evtDayAttend[r.id]?.[String(evtCheckinDay)];
-                                return (
-                                  <li key={r.id}>
-                                    <span className="evt-door-assign-who">
-                                      <b>{formatPersonName(r.attendee_name)}</b>
-                                      <small>{[formatChurchName(r.church_name), r.price_tier].filter(Boolean).join(' · ') || '—'}</small>
-                                      {has && <small className="evt-door-assign-has"><i className="fas fa-id-card"></i> Has card {formatUid(has.uid)} - this one replaces it</small>}
-                                    </span>
-                                    {inToday && <span className="evt-status evt-verify-registered">In · Day {evtCheckinDay}</span>}
-                                    <button type="button" className="btn-primary" onClick={() => assignDoorCard(r)} disabled={!!doorAssignBusy}>
-                                      <i className={`fas ${doorAssignBusy === r.id ? 'fa-spinner fa-spin' : 'fa-link'}`}></i> Assign &amp; check in
-                                    </button>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )}
-                          {doorAssignError && <p className="evt-rfid-hint bad"><i className="fas fa-triangle-exclamation"></i>{doorAssignError}</p>}
-                        </div>
-                      );
-                    })()}
-
-                    <input
-                      ref={evtRfidBoxRef}
-                      className="rfid-catch"
-                      type="text"
-                      /* Armed for a USB reader on a computer. Not on a phone:
-                         there is no wedge to catch, and the caret would only
-                         raise the keyboard over the name. */
-                      autoFocus={!rfidIsPhone}
-                      autoComplete="off"
-                      spellCheck="false"
-                      value={evtRfidInput}
-                      placeholder={rfidIsPhone ? 'Or type a card number' : 'Waiting for a card…'}
-                      aria-label="Card number"
-                      onChange={(e) => setEvtRfidInput(e.target.value)}
-                      onFocus={() => setEvtRfidFocus(true)}
-                      onBlur={() => setEvtRfidFocus(false)}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'Enter') return;
-                        e.preventDefault();
-                        const v = e.currentTarget.value;
-                        setEvtRfidInput('');
-                        if (isPlausibleUid(v)) scanEventRfid(v, 'keyboard');
-                      }}
-                    />
-
-                    {evtRfidRecent.length > 0 && (
-                      <div className="evt-rfid-recent">
-                        <div className="evt-rfid-recent-head">Recent taps</div>
-                        <ul>
-                          {evtRfidRecent.map((t) => (
-                            <li key={t.id} className={t.result}>
-                              <time dateTime={new Date(t.id).toISOString()}>
-                                {new Date(t.id).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-                              </time>
-                              <span>{t.name ? formatPersonName(t.name) : 'Not recognised'}</span>
-                              <em>
-                                {t.result === 'checked_in' ? 'Checked in'
-                                  : t.result === 'already_in' ? 'Already in' : 'Not checked in'}
-                              </em>
-                              <code>{formatUid(t.uid)}</code>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                  <div className="evt-modal-foot">
-                    {/* The screen the queue reads the names off - a second
-                        window here, or /rfid-chekin-display on a TV or tablet. */}
-                    <button
-                      type="button"
-                      className="evt-chip-btn"
-                      style={{ marginRight: 'auto' }}
-                      onClick={() => window.open('/rfid-chekin-display', 'jsci-checkin-display')}
-                    >
-                      <i className="fas fa-display"></i> Name screen
-                    </button>
-                    <button type="button" className="btn-secondary" onClick={() => setEvtRfidScanOpen(false)}>Done</button>
-                    {evtRfidResult && (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={() => {
-                          setEvtRfidResult(null);
-                          checkinScreenRef.current();
-                          if (!rfidIsPhone) setTimeout(() => evtRfidBoxRef.current?.focus(), 50);
-                        }}
-                      >
-                        <i className="fas fa-forward"></i> Next attendee
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
 
             {showEventForm && !eventRegsModal && (
               <div className="evx-c">
@@ -33623,13 +33735,14 @@ ${row('Change', rc.change, 'change')}
 
             {showAnnouncementForm && (
               <div className="form-card" style={{ marginBottom: 20, padding: 20, background: 'var(--bg-card)', borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-                <h3>{editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}</h3>
-                <div className="form-group"><label>Title *</label><input className="form-control" style={{ padding: '10px 15px' }} value={announcementForm.title} onChange={(e) => setAnnouncementForm({ ...announcementForm, title: e.target.value })} /></div>
-                <div className="form-group"><label>Content *</label><textarea className="form-control" style={{ padding: '10px 15px' }} rows={4} value={announcementForm.content} onChange={(e) => setAnnouncementForm({ ...announcementForm, content: e.target.value })} /></div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 15 }}><input type="checkbox" checked={announcementForm.isPinned} onChange={(e) => setAnnouncementForm({ ...announcementForm, isPinned: e.target.checked })} /> Pin this announcement</label>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button className="btn-primary" onClick={handleAnnouncementSubmit}><i className="fas fa-save"></i> {editingAnnouncement ? 'Update' : 'Create'}</button>
-                  <button className="btn-secondary" onClick={() => setShowAnnouncementForm(false)}>Cancel</button>
+                <h3 style={{ margin: '0 0 16px' }}>{editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}</h3>
+                <div className="form-group"><label htmlFor="ann-title">Title <span className="required">*</span></label><input id="ann-title" className="form-control" value={announcementForm.title} onChange={(e) => setAnnouncementForm({ ...announcementForm, title: e.target.value })} /></div>
+                <div className="form-group"><label htmlFor="ann-content">Content <span className="required">*</span></label><textarea id="ann-content" className="form-control" rows={4} value={announcementForm.content} onChange={(e) => setAnnouncementForm({ ...announcementForm, content: e.target.value })} /></div>
+                <label className="ui-ck" style={{ marginBottom: 8 }}><input type="checkbox" checked={announcementForm.isPinned} onChange={(e) => setAnnouncementForm({ ...announcementForm, isPinned: e.target.checked })} /> Pin this announcement</label>
+                {/* Cancel, then the main action, at the right edge of the fields. */}
+                <div className="ui-acts">
+                  <button type="button" className="btn-secondary" onClick={() => setShowAnnouncementForm(false)}>Cancel</button>
+                  <button type="button" className="btn-primary" onClick={handleAnnouncementSubmit}><i className="fas fa-save"></i> {editingAnnouncement ? 'Update' : 'Create'}</button>
                 </div>
               </div>
             )}
@@ -33870,6 +33983,11 @@ ${row('Change', rc.change, 'change')}
                 onDraftUsed={clearHubDraft}
                 onOpenNews={openNews}
                 onOpenEvent={openEventLink}
+                focusPost={hubFocus}
+                onFocusDone={() => {
+                  setHubFocus(null);
+                  if (/[?&]post=/.test(window.location.search)) window.history.replaceState(window.history.state, '', window.location.pathname);
+                }}
               />
             )}
           </section>
@@ -34354,9 +34472,12 @@ ${row('Change', rc.change, 'change')}
                 intent={chatIntent}
                 onIntentDone={() => setChatIntent(null)}
                 dailyVerse={dailyVerse.reference && dailyVerse.reference !== 'Loading...' ? { reference: dailyVerse.reference, text: dailyVerse.verse } : null}
-                openHub={() => showSection('community-hub')}
+                openHub={(postId) => { if (postId) setHubFocus(postId); showSection('community-hub'); }}
                 viewProfile={handleViewProfile}
               />
+            )}
+            {viewingProfile && (
+              <ProfileCard person={viewingProfile} dark={darkMode} onClose={() => setViewingProfile(null)} />
             )}
           </section>
 
@@ -34373,849 +34494,437 @@ ${row('Change', rc.change, 'change')}
 
           {/* ========== RFID CARD READER ========== */}
           <section className={`content-section ${activeSection === 'rfid-reader' ? 'active' : ''}`}>
-            <h2 className="section-title">Events RFID</h2>
-
-            {/* ---- What the reader is being used for ----
-                 Above the hardware choice on purpose: which reader is plugged
-                 in is a detail, what a tap MEANS is the decision. */}
-            <div className="rfid-purpose">
-              <button
-                type="button"
-                className={`rfid-purpose-btn ${rfidPurpose === 'members' ? 'on' : ''}`}
-                onClick={() => { setRfidPurpose('members'); setRfidHandTo(null); }}
-              >
-                <i className="fas fa-users"></i> Members
-                <em>Church member cards, and the day&apos;s attendance</em>
-              </button>
-              <button
-                type="button"
-                className={`rfid-purpose-btn ${rfidPurpose === 'event' ? 'on' : ''}`}
-                onClick={() => {
-                  setRfidPurpose('event');
-                  setRfidAutoAttend(false);
-                  loadRfidEventCards();
-                  if (events.length === 0) loadEvents();
-                  if (rfidEventId) loadRfidRegs(rfidEventId);
-                }}
-              >
-                <i className="fas fa-ticket"></i> Events
-                <em>Hand out cards, then check people in at the door</em>
-              </button>
-            </div>
-
-            {/* ---- Which event ----
-                 The landing view of this screen: one card per event, each
-                 saying how far through it is. Picked before anything else,
-                 because a card handed out belongs to an event and a tap means
-                 nothing without one - the old dropdown hid that behind a
-                 control that looked optional. */}
-            {rfidPurpose === 'event' && !rfidEventId && (
-              <div className="rfid-events">
-                <div className="rfid-cards-head">
-                  <h3>
-                    Events <span className="rfid-count">{rfidEventCards.length}</span>
-                  </h3>
-                  <div className="evt-search">
-                    <i className="fas fa-magnifying-glass"></i>
-                    <input
-                      type="search"
-                      autoComplete="new-password"
-                      data-lpignore="true"
-                      data-form-type="other"
-                      value={rfidEventSearch}
-                      onChange={(e) => setRfidEventSearch(e.target.value)}
-                      placeholder="Search events"
-                      aria-label="Search events"
-                    />
+            {/* ---- Events RFID (components/rfidPage) ----
+                 Three tabs: Events (each event's door), Members (church
+                 members' own cards) and Setup (stock, verifiers, the access
+                 card). The readers live in a drawer behind the chip in the
+                 title bar: every reader listens at once, so there is nothing
+                 to choose on the page itself. */}
+            <div className="rp-root">
+              <div className="rp">
+                <header className="rp-titlebar">
+                  <div>
+                    <h2 className="section-title rp-title">Events RFID</h2>
+                    <p className="rp-lead">Give out cards, check people in at the door, and see who came.</p>
                   </div>
                   <button
                     type="button"
-                    className="btn-secondary"
-                    onClick={loadRfidEventCards}
-                    disabled={rfidEventCardsLoading}
+                    className={`rp-chip ${rfidReaderChip.tone}`}
+                    onClick={() => setRfidReadersOpen(true)}
+                    aria-haspopup="dialog"
+                    title="Readers"
                   >
-                    <i className="fas fa-rotate"></i> Refresh
+                    <span className={`rp-dot ${rfidReaderChip.tone}`} aria-hidden="true"></span>
+                    {rfidReaderChip.label}
+                    <small>Readers</small>
+                    <i className="fas fa-chevron-right" aria-hidden="true"></i>
                   </button>
-                </div>
+                </header>
 
-                {rfidEventCardsLoading && rfidEventCards.length === 0 ? (
-                  <p className="events-empty-msg">Loading events\u2026</p>
-                ) : rfidVisibleEventCards.length === 0 ? (
-                  <p className="events-empty-msg">
-                    {rfidEventCards.length === 0
-                      ? 'No active events yet. Create one under Events and it will appear here.'
-                      : 'No events match that search.'}
-                  </p>
-                ) : (
-                  <div className="rfid-event-grid">
-                    {rfidVisibleEventCards.map((ev) => {
-                      const sum = ev.summary || { verified: 0, carded: 0, attended: 0 };
-                      // How far through handing cards out this event is. The
-                      // number that actually gets asked about, so it is the
-                      // one drawn as a bar rather than left to be worked out
-                      // from two figures.
-                      const pct = sum.verified > 0
-                        ? Math.round((sum.carded / sum.verified) * 100)
-                        : 0;
-                      return (
-                        <button
-                          type="button"
-                          key={ev.id}
-                          className="rfid-event-card"
-                          onClick={() => {
-                            setRfidEventId(ev.id);
-                            setRfidHandTo(null);
-                            setRfidRegSearch('');
-                            loadRfidRegs(ev.id);
-                          }}
-                        >
-                          <span className="rfid-event-card-top">
-                            <b>{ev.title}</b>
-                            <em>
-                              <i className="fas fa-calendar-day"></i>
-                              {ev.event_date ? formatEventDateTime(ev.event_date) : 'No date set'}
-                              {ev.location ? ` \u00b7 ${ev.location}` : ''}
-                            </em>
-                          </span>
+                <nav className="rp-tabs" role="tablist" aria-label="Events RFID">
+                  {[
+                    ['events', 'Events', 'fa-calendar-check'],
+                    ['members', 'Members', 'fa-users'],
+                    ['setup', 'Setup', 'fa-gear'],
+                  ].map(([key, label, icon]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={rfidView === key}
+                      className={`rp-tab ${rfidView === key ? 'on' : ''}`}
+                      onClick={() => rfidSwitchView(key)}
+                    >
+                      <i className={`fas ${icon}`} aria-hidden="true"></i>{label}
+                    </button>
+                  ))}
+                </nav>
 
-                          <span className="rfid-event-card-nums">
-                            <span>
-                              <b>{sum.verified}</b>
-                              <em>verified</em>
-                            </span>
-                            <span className={sum.carded > 0 ? 'has' : ''}>
-                              <b>{sum.carded}</b>
-                              <em>carded</em>
-                            </span>
-                            <span className={sum.attended > 0 ? 'in' : ''}>
-                              <b>{sum.attended}</b>
-                              <em>checked in</em>
-                            </span>
-                          </span>
-
-                          <span className="rfid-event-card-bar" aria-hidden="true">
-                            <span style={{ width: `${pct}%` }}></span>
-                          </span>
-                          <span className="rfid-event-card-foot">
-                            {sum.verified === 0
-                              ? 'Nobody verified yet'
-                              : sum.carded >= sum.verified
-                                ? 'Everyone has a card'
-                                : `${sum.verified - sum.carded} still without a card`}
-                            <i className="fas fa-chevron-right"></i>
-                          </span>
-                        </button>
-                      );
-                    })}
+                {rfidError && (
+                  <div className="rp-alert" role="alert">
+                    <i className="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                    <div>
+                      <b>{rfidError}</b>
+                      {/* Only once something has actually gone wrong: the
+                          answer to "I pressed Connect and nothing happened". */}
+                      {rfidSerialStatus === 'error' && (
+                        <ul>
+                          <li><b>Close the Arduino IDE Serial Monitor.</b> A serial port can only be held by one program, and this is the reason nine times out of ten.</li>
+                          <li>Close any other browser tab connected to this board.</li>
+                          <li>Refresh this page (F5), then press Connect again.</li>
+                          <li>Still nothing? Unplug the board, plug it back in, and pick the port again.</li>
+                        </ul>
+                      )}
+                    </div>
+                    <button type="button" className="rp-alert-x" onClick={() => setRfidError('')} aria-label="Dismiss">
+                      <i className="fas fa-xmark"></i>
+                    </button>
                   </div>
                 )}
-              </div>
-            )}
 
-            {rfidPurpose === 'event' && !rfidEventId && renderSuperAccessPanel()}
-            {rfidPurpose === 'event' && !rfidEventId && renderRegVerifiersPanel()}
-            {rfidPurpose === 'event' && !rfidEventId && renderCardStockPanel()}
+                {/* A card the phone saw and could not read. A note, not an
+                    error: nothing is broken and nothing needs pressing. */}
+                {rfidNfcNote && rfidView !== 'setup' && (
+                  <p className="rp-note"><i className="fas fa-circle-info" aria-hidden="true"></i><span>{rfidNfcNote}</span></p>
+                )}
+
+                {activeSection === 'rfid-reader' && rfidView === 'events' && (rfidEventId ? (
+                  <RfidEventDoor
+                    event={rfidChosenEvent}
+                    days={rfidEventDays}
+                    day={rfidEventDay}
+                    onDay={rfidPickDay}
+                    summary={rfidRegSummary}
+                    regs={rfidRegs}
+                    loading={rfidRegsLoading}
+                    scans={rfidEventScans}
+                    pad={rfidDoorPad}
+                    armedId={rfidHandTo?.id || ''}
+                    filter={rfidDoorFilter}
+                    onFilter={rfidSetDoorFilter}
+                    onBack={rfidBackToEvents}
+                    onRefresh={rfidRefreshDoor}
+                    onAskJoy={rfidAskJoy}
+                    onExport={rfidOpenExport}
+                    onAction={rfidDoorAction}
+                  />
+                ) : (
+                  <RfidEventsHome
+                    cards={rfidEventCards}
+                    loading={rfidEventCardsLoading}
+                    onOpen={rfidOpenEvent}
+                    onRefresh={rfidRefreshEvents}
+                    onAskJoy={rfidAskJoy}
+                    onExport={rfidOpenExport}
+                  />
+                ))}
+
+                {activeSection === 'rfid-reader' && rfidView === 'members' && (
+                  <RfidMembers
+                    rows={rfidMembers}
+                    loading={rfidLoading || rfidUsersLoading}
+                    scans={rfidScans}
+                    pad={rfidMemberPad}
+                    armedId={rfidMemberHandTo?.user?.id || ''}
+                    filter={rfidMemberFilter}
+                    onFilter={rfidSetMemberFilter}
+                    onRefresh={rfidRefreshMembers}
+                    onAskJoy={rfidAskJoy}
+                    onExport={rfidOpenExport}
+                    onAction={rfidMemberAction}
+                  />
+                )}
+
+                {activeSection === 'rfid-reader' && rfidView === 'setup' && (
+                  <>
+                    <p className="rp-note">
+                      <i className="fas fa-circle-info" aria-hidden="true"></i>
+                      <span>
+                        A card tapped on this tab does nothing by itself. Press <b>Add cards</b>, <b>Set access card</b> or
+                        {' '}<b>Add verifier</b> below first, then tap.
+                      </span>
+                    </p>
+                    <div className="rp-setup">
+                      {renderSuperAccessPanel()}
+                      {renderRegVerifiersPanel()}
+                      {renderCardStockPanel()}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Drawers and dialogs: outside .rp, whose size container
+                  would otherwise trap their position: fixed. */}
+              <div className="rp-layer">
+                <RfidDrawer
+                  open={rfidReadersOpen}
+                  onClose={() => setRfidReadersOpen(false)}
+                  title="Readers"
+                  sub="Every reader listens at the same time"
+                  icon="fa-satellite-dish"
+                >
+                  <div className="rp-drawer-body">
+                    {/* A wedge reader types, and this page listens for it
+                        wherever the caret is not in a text box. */}
+                    {!rfidIsPhone && (
+                      <div className="rp-dev ok">
+                        <div className="rp-dev-top">
+                          <span className="rp-dev-ico"><i className="fas fa-keyboard" aria-hidden="true"></i></span>
+                          <div className="rp-dev-text">
+                            <b>USB reader</b>
+                            <span>Plug it in and tap. It types the card number and this page catches it, with nothing to set up. Click out of any search box first.</span>
+                          </div>
+                          <span className="rp-pill ok">Listening</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* The Arduino. Connects itself; the button is for the
+                        first-ever permission and for a board plugged in late. */}
+                    {!rfidIsPhone && (
+                      <div className={`rp-dev ${rfidSerialStatus === 'open' ? 'ok' : ''}`}>
+                        <div className="rp-dev-top">
+                          <span className="rp-dev-ico"><i className="fas fa-microchip" aria-hidden="true"></i></span>
+                          <div className="rp-dev-text">
+                            <b>Arduino + RC522</b>
+                            <span>
+                              {!rfidWebSerialSupported
+                                ? 'This browser cannot open a serial port. Use Chrome or Edge on a computer, or the USB reader.'
+                                : rfidSerialStatus === 'open'
+                                  ? 'Connected. It connects by itself every time this page opens.'
+                                  : rfidPaired
+                                    ? 'Allowed already. It connects on its own the moment it is plugged in.'
+                                    : 'One click, once: the browser asks which board to use and never asks again.'}
+                            </span>
+                          </div>
+                          <span className={`rp-pill ${rfidSerialStatus === 'open' ? 'ok' : rfidSerialStatus === 'opening' ? 'warn' : rfidSerialStatus === 'error' ? 'bad' : 'idle'}`}>
+                            {rfidSerialStatus === 'open' ? 'Connected'
+                              : rfidSerialStatus === 'opening' ? 'Connecting…'
+                                : rfidSerialStatus === 'error' ? 'Disconnected'
+                                  : rfidPaired ? 'Not plugged in' : 'Not set up'}
+                          </span>
+                        </div>
+                        {rfidWebSerialSupported && (
+                          <div className="rp-dev-acts">
+                            <label>
+                              Baud
+                              <select
+                                value={rfidBaud}
+                                disabled={rfidSerialStatus === 'open'}
+                                onChange={(e) => setRfidBaud(Number(e.target.value))}
+                              >
+                                {[9600, 19200, 38400, 57600, 115200].map((b) => <option key={b} value={b}>{b}</option>)}
+                              </select>
+                            </label>
+                            {rfidSerialStatus === 'open' ? (
+                              <button type="button" className="rp-btn rp-sm line" onClick={disconnectRfidSerial}>
+                                <i className="fas fa-plug-circle-xmark"></i>Disconnect
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="rp-btn rp-sm gold"
+                                onClick={connectRfidSerial}
+                                disabled={rfidSerialStatus === 'opening'}
+                              >
+                                <i className="fas fa-plug"></i>{rfidPaired ? 'Connect' : 'Allow this board'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {rfidSerialStatus === 'open' && (
+                          <div className="rp-diag">
+                            <span className={`rp-pill ${rfidChip ? (rfidChip.ok ? 'ok' : 'bad') : 'idle'}`}>
+                              <i className={`fas ${rfidChip ? (rfidChip.ok ? 'fa-microchip' : 'fa-triangle-exclamation') : 'fa-hourglass-half'}`}></i>
+                              {rfidChip
+                                ? (rfidChip.ok
+                                  ? (rfidChip.version ? `RC522 responding (${rfidChip.version})` : 'RC522 responding')
+                                  : `RC522 not responding (${rfidChip.version})`)
+                                : 'Waiting for the board…'}
+                            </span>
+                            {rfidLastHeard && (
+                              <span className="rp-pill idle">
+                                Last heard {Math.max(0, Math.round((Date.now() - rfidLastHeard.getTime()) / 1000))}s ago
+                              </span>
+                            )}
+                            {rfidCardType && <span className="rp-pill idle">Last card: {rfidCardType}</span>}
+                            {rfidLiveUid && (
+                              <span className="rp-pill idle" title="The number read off the last card">
+                                <i className="fas fa-id-card"></i><span className="rp-mono">{formatUid(rfidLiveUid)}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {/* The chip never answered: wiring or power, so it is
+                            said before anything about the card. */}
+                        {rfidSerialStatus === 'open' && rfidChip && !rfidChip.ok && (
+                          <p className="rp-note">
+                            <i className="fas fa-plug-circle-exclamation" aria-hidden="true"></i>
+                            <span>
+                              The RC522 is not answering the Arduino. This is wiring or power, not the card.
+                              Check <b>3.3V (never 5V)</b>, then <b>SDA to pin 10</b>, then <b>RST to pin 9</b>.
+                            </span>
+                          </p>
+                        )}
+                        {/* The chip is fine and nothing reads: nearly always a
+                            125 kHz card held to a 13.56 MHz reader. */}
+                        {rfidSerialStatus === 'open' && rfidChip?.ok && rfidRaw.length === 0 && (
+                          <p className="rp-note">
+                            <i className="fas fa-circle-info" aria-hidden="true"></i>
+                            <span>
+                              The board is waiting. If a card does nothing here, it is almost certainly the <b>wrong
+                              frequency</b>: the RC522 reads 13.56&nbsp;MHz (MIFARE / NFC) cards only, and the thin
+                              white cards and blue fobs sold in most shops are 125&nbsp;kHz. Try the card that came in the kit.
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* The phone's own aerial, only where it can happen. */}
+                    {rfidNfcSupported && (
+                      <div className={`rp-dev ${rfidNfcStatus === 'scanning' ? 'ok' : ''}`}>
+                        <div className="rp-dev-top">
+                          <span className="rp-dev-ico"><i className="fas fa-mobile-screen-button" aria-hidden="true"></i></span>
+                          <div className="rp-dev-text">
+                            <b>Phone NFC</b>
+                            <span>
+                              {!rfidSecureContext
+                                ? 'The phone only allows NFC on a secure page. Open the https:// site on the phone instead.'
+                                : rfidNfcStatus === 'scanning'
+                                  ? 'Hold a card flat against the back of the phone, near the top.'
+                                  : 'Not scanning: a card tapped now goes to Android, not to this page.'}
+                            </span>
+                          </div>
+                          <span className={`rp-pill ${rfidNfcStatus === 'scanning' ? 'ok' : rfidNfcStatus === 'starting' ? 'warn' : rfidNfcStatus === 'error' ? 'bad' : 'idle'}`}>
+                            {rfidNfcStatus === 'scanning' ? 'Reading'
+                              : rfidNfcStatus === 'starting' ? 'Starting…'
+                                : rfidNfcStatus === 'error' ? 'Could not start' : 'Off'}
+                          </span>
+                        </div>
+                        <div className="rp-dev-acts">
+                          {rfidNfcStatus === 'scanning' ? (
+                            <button type="button" className="rp-btn rp-sm line" onClick={() => { setRfidNfcHalted(true); stopRfidNfcScan(); }}>
+                              <i className="fas fa-stop"></i>Stop
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="rp-btn rp-sm gold"
+                              onClick={() => startRfidNfcScan()}
+                              disabled={!rfidSecureContext || rfidNfcStatus === 'starting'}
+                            >
+                              <i className="fas fa-wifi"></i>Start scanning
+                            </button>
+                          )}
+                        </div>
+                        {rfidNfcStatus !== 'scanning' && (
+                          <p className="rp-note">
+                            <i className="fas fa-circle-info" aria-hidden="true"></i>
+                            <span>
+                              Phone says <b>&ldquo;No supported app for this NFC tag&rdquo;</b>? The page was not scanning.
+                              Tap <b>Start scanning</b>, tap <b>Allow</b> when asked, and keep this tab in front: the scan
+                              pauses when you switch apps.
+                            </span>
+                          </p>
+                        )}
+                        {rfidNfcStatus === 'scanning' && !rfidNfcNote && !rfidRaw.some((r) => r.kind === 'uid') && (
+                          <p className="rp-note">
+                            <i className="fas fa-circle-info" aria-hidden="true"></i>
+                            <span>
+                              Nothing read yet. The aerial is a small patch near the <b>top back</b> of most phones; slide
+                              the card about slowly with the case off. <b>MIFARE Classic</b> cards only read on phones with an
+                              NXP NFC chip; they still work on the Arduino reader.
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {rfidIsPhone && !rfidNfcSupported && (
+                      <p className="rp-note">
+                        <i className="fas fa-circle-info" aria-hidden="true"></i>
+                        <span>This browser cannot read NFC. Use Chrome on an Android phone, or a computer with the USB reader or the Arduino.</span>
+                      </p>
+                    )}
+
+                    {!rfidIsPhone && rfidWebSerialSupported && (
+                      <details className="rp-fold">
+                        <summary><i className="fas fa-chevron-right" aria-hidden="true"></i>The Arduino will not connect?</summary>
+                        <div className="rp-fold-body">
+                          <ol>
+                            <li><b>Close the Arduino IDE Serial Monitor.</b> Only one program can hold the port.</li>
+                            <li>Close any other browser tab connected to this board.</li>
+                            <li>Refresh this page (F5), then press Connect again.</li>
+                            <li>Still nothing? Unplug the board, plug it back in, and pick the port again.</li>
+                          </ol>
+                        </div>
+                      </details>
+                    )}
+
+                    {/* What the reader is actually saying: the answer to "it
+                        will not read". Only drawn while the drawer is open. */}
+                    {rfidReadersOpen && rfidSerialStatus === 'open' && (
+                      <details className="rp-fold" open={rfidShowRaw} onToggle={(e) => setRfidShowRaw(e.currentTarget.open)}>
+                        <summary>
+                          <i className="fas fa-chevron-right" aria-hidden="true"></i>Reader output
+                          <small>{rfidRaw.length} {rfidRaw.length === 1 ? 'line' : 'lines'}</small>
+                        </summary>
+                        {rfidShowRaw && (
+                          <div className="rp-fold-body">
+                            {rfidRaw.length === 0 ? (
+                              <span>Nothing from the reader yet. Startup lines appear here the moment it connects, then a line for every card.</span>
+                            ) : (
+                              <div className="rp-console">
+                                <ul>
+                                  {rfidRaw
+                                    .filter((r) => !(rfidHideDump && r.kind === 'dump'))
+                                    .map((r, i) => (
+                                      <li key={`${r.at.getTime()}-${i}`} className={r.kind}>
+                                        <time>{r.at.toLocaleTimeString()}</time>
+                                        <code>{r.line}</code>
+                                      </li>
+                                    ))}
+                                </ul>
+                              </div>
+                            )}
+                            <div className="rp-dev-acts">
+                              {rfidRaw.some((r) => r.kind === 'dump') && (
+                                <label>
+                                  <input type="checkbox" checked={rfidHideDump} onChange={(e) => setRfidHideDump(e.target.checked)} />
+                                  Hide sector dump
+                                </label>
+                              )}
+                              <button type="button" className="rp-btn rp-sm line" onClick={() => setRfidRaw([])} disabled={!rfidRaw.length}>Clear</button>
+                              <button
+                                type="button"
+                                className="rp-btn rp-sm line"
+                                disabled={!rfidRaw.length}
+                                onClick={() => {
+                                  const text = rfidRaw.map((r) => `${r.at.toLocaleTimeString()}  ${r.line}`).join('\n');
+                                  navigator.clipboard?.writeText(text)
+                                    .then(() => showToast('Reader output copied', 'success'))
+                                    .catch(() => showToast('Could not copy', 'warning'));
+                                }}
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </details>
+                    )}
+                  </div>
+                </RfidDrawer>
+
+                <RfidAskJoy
+                  open={rfidJoy.open}
+                  onClose={rfidCloseJoy}
+                  actorId={userData?.id || ''}
+                  eventId={rfidView === 'events' ? rfidEventId : ''}
+                  scope={rfidView === 'members' ? 'members' : 'events'}
+                  eventTitle={rfidChosenEvent?.title || ''}
+                  dayNumber={rfidEventDay}
+                  dayLabel={rfidDayChosen?.label || ''}
+                  ask={rfidJoy.ask}
+                  onAsked={rfidJoyAsked}
+                  onShowFilter={rfidJoyShowFilter}
+                  onExportList={rfidJoyExportList}
+                />
+
+                <RfidExportDialog
+                  open={!!rfidExport}
+                  onClose={rfidCloseExport}
+                  ctx={rfidExportCtx}
+                  preset={rfidExport}
+                  actorId={userData?.id || ''}
+                  by={myStaffName}
+                />
+              </div>
+            </div>
+
             {renderVerifierForm()}
             {renderSuperAccessScan()}
             {renderCardStockScan()}
-
-            {/* The chosen event, and the way back out of it. */}
-            {rfidPurpose === 'event' && rfidEventId && (
-              <div className="rfid-event-bar">
-                <button
-                  type="button"
-                  className="rfid-back"
-                  onClick={() => {
-                    setRfidEventId('');
-                    setRfidHandTo(null);
-                    setRfidLast(null);
-                    // The counts on the cards have just been changed by
-                    // whatever was done in here.
-                    loadRfidEventCards();
-                  }}
-                >
-                  <i className="fas fa-arrow-left"></i> All events
-                </button>
-                <div className="rfid-event-bar-name">
-                  <b>{rfidChosenEvent?.title || 'Event'}</b>
-                  {rfidChosenEvent?.event_date && (
-                    <em>{formatEventDateTime(rfidChosenEvent.event_date)}</em>
-                  )}
-                </div>
-                {rfidRegSummary && (
-                  <div className="rfid-event-stats">
-                    <span><b>{rfidRegSummary.verified}</b> verified</span>
-                    <span><b>{rfidRegSummary.carded}</b> carded</span>
-                    <span className="in"><b>{rfidRegSummary.attended}</b> checked in</span>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => loadRfidRegs(rfidEventId)}
-                  disabled={rfidRegsLoading}
-                >
-                  <i className="fas fa-rotate"></i> Refresh
-                </button>
-              </div>
-            )}
-
-            {/* ---- Every reader, all live at once ----
-                 There is no reader to pick. A USB reader, the Arduino and a
-                 phone's own aerial can all be present at the same desk, and
-                 all three are listened to together - so a card tapped on any
-                 of them lands in the same place. Each strip below reports the
-                 one thing that can go wrong with that reader, and nothing
-                 about the other two. */}
-            <div className="rfid-readers">
-              <h3 className="rfid-readers-title">
-                <i className="fas fa-satellite-dish"></i> Readers
-                <em>All of these work at the same time &mdash; tap on whichever is to hand.</em>
-              </h3>
-
-              {/* A wedge reader types, so the only thing that can be wrong is
-                  which field has the caret. */}
-              <div className="rfid-reader-row">
-                <span className={`rfid-dot ${rfidFocus ? 'open' : 'opening'}`}></span>
-                <div className="rfid-serial-text">
-                  <b><i className="fas fa-keyboard"></i> USB reader{rfidFocus ? ' \u2014 armed' : ''}</b>
-                  <em>
-                    {rfidFocus
-                      ? 'The next card tapped lands here.'
-                      : 'A USB reader types into whatever has the caret, so the scan box needs it.'}
-                  </em>
-                </div>
-                <button type="button" className="btn-small btn-secondary" onClick={() => rfidBoxRef.current?.focus()}>
-                  <i className="fas fa-crosshairs"></i> Focus scan box
-                </button>
-              </div>
-
-              {/* The Arduino. Connects itself; the button is only for the
-                  first-ever permission and for a board plugged in late. */}
-              <div className="rfid-reader-row">
-                <span className={`rfid-dot ${rfidSerialStatus === 'idle' ? 'idle' : rfidSerialStatus}`}></span>
-                <div className="rfid-serial-text">
-                  <b>
-                    <i className="fas fa-microchip"></i> Arduino + RC522
-                    {rfidSerialStatus === 'open' ? ' \u2014 connected'
-                      : rfidSerialStatus === 'opening' ? ' \u2014 connecting\u2026'
-                        : rfidSerialStatus === 'error' ? ' \u2014 disconnected'
-                          : rfidPaired ? ' \u2014 not plugged in' : ' \u2014 not set up yet'}
-                  </b>
-                  <em>
-                    {!rfidWebSerialSupported
-                      ? 'This browser cannot open a serial port. Use Chrome or Edge on a computer, or one of the other readers.'
-                      : rfidSerialStatus === 'open'
-                        ? 'Connected by itself, and it will do that again every time this screen is opened.'
-                        : rfidPaired
-                          ? 'This board is already allowed \u2014 it connects on its own the moment it is plugged in.'
-                          : 'One click, once. The browser asks which board to use, and never asks again.'}
-                  </em>
-                </div>
-                {rfidWebSerialSupported && (
-                  <label className="rfid-baud">
-                    Baud
-                    <select
-                      className="form-control"
-                      value={rfidBaud}
-                      disabled={rfidSerialStatus === 'open'}
-                      onChange={(e) => setRfidBaud(Number(e.target.value))}
-                    >
-                      {[9600, 19200, 38400, 57600, 115200].map((b) => <option key={b} value={b}>{b}</option>)}
-                    </select>
-                  </label>
-                )}
-                {rfidSerialStatus === 'open' ? (
-                  <button type="button" className="btn-small btn-secondary" onClick={disconnectRfidSerial}>
-                    <i className="fas fa-plug-circle-xmark"></i> Disconnect
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-small btn-primary"
-                    onClick={connectRfidSerial}
-                    disabled={!rfidWebSerialSupported || rfidSerialStatus === 'opening'}
-                  >
-                    <i className="fas fa-plug"></i>
-                    {rfidPaired ? ' Connect' : ' Allow this board'}
-                  </button>
-                )}
-              </div>
-
-              {/* The phone's own aerial. Only worth a row where it can
-                  actually happen - on a desktop it is noise. */}
-              {rfidNfcSupported && (
-                <div className="rfid-reader-row">
-                  <span className={`rfid-dot ${
-                    rfidNfcStatus === 'scanning' ? 'open'
-                      : rfidNfcStatus === 'starting' ? 'opening'
-                        : rfidNfcStatus === 'error' ? 'error' : 'idle'}`}></span>
-                  <div className="rfid-serial-text">
-                    <b>
-                      <i className="fas fa-mobile-screen-button"></i> Phone NFC
-                      {rfidNfcStatus === 'scanning' ? ' \u2014 reading'
-                        : rfidNfcStatus === 'starting' ? ' \u2014 starting\u2026'
-                          : rfidNfcStatus === 'error' ? ' \u2014 could not start'
-                            : !rfidSecureContext ? ' \u2014 needs https://' : ' \u2014 not scanning'}
-                    </b>
-                    <em>
-                      {!rfidSecureContext
-                        ? 'The phone will only allow NFC on a secure page. This address is plain http, so open the deployed https:// site on the phone instead.'
-                        : rfidNfcStatus === 'scanning'
-                          ? 'Hold a card flat against the back of the phone, near the top.'
-                          : 'Not scanning — a card tapped now goes to Android, not to this page. Tap Start scanning and allow NFC when asked.'}
-                    </em>
-                  </div>
-                  {rfidNfcStatus === 'scanning' ? (
-                    <button
-                      type="button"
-                      className="btn-small btn-secondary"
-                      onClick={() => { setRfidNfcHalted(true); stopRfidNfcScan(); }}
-                    >
-                      <i className="fas fa-stop"></i> Stop
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-small btn-primary"
-                      onClick={startRfidNfcScan}
-                      disabled={!rfidSecureContext || rfidNfcStatus === 'starting'}
-                    >
-                      <i className="fas fa-wifi"></i> Start scanning
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* A card the phone saw and could not read. Its own note, not an
-                error banner: nothing is broken and nothing needs pressing. */}
-            {rfidNfcNote && (
-              <p className="rfid-diag-note">
-                <i className="fas fa-circle-info"></i>
-                {rfidNfcNote}
-              </p>
-            )}
-
-            {/* The one Android message everybody hits, answered by name.
-                It is not a fault in the tag or the phone: Android only
-                handles a tag itself when NO app is in reader mode, which for
-                a web page means the scan was not running at that moment. */}
-            {rfidNfcSupported && rfidNfcStatus !== 'scanning' && (
-              <p className="rfid-diag-note">
-                <i className="fas fa-mobile-screen-button"></i>
-                Phone says <b>&ldquo;No supported app for this NFC tag&rdquo;</b>? That is Android
-                handling the card because this page was not scanning. Tap <b>Start scanning</b>
-                above, tap <b>Allow</b> when the phone asks about NFC, and keep this tab in front
-                &mdash; the scan pauses when you switch apps. Once allowed, it starts on its own
-                every time afterwards.
-              </p>
-            )}
-
-            {/* Scanning, and no card has ever read. Said before it is asked,
-                because the honest answer is about the phone's own NFC chip and
-                there is nothing here to adjust. A phone that cannot do MIFARE
-                Classic does not report an error - the card simply does not
-                exist as far as it is concerned, which looks exactly like
-                holding it in the wrong place. */}
-            {rfidNfcStatus === 'scanning' && !rfidNfcNote
-              && !rfidRaw.some((r) => r.kind === 'uid') && (
-              <p className="rfid-diag-note">
-                <i className="fas fa-circle-info"></i>
-                Nothing read yet. The aerial is a small patch near the <b>top back</b> of most
-                phones, so a card held over the middle reads nothing &mdash; slide it about
-                slowly with the case off. If it still does nothing, the cards may be
-                <b> MIFARE Classic</b>, which only phones with an NXP NFC chip can read; those
-                cards still work on the Arduino reader, and NTAG cards or NFC stickers work on
-                every phone.
-              </p>
-            )}
-
-            {rfidError && (
-              <div className="rfid-alert">
-                <i className="fas fa-triangle-exclamation"></i>
-                <div>
-                  <b>{rfidError}</b>
-                  {/* Only once something has actually gone wrong - it is the
-                      answer to "I pressed Connect and nothing happened", not
-                      a wall of text to read before starting. The serial port
-                      is the only reader with an answer this long. */}
-                  {rfidSerialStatus === 'error' && (
-                    <ul>
-                      <li><b>Close the Arduino IDE Serial Monitor.</b> A serial port can only be held by one program, and this is the reason nine times out of ten.</li>
-                      <li>Close any other browser tab connected to this board.</li>
-                      <li>Refresh this page (F5), then press Connect again.</li>
-                      <li>Still nothing? Unplug the board, plug it back in, and pick the port again.</li>
-                    </ul>
-                  )}
-                </div>
-                <button type="button" className="rfid-alert-x" onClick={() => setRfidError('')} aria-label="Dismiss">
-                  <i className="fas fa-xmark"></i>
-                </button>
-              </div>
-            )}
-
-            {/* ---- What the reader is actually saying ----
-                 The panel that answers "it will not read". Silence, a chip
-                 that never answered, and a chip that is fine but is being
-                 shown the wrong kind of card all look identical from the
-                 outside and need completely different fixes. */}
-            {rfidSerialStatus === 'open' && (
-              <div className="rfid-diag">
-                <div className="rfid-diag-row">
-                  <span className={`rfid-chip-pill ${rfidChip ? (rfidChip.ok ? 'ok' : 'bad') : 'wait'}`}>
-                    <i className={`fas ${rfidChip ? (rfidChip.ok ? 'fa-microchip' : 'fa-triangle-exclamation') : 'fa-hourglass-half'}`}></i>
-                    {rfidChip
-                      ? (rfidChip.ok
-                        ? (rfidChip.version ? `RC522 responding (${rfidChip.version})` : 'RC522 responding')
-                        : `RC522 not responding (${rfidChip.version})`)
-                      : 'Waiting for the board…'}
-                  </span>
-                  {rfidLastHeard && (
-                    <span className="rfid-heard">
-                      Last heard {Math.max(0, Math.round((Date.now() - rfidLastHeard.getTime()) / 1000))}s ago
-                    </span>
-                  )}
-                  {rfidCardType && <span className="rfid-type-pill">Last card: {rfidCardType}</span>}
-                  {rfidLiveUid && (
-                    <span className="rfid-uid-pill" title="The number read off the last card">
-                      <i className="fas fa-id-card"></i>
-                      Card UID <code>{formatUid(rfidLiveUid)}</code>
-                    </span>
-                  )}
-                  <button type="button" className="rfid-diag-toggle" onClick={() => setRfidShowRaw((v) => !v)}>
-                    <i className={`fas fa-chevron-${rfidShowRaw ? 'up' : 'down'}`}></i>
-                    {rfidShowRaw ? 'Hide' : 'Show'} reader output
-                  </button>
-                </div>
-
-                {/* The chip never answered. Nothing about the card matters
-                    until this is fixed, so it is said before anything else. */}
-                {rfidChip && !rfidChip.ok && (
-                  <p className="rfid-diag-note bad">
-                    <i className="fas fa-plug-circle-exclamation"></i>
-                    The RC522 is not answering the Arduino. This is wiring or power, not the card.
-                    Check <b>3.3V (never 5V)</b>, then <b>SDA → pin 10</b>, then <b>RST → pin 9</b>.
-                  </p>
-                )}
-
-                {/* The chip is fine and nothing reads. Overwhelmingly this is
-                    a 125 kHz card being held to a 13.56 MHz reader, which no
-                    amount of holding it closer will ever fix. */}
-                {rfidChip && rfidChip.ok && rfidRaw.length === 0 && (
-                  <p className="rfid-diag-note">
-                    <i className="fas fa-circle-info"></i>
-                    The board is alive and waiting. If a card does nothing at all here, it is almost
-                    certainly the <b>wrong frequency</b>: the RC522 reads 13.56&nbsp;MHz (MIFARE / NFC)
-                    only, and the thin white cards and blue fobs sold in most shops are 125&nbsp;kHz.
-                    Hold the card to a phone with NFC on — if the phone reacts, the RC522 can read it.
-                    Try the card that came in the RC522 kit.
-                  </p>
-                )}
-
-                {rfidShowRaw && (
-                  <div className="rfid-console">
-                    {rfidRaw.length === 0 ? (
-                      <p className="rfid-console-empty">
-                        Nothing from the reader yet. Startup lines appear here the moment it connects,
-                        then a line for every card.
-                      </p>
-                    ) : (
-                      <>
-                        <ul>
-                          {rfidRaw
-                            .filter((r) => !(rfidHideDump && r.kind === 'dump'))
-                            .map((r, i) => (
-                              <li key={`${r.at.getTime()}-${i}`} className={r.kind}>
-                                <time>{r.at.toLocaleTimeString()}</time>
-                                <code>{r.line}</code>
-                              </li>
-                            ))}
-                        </ul>
-                        <div className="rfid-console-foot">
-                          {/* Sixty-four rows of hex per tap buries the one
-                              line that matters, so they are folded away by
-                              default and can be brought back when the
-                              question is the wiring rather than the card. */}
-                          {rfidRaw.some((r) => r.kind === 'dump') && (
-                            <label className="rfid-console-filter">
-                              <input
-                                type="checkbox"
-                                checked={rfidHideDump}
-                                onChange={(e) => setRfidHideDump(e.target.checked)}
-                              />
-                              Hide sector dump
-                            </label>
-                          )}
-                          <button type="button" className="btn-small btn-secondary" onClick={() => setRfidRaw([])}>
-                            Clear
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-small btn-secondary"
-                            onClick={() => {
-                              const text = rfidRaw.map((r) => `${r.at.toLocaleTimeString()}  ${r.line}`).join('\n');
-                              navigator.clipboard?.writeText(text)
-                                .then(() => showToast('Reader output copied', 'success'))
-                                .catch(() => showToast('Could not copy', 'warning'));
-                            }}
-                          >
-                            Copy
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!(rfidPurpose === 'event' && !rfidEventId) && (
-            <div className="rfid-layout">
-              {/* ---- The scan pad ---- */}
-              <div className="rfid-pad">
-                <div className={`rfid-target ${rfidBusy ? 'busy' : ''} ${rfidHandTo ? 'handing' : ''} ${rfidLast?.result || ''}`}>
-                  <i className={`fas ${rfidBusy ? 'fa-spinner fa-spin' : rfidHandTo ? 'fa-hand-holding' : 'fa-id-card'}`}></i>
-                  <h3>
-                    {rfidBusy ? 'Reading…'
-                      : rfidHandTo ? `Tap the card for ${rfidHandTo.attendee_name}`
-                        : 'Tap a card'}
-                  </h3>
-                  <p>
-                    {rfidHandTo
-                      ? 'The next card tapped becomes theirs for this event.'
-                      : rfidPurpose === 'event' && !rfidEventId
-                        ? 'Choose an event above first.'
-                        : rfidReadyHint}
-                  </p>
-                  {/* The number, the instant it is read. Who it belongs to
-                      takes a round trip to the server; that the reader got
-                      something does not, and seeing it removes the whole
-                      question of whether the tap registered at all. */}
-                  {rfidLiveUid && (
-                    <div className="rfid-live-uid">
-                      <span>Card UID</span>
-                      <code>{formatUid(rfidLiveUid)}</code>
-                    </div>
-                  )}
-
-                  {rfidHandTo && (
-                    <button type="button" className="rfid-cancel-hand" onClick={() => setRfidHandTo(null)}>
-                      Cancel
-                    </button>
-                  )}
-
-                  {/* Keyboard readers type into whatever has focus. Giving them
-                      somewhere to type - and keeping it focused - is the whole
-                      trick; without it the number lands in the last field the
-                      person clicked. */}
-                  {/* A capture box is for a reader that TYPES. The phone
-                      does not type, and on a phone this box does nothing
-                      except summon the on-screen keyboard over the card
-                      being tapped. */}
-                  <input
-                    ref={rfidBoxRef}
-                    className="rfid-catch"
-                    type="text"
-                    hidden={rfidIsPhone}
-                    autoComplete="off"
-                    spellCheck="false"
-                    placeholder="Waiting for a card…"
-                    aria-label="Card number"
-                    onFocus={() => setRfidFocus(true)}
-                    onBlur={() => setRfidFocus(false)}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter') return;
-                      e.preventDefault();
-                      const v = e.currentTarget.value;
-                      e.currentTarget.value = '';
-                      if (isPlausibleUid(v)) routeRfidTap(v, 'keyboard');
-                    }}
-                  />
-                </div>
-
-                <label className="rfid-toggle" hidden={rfidPurpose === 'event'}>
-                  <input
-                    type="checkbox"
-                    checked={rfidAutoAttend}
-                    onChange={(e) => setRfidAutoAttend(e.target.checked)}
-                  />
-                  <span>
-                    Mark present on tap
-                    <em>Off while registering cards, on at the door.</em>
-                  </span>
-                </label>
-
-                {/* Typing a number in by hand: for a card whose reader is not
-                    to hand, and for testing the wiring before anybody arrives. */}
-                <div className="rfid-manual">
-                  <input
-                    className="form-control"
-                    value={rfidManual}
-                    onChange={(e) => setRfidManual(e.target.value)}
-                    placeholder="…or type a card number"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && isPlausibleUid(rfidManual)) {
-                        routeRfidTap(rfidManual, 'manual');
-                        setRfidManual('');
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={!isPlausibleUid(rfidManual) || rfidBusy}
-                    onClick={() => { routeRfidTap(rfidManual, 'manual'); setRfidManual(''); }}
-                  >
-                    Look up
-                  </button>
-                </div>
-
-                {/* ---- Who just tapped, at an event door ---- */}
-                {rfidLast?.mode === 'event' && (
-                  <div className={`rfid-result ${rfidLast.result === 'checked_in' ? 'matched' : rfidLast.result === 'already_in' ? 'unknown' : 'inactive'}`}>
-                    {rfidLast.registration ? (
-                      <div className="rfid-result-who">
-                        <div className="rfid-avatar">
-                          {personInitials(rfidLast.registration.attendee_name)}
-                        </div>
-                        <div>
-                          <b>{rfidLast.registration.attendee_name}</b>
-                          <em>{rfidLast.registration.church_name || rfidLast.registration.attendee_mobile || 'Attendee'}</em>
-                        </div>
-                      </div>
-                    ) : null}
-                    <p className="rfid-result-msg">
-                      <i className={`fas ${rfidLast.result === 'checked_in' ? 'fa-circle-check'
-                        : rfidLast.result === 'already_in' ? 'fa-clock-rotate-left' : 'fa-circle-exclamation'}`}></i>
-                      {rfidLast.message}
-                    </p>
-                    <code className="rfid-uid">{formatUid(rfidLast.uid)}</code>
-                  </div>
-                )}
-
-                {/* ---- Who just tapped ---- */}
-                {rfidLast && rfidLast.mode !== 'event' && (
-                  <div className={`rfid-result ${rfidLast.result}`}>
-                    {rfidLast.result === 'matched' && rfidLast.user ? (
-                      <>
-                        <div className="rfid-result-who">
-                          <div className="rfid-avatar">
-                            {personInitials(`${rfidLast.user.firstname || ''} ${rfidLast.user.lastname || ''}`)}
-                          </div>
-                          <div>
-                            <b>{rfidLast.user.firstname} {rfidLast.user.lastname}</b>
-                            <em>{rfidLast.user.ministry || rfidLast.user.role || 'Member'}</em>
-                          </div>
-                        </div>
-                        <p className="rfid-result-msg"><i className="fas fa-circle-check"></i> {rfidLast.message}</p>
-                      </>
-                    ) : rfidLast.result === 'inactive' ? (
-                      <p className="rfid-result-msg"><i className="fas fa-ban"></i> {rfidLast.message}</p>
-                    ) : (
-                      <p className="rfid-result-msg"><i className="fas fa-circle-question"></i> {rfidLast.message}</p>
-                    )}
-                    <code className="rfid-uid">{formatUid(rfidLast.uid)}</code>
-                  </div>
-                )}
-              </div>
-
-              {/* ---- Recent taps ---- */}
-              <aside className="rfid-log">
-                <h3><i className="fas fa-clock-rotate-left"></i> Recent taps</h3>
-                {rfidScans.length === 0 ? (
-                  <p className="rfid-empty">Nothing has been tapped yet.</p>
-                ) : (
-                  <ul>
-                    {rfidScans.map((sc) => (
-                      <li key={sc.id} className={sc.result}>
-                        <span className="rfid-log-who">
-                          {sc.users
-                            ? `${sc.users.firstname || ''} ${sc.users.lastname || ''}`.trim()
-                            : 'Unregistered card'}
-                        </span>
-                        <code>{formatUid(sc.uid)}</code>
-                        <time>{formatDateTime(sc.scanned_at)}</time>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </aside>
-            </div>
-            )}
-
-            {/* ---- The door list ---- */}
-            {rfidPurpose === 'event' ? (
-              !rfidEventId ? null : rfidRegsLoading ? (
-                <p className="events-empty-msg">Loading the door list…</p>
-              ) : (
-                <>
-                  <div className="rfid-cards-head">
-                    <h3>On the list <span className="rfid-count">{rfidRegs.length}</span></h3>
-                    <div className="evt-search">
-                      <i className="fas fa-magnifying-glass"></i>
-                      <input
-                        type="search"
-                        autoComplete="new-password"
-                        data-lpignore="true"
-                        data-form-type="other"
-                        value={rfidRegSearch}
-                        onChange={(e) => setRfidRegSearch(e.target.value)}
-                        placeholder="Search attendees"
-                        aria-label="Search attendees"
-                      />
-                    </div>
-                  </div>
-
-                  {rfidRegs.length === 0 ? (
-                    <p className="events-empty-msg">
-                      Nobody is verified for this event yet. Only verified registrations can be
-                      given a card &mdash; verify them under Events first.
-                    </p>
-                  ) : (
-                    <div className="evt-table-wrapper evt-table-steady">
-                      <table className="evt-table">
-                        <thead>
-                          <tr>
-                            <th>Attendee</th><th>Church</th><th>Card</th>
-                            <th>Checked in</th><th style={{ textAlign: 'right' }}>Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rfidRegs
-                            .filter((r) => {
-                              const q = rfidRegSearch.trim().toLowerCase();
-                              if (!q) return true;
-                              return `${r.attendee_name || ''} ${r.church_name || ''} ${r.attendee_mobile || ''}`
-                                .toLowerCase().includes(q);
-                            })
-                            .map((r) => (
-                              <tr key={r.id} className={r.attended ? 'rfid-row-in' : ''}>
-                                <td className="evt-cell-name evt-td-primary" data-label="Attendee">{r.attendee_name}</td>
-                                <td data-label="Church">{r.church_name || <span className="evt-muted">—</span>}</td>
-                                <td data-label="Card">
-                                  {r.card ? (
-                                    <span className="rfid-has-card">
-                                      <i className="fas fa-id-card"></i>
-                                      <code>{formatUid(r.card.uid)}</code>
-                                    </span>
-                                  ) : <span className="evt-muted">none</span>}
-                                </td>
-                                <td data-label="Checked in">
-                                  {r.attended
-                                    ? <span className="ap-status ap-status-released">{r.attended_at ? formatDateTime(r.attended_at) : 'Yes'}</span>
-                                    : <span className="ap-status ap-status-pending">Not yet</span>}
-                                </td>
-                                <td data-label="Actions" style={{ textAlign: 'right' }}>
-                                  <div className="rfid-row-actions">
-                                    {/* Arms the readers for this one person: the
-                                        next card tapped on ANY of them becomes
-                                        theirs. Which reader it comes from is
-                                        not a decision anybody has to make. */}
-                                    <button
-                                      type="button"
-                                      className={`btn-small ${rfidHandTo?.id === r.id ? 'btn-primary' : 'btn-secondary'}`}
-                                      onClick={() => {
-                                        setRfidHandTo(rfidHandTo?.id === r.id ? null : r);
-                                        setTimeout(() => rfidBoxRef.current?.focus(), 50);
-                                      }}
-                                    >
-                                      <i className="fas fa-id-card"></i>
-                                      {rfidHandTo?.id === r.id ? ' Waiting for a tap\u2026'
-                                        : r.card ? ' Replace RFID' : ' Assign RFID'}
-                                    </button>
-                                    {r.card && (
-                                      <button type="button" className="btn-small btn-danger" onClick={() => takeBackRfidEventCard(r)}>
-                                        Take back
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </>
-              )
-            ) : (
-            <>
-            {/* ---- Cards on file ---- */}
-            <div className="rfid-cards-head">
-              <h3>Registered cards <span className="rfid-count">{rfidCards.length}</span></h3>
-              <div className="evt-search">
-                <i className="fas fa-magnifying-glass"></i>
-                <input
-                  type="search"
-                  autoComplete="new-password"
-                  data-lpignore="true"
-                  data-form-type="other"
-                  value={rfidCardSearch}
-                  onChange={(e) => setRfidCardSearch(e.target.value)}
-                  placeholder="Search by name or card"
-                  aria-label="Search registered cards"
-                />
-              </div>
-              <button type="button" className="btn-secondary" onClick={loadRfidCards} disabled={rfidLoading}>
-                <i className="fas fa-rotate"></i> Refresh
-              </button>
-            </div>
-
-            {rfidLoading ? (
-              <p className="events-empty-msg">Loading cards…</p>
-            ) : rfidVisibleCards.length === 0 ? (
-              <p className="events-empty-msg">
-                {rfidCards.length === 0
-                  ? 'No cards registered yet. Tap an unknown card above and it will ask who it belongs to.'
-                  : 'No cards match that search.'}
-              </p>
-            ) : (
-              <div className="evt-table-wrapper evt-table-steady">
-                <table className="evt-table">
-                  <thead>
-                    <tr>
-                      <th>Member</th><th>Card number</th><th>Label</th>
-                      <th>Last used</th><th>Taps</th><th>Status</th>
-                      <th style={{ textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rfidVisibleCards.map((c) => (
-                      <tr key={c.id}>
-                        <td className="evt-cell-name evt-td-primary" data-label="Member">
-                          {c.users ? `${c.users.firstname || ''} ${c.users.lastname || ''}`.trim() : 'Unknown member'}
-                          {c.users?.ministry && <em className="rfid-sub"> · {c.users.ministry}</em>}
-                        </td>
-                        <td data-label="Card number"><code>{formatUid(c.uid)}</code></td>
-                        <td data-label="Label">{c.label || <span className="evt-muted">—</span>}</td>
-                        <td data-label="Last used">{c.last_seen_at ? formatDateTime(c.last_seen_at) : <span className="evt-muted">never</span>}</td>
-                        <td data-label="Taps">{c.scan_count || 0}</td>
-                        <td data-label="Status">
-                          <span className={`ap-status ${c.is_active ? 'ap-status-released' : 'ap-status-cancelled'}`}>
-                            {c.is_active ? 'Active' : 'Lost'}
-                          </span>
-                        </td>
-                        <td data-label="Actions" style={{ textAlign: 'right' }}>
-                          <div className="rfid-row-actions">
-                            <button type="button" className="btn-small btn-secondary" onClick={() => setRfidCardActive(c, !c.is_active)}>
-                              {c.is_active ? 'Mark lost' : 'Reactivate'}
-                            </button>
-                            <button type="button" className="btn-small btn-danger" onClick={() => removeRfidCard(c)}>
-                              Remove
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            </>
-            )}
-
             {/* ---- Giving an unknown card to a member ---- */}
             {rfidAssign && (
               <div className="evt-modal-overlay" onClick={() => !rfidBusy && setRfidAssign(null)}>
@@ -39103,7 +38812,7 @@ ${row('Change', rc.change, 'change')}
                             <span style={{ background: 'rgba(156,39,176,0.25)', color: '#ce93d8', fontSize: '0.7rem', padding: '3px 8px', borderRadius: 8, fontWeight: 600 }}>{sub.role_type || 'Song Leader'}</span>
                           </div>
                           <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.55)', fontStyle: 'italic' }}><i className="fas fa-quote-left" style={{ marginRight: 4, fontSize: '0.65rem' }}></i>{sub.reason}</span>
-                          <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)} style={{ alignSelf: 'flex-end', padding: '6px 16px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #9c27b0, #7b1fa2)', color: '#fff', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)} style={{ alignSelf: 'flex-end', padding: '6px 16px', borderRadius: 8, border: 'none', background: 'var(--ui-p)', color: 'var(--ui-p-ink)', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
                             <i className="fas fa-hand-holding-heart"></i> I&apos;ll Sub!
                           </button>
                         </div>
@@ -39272,7 +38981,7 @@ ${row('Change', rc.change, 'change')}
                               <span style={{ background: 'rgba(156,39,176,0.25)', color: '#ce93d8', fontSize: '0.7rem', padding: '3px 8px', borderRadius: 8, fontWeight: 600 }}>{sub.role_type || 'Song Leader'}</span>
                             </div>
                             <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.55)', fontStyle: 'italic' }}><i className="fas fa-quote-left" style={{ marginRight: 4, fontSize: '0.65rem' }}></i>{sub.reason}</span>
-                            <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)} style={{ alignSelf: 'flex-end', padding: '6px 16px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #9c27b0, #7b1fa2)', color: '#fff', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)} style={{ alignSelf: 'flex-end', padding: '6px 16px', borderRadius: 8, border: 'none', background: 'var(--ui-p)', color: 'var(--ui-p-ink)', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
                               <i className="fas fa-hand-holding-heart"></i> I&apos;ll Sub!
                             </button>
                           </div>

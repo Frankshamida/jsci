@@ -59,6 +59,12 @@ const DASHBOARD_SECTIONS = [
   // Dashboard > Church News: the website's news inside the dashboard. A story
   // is /church-news/<slug> (rewritten below).
   'church-news',
+  // Dashboard > Events RFID (Admins, the Super Admin).
+  'rfid-reader',
+  // Dashboard > Song Playlist and Dashboard > ISOM inquiries: buttons in the
+  // dashboard open them, so a reload of their address has to come back here.
+  'song-playlist',
+  'isom-inquiries',
 ];
 
 // Maintenance: with MAINTENANCE_MODE=1 in the environment, every page shows
@@ -97,6 +103,12 @@ const nextConfig = {
     return [
       // Dashboard > Live & Videos is Dashboard > Social Media.
       { source: '/live-stream-management', destination: '/social-media', permanent: true },
+      // The door's name screen lives at /rfid-chekin-display (its install
+      // settings and every link point there). The correct spelling, typed at a
+      // TV with a remote, goes to it - with its ?query - instead of rendering a
+      // second copy without those settings. Not permanent, so the two can
+      // still be swapped round later without browsers holding on to this.
+      { source: '/rfid-checkin-display', destination: '/rfid-chekin-display', permanent: false },
     ];
   },
   async rewrites() {

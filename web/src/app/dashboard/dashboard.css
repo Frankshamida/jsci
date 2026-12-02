@@ -10911,15 +10911,17 @@ body.dark-mode .lu-selected-user-chip.excused { background: rgba(220,53,69,0.08)
 .lu-sub-request-actions {
   display: flex; gap: 8px;
 }
+/* Off-brand purple until the Button Kit: now the gold primary. */
 .lu-sub-accept-btn {
   display: flex; align-items: center; gap: 6px;
   padding: 7px 16px; border-radius: 8px; border: none;
-  background: linear-gradient(135deg, #9c27b0, #7b1fa2); color: #fff;
-  font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.2s;
+  background: var(--ui-p); color: var(--ui-p-ink);
+  font-size: 0.78rem; font-weight: 600; cursor: pointer;
+  transition: transform 0.22s var(--ui-ease), box-shadow 0.22s var(--ui-ease), background-color 0.16s;
 }
 .lu-sub-accept-btn:hover {
-  background: linear-gradient(135deg, #ab47bc, #8e24aa);
-  transform: translateY(-1px); box-shadow: 0 3px 10px rgba(156,39,176,0.3);
+  background: var(--ui-p-hover);
+  transform: translateY(-1px); box-shadow: 0 8px 18px -10px var(--ui-p-glow);
 }
 
 /* --- Admin sub notification card --- */
@@ -10959,8 +10961,8 @@ body.dark-mode .lu-selected-user-chip.excused { background: rgba(220,53,69,0.08)
   border-left: 3px solid #9c27b0;
 }
 .lu-sub-modal-desc i { color: #9c27b0; margin-right: 5px; }
-.lu-sub-submit-btn { background: linear-gradient(135deg, #9c27b0, #7b1fa2) !important; }
-.lu-sub-submit-btn:hover { background: linear-gradient(135deg, #ab47bc, #8e24aa) !important; }
+.lu-sub-submit-btn { background: var(--ui-p) !important; color: var(--ui-p-ink) !important; }
+.lu-sub-submit-btn:hover { background: var(--ui-p-hover) !important; }
 
 /* --- Thank you modal header --- */
 .lu-thankyou-modal-header { background: rgba(233,30,99,0.06) !important; }
@@ -11066,7 +11068,7 @@ body.dark-mode .lu-sub-request-avatar span { color: #ce93d8; }
 body.dark-mode .lu-sub-request-info strong { color: #eee; }
 body.dark-mode .lu-sub-request-date { color: #888; }
 body.dark-mode .lu-sub-request-reason { color: #999; }
-body.dark-mode .lu-sub-accept-btn { background: linear-gradient(135deg, #9c27b0, #7b1fa2); }
+body.dark-mode .lu-sub-accept-btn { background: var(--ui-p); }
 body.dark-mode .lu-sub-admin-card { background: #1e1e1e !important; border-color: rgba(156,39,176,0.25) !important; }
 body.dark-mode .lu-sub-admin-header { background: rgba(156,39,176,0.08) !important; color: #ce93d8 !important; }
 body.dark-mode .lu-sub-admin-item { background: rgba(156,39,176,0.05) !important; border-color: rgba(156,39,176,0.12) !important; }
@@ -12000,101 +12002,209 @@ body.dark-mode .paw-past-tag { background: rgba(255,255,255,0.06); color: #666; 
 }
 
 /* ============================================
-   SHARED FORM ELEMENTS
+   SHARED FORM ELEMENTS (the Button Kit; tokens in app/brand-ui.css)
+   Labels sit above the field: 14px, sentence case, 6px above it, 16px
+   between fields. A field is as tall as the buttons beside it - 40px with a
+   mouse, 48px by touch, with 16px text there so an iPhone does not zoom in.
+   Heights come from padding, so a screen that sets its own height still wins.
    ============================================ */
 .form-group {
-  margin-bottom: 15px;
+  margin-bottom: 16px;
+}
+
+.form-group:last-child {
+  margin-bottom: 0;
 }
 
 .form-group label {
   display: block;
   margin-bottom: 6px;
   font-weight: 600;
-  font-size: 0.85rem;
-  color: #333;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--ui-f-label);
 }
 
 .form-control,
 .form-select {
   width: 100%;
-  padding: 10px 14px;
-  border: 1px solid #ddd;
-  border-radius: 10px;
+  padding: var(--ui-pad-in) 14px;
+  border: 1.5px solid var(--ui-f-line);
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-f-bg);
+  color: var(--ui-f-ink);
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: var(--ui-f-in);
+  line-height: 1.35;
   outline: none;
-  transition: border-color 0.2s;
+  transition: border-color 0.16s, box-shadow 0.16s, background-color 0.16s;
   box-sizing: border-box;
+}
+
+.form-control::placeholder { color: var(--ui-f-ph); opacity: 1; }
+textarea.form-control { line-height: 1.5; resize: vertical; }
+
+.form-control:where(:hover:not(:focus, :disabled)),
+.form-select:where(:hover:not(:focus, :disabled)) {
+  border-color: var(--ui-f-line-h);
 }
 
 .form-control:focus,
 .form-select:focus {
-  border-color: var(--primary);
+  border-color: var(--ui-p);
+  box-shadow: 0 0 0 4px var(--ui-f-ring);
 }
 
-.required { color: var(--danger); }
+.form-control:disabled,
+.form-select:disabled {
+  background-color: var(--ui-f-dis);
+  color: var(--ui-f-help);
+  cursor: not-allowed;
+}
 
-.btn-primary {
-  padding: 12px 25px;
-  background: linear-gradient(135deg, var(--primary), var(--secondary));
-  color: #fff;
-  border: none;
-  border-radius: 10px;
+.required { color: var(--ui-f-err); }
+
+/* ============================================
+   BUTTONS (the Button Kit; tokens in app/brand-ui.css)
+   One gold family in light and dark mode:
+     .btn-primary    the main action: gold with white text (light), yellow
+                     with navy text (dark). Lifts, glows and a sheen sweeps
+                     across once on hover.
+     .btn-secondary  the other action: a gold outline that fills softly.
+     .btn-small      the small size of any of them.
+     .btn-danger / .btn-success  delete / confirm.
+   What a button never had before (inline-flex, gap) is in :where(), so a
+   screen that already lays its buttons out its own way still wins. Hover
+   effects are for a mouse only, so a phone never keeps a "stuck" lift.
+   ============================================ */
+:where(.btn-primary, .btn-secondary, .btn-small, .btn-danger, .btn-success) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  line-height: 1.2;
+  text-decoration: none;
+  vertical-align: middle;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.btn-success {
+  padding: var(--ui-pad-md) 18px;
+  border: 1.5px solid transparent;
+  border-radius: var(--ui-radius);
   font-family: inherit;
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: var(--ui-f-md);
   cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
+  background-repeat: no-repeat;
+  transition: transform 0.22s var(--ui-ease), box-shadow 0.22s var(--ui-ease), background-color 0.16s, color 0.16s, border-color 0.16s, background-size 0.28s var(--ui-ease);
 }
 
-.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(146,108,21,0.3); }
-.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+.btn-primary {
+  background-color: var(--ui-p);
+  background-image: linear-gradient(105deg, transparent 42%, var(--ui-sheen) 50%, transparent 58%);
+  background-size: 250% 100%;
+  background-position: 100% 0;
+  color: var(--ui-p-ink);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 1px 2px rgba(0,0,0,0.14);
+}
 
 .btn-secondary {
-  padding: 8px 16px;
-  background: transparent;
-  border: 1px solid var(--primary);
-  color: var(--primary);
+  background-color: transparent;
+  background-image: linear-gradient(var(--ui-soft-fill), var(--ui-soft-fill));
+  background-position: bottom;
+  background-size: 100% 0%;
+  border-color: var(--ui-soft-line);
+  color: var(--ui-soft-ink);
+}
+
+.btn-danger { background-color: var(--ui-danger); color: var(--ui-danger-ink); }
+.btn-success { background-color: var(--ui-ok); color: var(--ui-ok-ink); }
+.btn-warning { background: var(--warning); color: #333; }
+
+.btn-small {
+  padding: var(--ui-pad-sm) 12px;
+  border: 1.5px solid transparent;
   border-radius: 8px;
   cursor: pointer;
   font-family: inherit;
-  font-size: 0.85rem;
-  transition: all 0.2s;
-}
-
-.btn-secondary:hover {
-  background: var(--primary);
-  color: #fff;
-}
-
-/* ============================================
-   BUTTON VARIANTS
-   ============================================ */
-.btn-small {
-  padding: 5px 12px;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.78rem;
+  font-size: var(--ui-f-sm);
   font-weight: 600;
-  transition: all 0.2s;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  gap: 6px;
+  color: var(--ui-quiet-ink);
+  background-color: transparent;
+  transition: transform 0.22s var(--ui-ease), box-shadow 0.22s var(--ui-ease), background-color 0.16s, color 0.16s, border-color 0.16s, background-size 0.28s var(--ui-ease);
+}
+.btn-small.btn-primary { background-color: var(--ui-p); color: var(--ui-p-ink); }
+.btn-small.btn-secondary { background-color: transparent; border-color: var(--ui-soft-line); color: var(--ui-soft-ink); }
+.btn-small.btn-danger { background-color: var(--ui-danger); color: var(--ui-danger-ink); }
+.btn-small.btn-success { background-color: var(--ui-ok); color: var(--ui-ok-ink); }
+
+@media (hover: hover) {
+  .btn-primary:hover {
+    background-color: var(--ui-p-hover);
+    background-position: 0 0;
+    transform: translateY(-2px);
+    box-shadow: 0 12px 24px -10px var(--ui-p-glow), 0 2px 5px rgba(0,0,0,0.1);
+    transition: transform 0.22s var(--ui-ease), box-shadow 0.22s var(--ui-ease), background-color 0.16s, color 0.16s, background-position 0.7s var(--ui-ease);
+  }
+  .btn-secondary:hover {
+    background-size: 100% 100%;
+    border-color: var(--ui-soft-ink);
+    color: var(--ui-soft-ink);
+    transform: translateY(-1px);
+  }
+  .btn-small:hover { transform: translateY(-1px); }
+  .btn-small:where(:not(.btn-primary, .btn-secondary, .btn-danger, .btn-success)):hover { background-color: var(--ui-quiet-fill); }
+  .btn-small.btn-primary:hover { background-color: var(--ui-p-hover); }
+  .btn-danger:hover { background-color: var(--ui-danger-hover); transform: translateY(-1px); box-shadow: 0 8px 18px -10px var(--ui-danger); }
+  .btn-success:hover { background-color: var(--ui-ok-hover); transform: translateY(-1px); box-shadow: 0 8px 18px -10px var(--ui-ok); }
 }
 
-.btn-small:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
+.btn-primary:active,
+.btn-secondary:active,
+.btn-small:active,
+.btn-danger:active,
+.btn-success:active {
+  transform: translateY(0) scale(0.97);
+  box-shadow: none;
+  transition-duration: 0.09s;
+}
 
-.btn-success { background: var(--success); color: #fff; }
-.btn-danger { background: var(--danger); color: #fff; }
-.btn-warning { background: var(--warning); color: #333; }
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.btn-small:focus-visible,
+.btn-danger:focus-visible,
+.btn-success:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 3px;
+}
 
-.btn-small.btn-primary { background: var(--primary); color: #fff; }
-.btn-small.btn-secondary { background: #6c757d; color: #fff; }
-.btn-small.btn-success { background: var(--success); color: #fff; }
-.btn-small.btn-danger { background: var(--danger); color: #fff; }
-.btn-small.btn-warning { background: var(--warning); color: #333; }
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-small:disabled,
+.btn-danger:disabled,
+.btn-success:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+.btn-primary:disabled { background-position: 100% 0; }
+.btn-secondary:disabled { background-size: 100% 0%; }
+
+/* Phones: a dialog's buttons fill its row, Cancel first and the main action
+   last (Events dialogs and the Social Media dialog already do this). */
+@media (max-width: 600px) {
+  .edit-user-modal-footer:not(.um-setup-footer) > button,
+  .lu-excuse-modal-footer > button {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+}
 
 .notification-badge {
   background: var(--danger);
@@ -12109,24 +12219,21 @@ body.dark-mode .paw-past-tag { background: rgba(255,255,255,0.06); color: #666; 
 }
 
 /* ============================================
-   FORM SELECT
+   FORM SELECT: the field look, with its own arrow (appearance is off)
    ============================================ */
 .form-select {
-  width: 100%;
-  padding: 10px 15px;
-  border: 2px solid #e0e0e0;
-  border-radius: 10px;
-  font-family: inherit;
-  font-size: 0.9rem;
-  transition: border-color 0.3s;
-  background: #fff;
   -webkit-appearance: none;
   appearance: none;
+  padding-right: 40px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2362626e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px 8px;
+  cursor: pointer;
 }
 
-.form-select:focus {
-  border-color: var(--primary);
-  outline: none;
+body.dark-mode .form-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a6a6bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* ============================================
@@ -13132,20 +13239,24 @@ body.dark-mode .collapse-toggle:hover {
   border-color: rgba(255,255,255,0.15);
 }
 
+/* The dark tokens are on <body> too, so a pop-up rendered on body
+   (createPortal) is dark like the page under it. */
 body.dark-mode .dashboard-wrapper {
   background: #1a1a2e;
+}
+
+body.dark-mode {
   --bg-card: #252540;
   --text-primary: #e0e0e0;
   --text-secondary: #a0a0b8;
   --border-color: #3a3a5c;
-  /* #2d2d44 is the colour every other input in dark mode already uses (see
-     `body.dark-mode .form-control`), so the pastor field with its "Ptr."
-     prefix now matches the boxes either side of it instead of being the one
-     white thing in the dialog. */
-  --input-bg: #2d2d44;
+  /* The field colour of the Button Kit (--ui-f-bg, what .form-control uses
+     in dark mode), so a field drawn with var(--input-bg) - the pastor field
+     with its "Ptr." prefix - matches the boxes either side of it. */
+  --input-bg: #1c1c33;
   --card-bg: #252540;
   --text-muted: #a0a0b8;
-  --bg-input: #2d2d44;
+  --bg-input: #1c1c33;
   --bg-secondary: #1e1e2e;
   /* Warm dark, matching the tone the event tables already use for their
      headers (#26241c) - `--bg-subtle` is a cream in light mode and turning it
@@ -13312,8 +13423,9 @@ body.dark-mode .lineup-mm-note {
 }
 body.dark-mode .lineup-mm-note strong { color: #90e0ef; }
 
-body.dark-mode .form-control,
-body.dark-mode .form-select,
+/* .form-control and .form-select take their dark colours from the Button
+   Kit tokens (brand-ui.css): #1c1c33 with a #6E6E96 edge, which reads as a
+   field on a #252540 card where #2d2d44 on #252540 did not (1.1:1). */
 body.dark-mode .chat-input {
   background: #2d2d44;
   border-color: #3a3a5c;
@@ -14330,9 +14442,9 @@ body.dark-mode .calendar-table th { color: #999; }
 
 .edit-user-modal-body .form-group label {
   font-weight: 600;
-  font-size: 0.85rem;
-  color: var(--text-primary, #333);
-  margin-bottom: 4px;
+  font-size: 14px;
+  color: var(--ui-f-label);
+  margin-bottom: 6px;
   display: block;
 }
 
@@ -18055,8 +18167,8 @@ body.dark-mode .perm-ctrl-confirm-cancel:hover {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  background: linear-gradient(135deg, #6366f1, #818cf8);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
   border: none;
   padding: 14px 36px;
   border-radius: 50px;
@@ -18065,14 +18177,14 @@ body.dark-mode .perm-ctrl-confirm-cancel:hover {
   cursor: pointer;
   transition: all 0.3s ease;
   animation: accountDeletedSlideUp 0.6s 1.5s ease both;
-  box-shadow: 0 4px 20px rgba(99, 102, 241, 0.3);
+  box-shadow: 0 4px 20px -8px var(--ui-p-glow);
   font-family: var(--font-body);
 }
 
 .account-deleted-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 30px rgba(99, 102, 241, 0.45);
-  background: linear-gradient(135deg, #818cf8, #6366f1);
+  box-shadow: 0 12px 24px -10px var(--ui-p-glow);
+  background: var(--ui-p-hover);
 }
 
 .account-deleted-btn i {
@@ -19259,12 +19371,13 @@ body.dark-mode .paw-card-action-btn.substitute {
   box-shadow: 0 4px 15px rgba(255, 193, 7, 0.3);
 }
 .paw-quick-action-btn.substitute {
-  background: linear-gradient(135deg, #9c27b0, #7b1fa2);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
 }
 .paw-quick-action-btn.substitute:hover {
+  background: var(--ui-p-hover);
   transform: translateY(-2px);
-  box-shadow: 0 4px 15px rgba(156, 39, 176, 0.3);
+  box-shadow: 0 10px 20px -10px var(--ui-p-glow);
 }
 
 /* Quick Actions History */
@@ -19923,8 +20036,8 @@ body.dark-mode .paw-card-action-btn.substitute {
   padding: 10px;
   border: none;
   border-radius: 10px;
-  background: linear-gradient(135deg, #9c27b0, #7b1fa2);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
   font-size: 0.85rem;
   font-weight: 700;
   cursor: pointer;
@@ -19935,8 +20048,9 @@ body.dark-mode .paw-card-action-btn.substitute {
   transition: all 0.2s;
 }
 .paw-open-sub-accept-btn:hover {
+  background: var(--ui-p-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 15px rgba(156, 39, 176, 0.3);
+  box-shadow: 0 10px 20px -10px var(--ui-p-glow);
 }
 
 /* Light mode */
@@ -20165,8 +20279,8 @@ body:not(.dark-mode) .paw-quick-history-reason {
   padding: 10px 20px;
   border-radius: 12px;
   border: none;
-  background: linear-gradient(135deg, #00b4d8, #0077b6);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
   font-weight: 700;
   font-size: 0.88rem;
   cursor: pointer;
@@ -20174,8 +20288,9 @@ body:not(.dark-mode) .paw-quick-history-reason {
   white-space: nowrap;
 }
 .lyrics-create-btn:hover {
+  background: var(--ui-p-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(0, 180, 216, 0.35);
+  box-shadow: 0 10px 20px -10px var(--ui-p-glow);
 }
 
 .lyrics-search-bar {
@@ -20490,8 +20605,8 @@ body:not(.dark-mode) .paw-quick-history-reason {
   padding: 8px 16px;
   border-radius: 8px;
   border: none;
-  background: linear-gradient(135deg, #00b4d8, #0077b6);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
   font-weight: 600;
   font-size: 0.8rem;
   cursor: pointer;
@@ -20501,7 +20616,8 @@ body:not(.dark-mode) .paw-quick-history-reason {
   transition: all 0.2s;
 }
 .lyrics-format-btn:hover:not(:disabled) {
-  box-shadow: 0 3px 10px rgba(0,180,216,0.3);
+  background: var(--ui-p-hover);
+  box-shadow: 0 10px 20px -10px var(--ui-p-glow);
 }
 .lyrics-format-btn:disabled {
   opacity: 0.5;
@@ -22837,8 +22953,8 @@ body.dark-mode .live-share-copy-input {
 
 /* Read my greetings button */
 .bday-greet-read-mine-btn {
-  background: linear-gradient(135deg, #d63384, #e91e8c);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
   font-family: var(--font-body);
   font-size: 0.85rem;
   font-weight: 600;
@@ -22850,16 +22966,17 @@ body.dark-mode .live-share-copy-input {
   align-items: center;
   gap: 8px;
   transition: all 0.3s;
-  box-shadow: 0 4px 15px rgba(214,51,132,0.3);
+  box-shadow: 0 4px 15px -6px var(--ui-p-glow);
   animation: bdayGiftPulse 2s ease infinite;
 }
 .bday-greet-read-mine-btn:hover {
+  background: var(--ui-p-hover);
   transform: translateY(-2px) scale(1.03);
-  box-shadow: 0 6px 25px rgba(214,51,132,0.4);
+  box-shadow: 0 12px 24px -10px var(--ui-p-glow);
 }
 @keyframes bdayGiftPulse {
-  0%, 100% { box-shadow: 0 4px 15px rgba(214,51,132,0.3); }
-  50% { box-shadow: 0 4px 25px rgba(214,51,132,0.5); }
+  0%, 100% { box-shadow: 0 4px 15px -6px var(--ui-p-glow); }
+  50% { box-shadow: 0 4px 25px -4px var(--ui-p-glow); }
 }
 
 /* Quick send greetings button (home section) */
@@ -22976,8 +23093,8 @@ body.dark-mode .live-share-copy-input {
 .bday-greet-input::placeholder { color: #c5a0b3; }
 
 .bday-greet-send-btn {
-  background: linear-gradient(135deg, #d63384, #e91e8c);
-  color: #fff;
+  background: var(--ui-p);
+  color: var(--ui-p-ink);
   border: none;
   padding: 10px 18px;
   border-radius: 25px;
@@ -22992,8 +23109,9 @@ body.dark-mode .live-share-copy-input {
   white-space: nowrap;
 }
 .bday-greet-send-btn:hover:not(:disabled) {
+  background: var(--ui-p-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 15px rgba(214,51,132,0.35);
+  box-shadow: 0 10px 20px -10px var(--ui-p-glow);
 }
 .bday-greet-send-btn:disabled {
   opacity: 0.7;
@@ -25034,41 +25152,10 @@ body.dark-mode .mtg-manage-btn:hover { background: rgba(255, 255, 255, 0.1); }
   .form-row { gap: 16px; margin-bottom: 16px; }
 }
 
-.form-group {
-  margin-bottom: 25px;
-}
-
-.form-group:last-child {
-  margin-bottom: 0;
-}
-
-.form-group label {
-  display: block;
-  font-size: 0.75rem;
-  font-weight: 800;
-  color: #94a3b8;
-  margin-bottom: 10px;
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-}
-
-.form-control {
-  width: 100%;
-  padding: 14px 18px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(0, 0, 0, 0.2);
-  font-size: 0.95rem;
-  color: #fff;
-  transition: all 0.2s;
-}
-
-.form-control:focus {
-  outline: none;
-  border-color: var(--primary);
-  background: rgba(0, 0, 0, 0.3);
-  box-shadow: 0 0 0 4px rgba(146, 108, 21, 0.15);
-}
+/* The global .form-group, label and .form-control rules that used to sit
+   here (grey capitals at 2.6:1, 14px 18px fields, a white-on-dark field
+   that light mode then repainted slate) reached every form in the app; the
+   shared ones in SHARED FORM ELEMENTS are the only ones now. */
 
 .form-footer {
   padding: 22px 30px;
@@ -25176,8 +25263,6 @@ body.dark-mode .mtg-manage-btn:hover { background: rgba(255, 255, 255, 0.1); }
 body:not(.dark-mode) .modernized-form { background: #fff; border-color: #eee; }
 body:not(.dark-mode) .form-header { background: #f8fafc; border-bottom-color: #eee; }
 body:not(.dark-mode) .form-body { background: #fff; }
-body:not(.dark-mode) .form-control { background: #f8fafc; border-color: #e2e8f0; color: #1e293b; }
-body:not(.dark-mode) .form-control:focus { background: #fff; }
 body:not(.dark-mode) .form-footer { background: #f8fafc; border-top-color: #eee; }
 body:not(.dark-mode) .ministry-chips { background: #f8fafc; border-color: #e2e8f0; }
 body:not(.dark-mode) .ministry-option { background: #fff; border-color: #e2e8f0; color: #475569; }
@@ -35370,10 +35455,6 @@ body.dark-mode .evt-verify-pop-group li.is-me { background: rgba(255,255,255,0.0
 .rfid-verifiers-card i { color: #1f7a4a; margin-right: 6px; }
 
 /* TEMPORARY test sign-in on the verifier scan */
-.evt-verify-pwlink { margin-top: 6px; border: none; background: none; color: #926c15; font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; text-decoration: underline; }
-.evt-verify-pw { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; max-width: 320px; margin-top: 6px; }
-.evt-verify-pw .form-control { flex: 1; min-width: 0; }
-.evt-verify-pw .evt-verify-scan-error { flex-basis: 100%; }
 
 body.dark-mode .rfid-verifiers-list li { background: rgba(31,122,74,0.08); border-color: rgba(31,122,74,0.25); }
 body.dark-mode .rfid-verifiers-list li.is-off { background: rgba(255,255,255,0.03); border-color: rgba(255,255,255,0.08); }
@@ -37633,3 +37714,117 @@ body.dark-mode .menu-members { background: rgba(255, 195, 0, 0.14); color: #FFC3
 body:not(.dark-mode) .wm-context { background: #fbf6e8; border-color: #ecdcae; color: #4a4757; }
 body:not(.dark-mode) .wm-skip { color: #6b6878; }
 body:not(.dark-mode) .wm-skip:hover { color: #1a1a2e; }
+
+/* ============================================================
+   The Event Desk - one dialog, a tab per mode
+   Check-in, Kit, Meals, Give card, Returns and Look up were six dialogs;
+   they are one now, with the mode on a tab. One width for every mode, so
+   the dialog does not jump about when the tab changes. Two classes on the
+   width so it wins over .evt-claim-modal and .evt-tapview, whichever comes
+   later in this file.
+   ============================================================ */
+.evt-modal.evt-desk-modal { max-width: 680px; }
+@media (min-width: 769px) and (max-width: 1366px) {
+  .evt-modal.evt-desk-modal { max-width: 780px; }
+}
+@media (min-width: 900px) and (min-height: 700px) {
+  .evt-modal.evt-desk-modal { min-height: min(640px, 88vh); }
+  .evt-modal.evt-desk-modal > .evt-modal-body { flex: 1 1 auto; }
+}
+@media (max-width: 640px) {
+  .evt-modal.evt-desk-modal { max-width: 100%; }
+}
+
+.evt-desk-tabs {
+  position: relative; /* the tabs' offsetLeft is measured from here */
+  display: flex; gap: 6px; flex-shrink: 0;
+  padding: 10px 14px;
+  overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  background: var(--bg-card, #fff);
+  border-bottom: 1px solid var(--border-color, #eee5cf);
+}
+.evt-desk-tabs::-webkit-scrollbar { display: none; }
+.evt-desk-tab {
+  flex: 1 0 auto;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 40px; padding: 0 14px; border-radius: 10px; white-space: nowrap; cursor: pointer;
+  border: 1px solid transparent; background: rgba(146, 108, 21, 0.06);
+  color: var(--text-secondary, #6b6b6b);
+  font: inherit; font-size: 0.84rem; font-weight: 700;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.evt-desk-tab i { font-size: 0.9rem; }
+.evt-desk-tab:hover:not(:disabled):not(.on) { background: rgba(146, 108, 21, 0.12); color: var(--primary, #926c15); }
+.evt-desk-tab.on {
+  background: rgba(201, 152, 11, 0.14); border-color: var(--secondary, #c9980b);
+  color: var(--primary, #926c15); cursor: default;
+}
+.evt-desk-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+.evt-desk-tab:focus-visible { outline: 2px solid var(--secondary, #c9980b); outline-offset: 2px; }
+body.dark-mode .evt-desk-tabs { background: #1e1e2e; border-bottom-color: rgba(255, 255, 255, 0.08); }
+body.dark-mode .evt-desk-tab { background: rgba(255, 255, 255, 0.05); color: #bdbdbd; }
+body.dark-mode .evt-desk-tab:hover:not(:disabled):not(.on) { background: rgba(255, 195, 0, 0.08); color: #ffc300; }
+body.dark-mode .evt-desk-tab.on { background: rgba(255, 195, 0, 0.12); border-color: #ffc300; color: #ffc300; }
+@media (max-width: 640px) {
+  .evt-desk-tabs { padding: 8px 10px; gap: 5px; }
+  .evt-desk-tab { flex: 0 0 auto; min-height: 38px; padding: 0 11px; font-size: 0.8rem; }
+}
+
+/* A card number typed in (Give card, Look up). */
+.evt-desk-manual {
+  display: flex; align-items: center; gap: 8px; margin-top: 16px;
+  padding: 0 6px 0 12px; border-radius: 12px;
+  border: 1px solid var(--border-color, #e0e0e0); background: var(--bg-card, #fff);
+}
+.evt-desk-manual > i { color: var(--text-secondary, #888); }
+.evt-desk-manual input {
+  flex: 1; min-width: 0; height: 42px; border: none; outline: none;
+  background: transparent; font: inherit; color: inherit; letter-spacing: 0.04em;
+}
+.evt-desk-manual .btn-secondary { min-height: 32px; padding: 0 12px; }
+.evt-desk-manual:focus-within { border-color: var(--secondary, #c9980b); }
+body.dark-mode .evt-desk-manual { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.1); }
+
+/* Look up: the holder's tags, and what they have had at this event. */
+.evt-tapview-tag.ok { background: rgba(22, 163, 74, 0.12); color: #15803d; }
+body.dark-mode .evt-tapview-tag.ok { background: rgba(74, 222, 128, 0.14); color: #86efac; }
+.evt-desk-sofar {
+  width: 100%; margin-top: 14px; text-align: left;
+  border: 1px solid var(--border-color, #eee5cf); border-radius: 14px; overflow: hidden;
+}
+.evt-desk-sofar-head {
+  display: block; padding: 8px 14px;
+  font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-secondary, #6b6b6b); background: rgba(146, 108, 21, 0.06);
+}
+.evt-desk-sofar ul { list-style: none; margin: 0; padding: 0; }
+.evt-desk-sofar li {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 9px 14px; border-top: 1px solid var(--border-color, #f0ead8);
+}
+.evt-desk-sofar li > i { width: 16px; text-align: center; color: #c4c4c4; }
+.evt-desk-sofar li.yes > i { color: #16a34a; }
+.evt-desk-sofar-what { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; }
+.evt-desk-sofar-what b { font-size: 0.9rem; color: var(--text-primary, #1a1a1a); }
+.evt-desk-sofar-what small { font-size: 0.76rem; color: var(--text-secondary, #6b6b6b); }
+.evt-desk-sofar-meals { display: flex; gap: 6px; }
+.evt-desk-meal {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 700; background: rgba(0, 0, 0, 0.05); color: var(--text-secondary, #888);
+}
+.evt-desk-meal.on { background: rgba(22, 163, 74, 0.12); color: #15803d; }
+body.dark-mode .evt-desk-sofar { border-color: rgba(255, 255, 255, 0.08); }
+body.dark-mode .evt-desk-sofar-head { background: rgba(255, 195, 0, 0.06); color: #aaa; }
+body.dark-mode .evt-desk-sofar li { border-top-color: rgba(255, 255, 255, 0.06); }
+body.dark-mode .evt-desk-sofar-what b { color: #eee; }
+body.dark-mode .evt-desk-meal { background: rgba(255, 255, 255, 0.06); color: #999; }
+body.dark-mode .evt-desk-meal.on { background: rgba(74, 222, 128, 0.14); color: #86efac; }
+
+/* The Events RFID page: which day a tap checks somebody in for. */
+.rfid-event-bar > label.rfid-event-day { flex: 0 1 220px; }
+.rfid-event-day > span i { margin-right: 4px; color: var(--primary, #926c15); }
+.rfid-event-day select {
+  height: 38px; padding: 0 10px; border-radius: 10px;
+  font-size: 0.9rem; font-weight: 600; letter-spacing: normal; text-transform: none;
+}
+body.dark-mode .rfid-event-day > span i { color: var(--accent, #e0b64a); }

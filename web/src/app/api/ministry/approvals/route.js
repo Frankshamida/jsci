@@ -179,7 +179,7 @@ export async function PUT(request) {
           ? `Your excuse for ${when} was approved by ${reviewer}.${noteLine}`
           : `Your excuse for ${when} was not approved by ${reviewer}. Please talk to the Schedule Plotter.${noteLine}`,
         type: 'lineup',
-        link: '/dashboard?section=praise-worship',
+        link: 'praise-worship',
       }]);
       return NextResponse.json({ success: true, message: approve ? `${first(excuse.user_name)} is excused on ${when}.` : 'Excuse rejected.' });
     }
@@ -213,7 +213,7 @@ export async function PUT(request) {
         if (error) throw error;
         if (!changed?.length) return bad('Somebody else just decided this swap.', 409);
         const message = `The swap between ${swap.requester_name} (${mine}) and ${swap.partner_name} (${theirs}) as ${swap.part} was not approved by ${reviewer}. You both stay on your own dates.${noteLine}`;
-        await notify([swap.requester_id, swap.partner_id].map((uid) => ({ user_id: uid, title: '❌ Swap Not Approved', message, type: 'lineup', link: '/dashboard?section=praise-worship' })));
+        await notify([swap.requester_id, swap.partner_id].map((uid) => ({ user_id: uid, title: '❌ Swap Not Approved', message, type: 'lineup', link: 'praise-worship' })));
         return NextResponse.json({ success: true, message: 'Swap rejected. Both stay on their own dates.' });
       }
 
@@ -236,14 +236,14 @@ export async function PUT(request) {
           title: '🔁 Swap Approved!',
           message: `Your swap with ${swap.partner_name} was approved by ${reviewer}: you are now ${swap.part} on ${theirs}, and ${first(swap.partner_name)} takes ${mine}.${noteLine}`,
           type: 'lineup',
-          link: '/dashboard?section=praise-worship',
+          link: 'praise-worship',
         },
         {
           user_id: swap.partner_id,
           title: '🔁 Swap Approved!',
           message: `Your swap with ${swap.requester_name} was approved by ${reviewer}: you are now ${swap.part} on ${mine}, and ${first(swap.requester_name)} takes ${theirs}.${noteLine}`,
           type: 'lineup',
-          link: '/dashboard?section=praise-worship',
+          link: 'praise-worship',
         },
       ]);
       return NextResponse.json({ success: true, message: `Swapped. ${first(swap.partner_name)} serves ${mine}, ${first(swap.requester_name)} serves ${theirs}.` });

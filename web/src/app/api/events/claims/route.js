@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
+import { gateDesk } from '@/lib/eventDeskGate';
+import { serveMeal } from '@/lib/eventMeals';
 
 // What each attendee has collected at an event: the kit, and lunch/dinner on
 // each day. See supabase/migrations/event_claims.sql for why this is a row per
@@ -80,6 +82,10 @@ export async function POST(request) {
       return NextResponse.json({ success: false, message: 'A meal needs a day' }, { status: 400 });
     }
 
+    // Only somebody who may work this event's desk hands anything over.
+    const gate = await gateDesk(actorId, eventId);
+    if (gate.denied) return gate.denied;
+
     // Only a settled registration collects anything. Somebody still waiting
     // on payment verification is not owed a kit or a meal yet, and the desk
     // being able to hand one over anyway is how an event loses track of both.
@@ -99,6 +105,27 @@ export async function POST(request) {
         success: false,
         message: `${reg.attendee_name} is not verified yet — verify the registration first.`,
       }, { status: 400 });
+    }
+
+    // A meal handed over goes through the one meal writer (lib/eventMeals.js),
+    // the same one the meals name screen uses: checked in THAT day, and a meal
+    // already taken keeps the time it was first served. Ticking it again is
+    // answered "already", never written twice.
+    if (claimed && kind !== 'kit') {
+      const meal = await serveMeal({ registrationId, eventId, meal: kind, dayNumber, actorId: gate.actor?.id || actorId });
+      if (meal.result === 'blocked') {
+        return NextResponse.json({
+          success: false,
+          message: `${reg.attendee_name} is not checked in for Day ${dayNumber} yet — check them in first.`,
+        }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        claimed: true,
+        already: meal.result === 'already',
+        key: claimKey(kind, dayNumber),
+        claim: { claimed_at: meal.claimedAt, claimed_by: meal.claimedBy, items: [] },
+      });
     }
 
     // Nothing is collected by somebody who has not turned up.

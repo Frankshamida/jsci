@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { normalizeUid, isPlausibleUid, uidCandidates } from '@/lib/rfid';
+import { requireRole, actorIdOf, denied, ADMIN_ROLES } from '@/lib/actor';
+
+// Members' own cards and the taps on them - the Events RFID screen, which is
+// Admin and Super Admin only (lib/permissions.js, 'rfid-reader'). Checked here
+// too, not only by hiding the screen: these routes name and change people.
+const gateAdmin = (request, body) => requireRole(actorIdOf(request, body), ADMIN_ROLES);
 
 // Registered cards: who holds what.
 //
@@ -14,6 +20,8 @@ const USER_FIELDS = 'id, firstname, lastname, email, ministry, role, status, pro
 // GET /api/rfid/cards?uid=..     look one card up (used to warn before assigning)
 export async function GET(request) {
   try {
+    const gate = await gateAdmin(request);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get('userId');
     const uid = searchParams.get('uid');
@@ -43,6 +51,8 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const body = await request.json();
+    const gate = await gateAdmin(request, body);
+    if (gate.error) return denied(gate);
     const { userId, label, assignedBy } = body;
     const raw = body.uid;
 
@@ -98,7 +108,7 @@ export async function POST(request) {
         raw_uid: String(raw).slice(0, 128),
         user_id: userId,
         label: label || null,
-        assigned_by: assignedBy || null,
+        assigned_by: gate.user?.id || assignedBy || null,
       }])
       .select(`*, users:user_id (${USER_FIELDS})`)
       .single();
@@ -113,7 +123,10 @@ export async function POST(request) {
 // PATCH /api/rfid/cards - rename a card, or mark one lost/found.
 export async function PATCH(request) {
   try {
-    const { id, label, isActive } = await request.json();
+    const body = await request.json();
+    const gate = await gateAdmin(request, body);
+    if (gate.error) return denied(gate);
+    const { id, label, isActive } = body;
     if (!id) return NextResponse.json({ success: false, message: 'Card id required' }, { status: 400 });
 
     const patch = {};
@@ -140,6 +153,8 @@ export async function PATCH(request) {
 // DELETE /api/rfid/cards?id=..  take a card off a member for good.
 export async function DELETE(request) {
   try {
+    const gate = await gateAdmin(request);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ success: false, message: 'Card id required' }, { status: 400 });

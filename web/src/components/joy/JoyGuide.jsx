@@ -64,6 +64,8 @@ const loadSettings = () => {
     .then((r) => r.json()).then((j) => (j?.success ? j.data : null)).catch(() => null);
   return settingsAsk;
 };
+// Joy AI's "Open Joy" asks the same question (is Joy on in the dashboard?).
+export const loadJoySettings = loadSettings;
 
 const convoKey = (uid) => `sh-joy:convo:${uid}`;
 const notesOffKey = (uid) => `sh-joy:notes-off:${uid}`;
@@ -205,6 +207,17 @@ export default function JoyGuide({ section, viewer, churchName = 'our church', o
     window.addEventListener('sh-joy-open', onOpen);
     return () => window.removeEventListener('sh-joy-open', onOpen);
   }, []);
+  // /dashboard?joy=open: the website's "Ask Joy" for somebody signed in (the
+  // homepage sends them here). Opened once her settings are in.
+  useEffect(() => {
+    if (!settings || settings.dash === false) return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('joy') !== 'open') return;
+    openRef.current();
+    sp.delete('joy');
+    const rest = sp.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+  }, [settings]);
 
   const remember = async (note) => {
     if (!settings?.memNotes) { say(false, 'I can’t keep notes right now, but I’ll keep that in mind for this conversation.'); return; }

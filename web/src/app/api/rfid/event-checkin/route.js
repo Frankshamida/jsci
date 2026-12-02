@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { normalizeUid, isPlausibleUid, uidCandidates } from '@/lib/rfid';
 import { resolveEventCard, splitReturnedLinks, releaseLinks } from '@/lib/rfidEventCard';
+import { actorIdOf } from '@/lib/actor';
+import { gateDesk, deskEventScope } from '@/lib/eventDeskGate';
+import { cached } from '@/lib/serverCache';
+import { eventDaysOf, eventDayForToday } from '@/lib/eventFormat';
 
 // Checking people in at an event door with a card.
 //
@@ -21,27 +25,54 @@ const REG_FIELDS = 'id, event_id, user_id, attendee_name, attendee_firstname, at
 
 const resolveCard = (eventId, raw) => resolveEventCard(eventId, raw, REG_FIELDS);
 
+// The event's days, for the day picker and for a tap that does not say which
+// day it is for. Without event_days (an older database) the dates alone are
+// read, and the days are counted across them.
+const EVENT_COLUMNS = 'id, title, event_date, end_date, location, image_url';
+async function selectEvents(build) {
+  const withDays = await build(`${EVENT_COLUMNS}, event_days(day_number, label, starts_at, ends_at)`);
+  return withDays.error ? build(EVENT_COLUMNS) : withDays;
+}
+
+// Which day of the event it is today, by the calendar in the Philippines -
+// the same rule the desks open on (eventDayForToday). Used when a tap does
+// not say which day it is for, so a Day 2 tap is never filed under Day 1.
+// Kept for a minute: a door taps far more often than the date changes.
+function todaysEventDay(eventId) {
+  return cached(`event-day:${eventId}`, 60_000, async () => {
+    try {
+      const { data } = await selectEvents((cols) => supabaseAdmin.from('events').select(cols).eq('id', eventId).maybeSingle());
+      return eventDayForToday(eventDaysOf(data)) || 1;
+    } catch {
+      return 1;
+    }
+  });
+}
+
 // GET /api/rfid/event-checkin?overview=1
 //   One row per event: how many are verified, how many hold a card, how many
 //   are through the door. This is what the event cards on the RFID screen are
 //   counting, and it is one request rather than one per event - a church with
 //   forty events on file would otherwise make forty round trips to draw a
 //   grid nobody has clicked on yet.
-async function eventOverview() {
-  const { data: events, error: eventsError } = await supabaseAdmin
+async function eventOverview(scope) {
+  const { data: all, error: eventsError } = await selectEvents((cols) => supabaseAdmin
     .from('events')
     // Only columns the events table actually has - see the POST handler in
     // api/events/route.js for the real shape. Drafts are left out: an event
-    // nobody can register for has nobody to hand a card to.
-    .select('id, title, event_date, end_date, location, image_url')
+    // nobody can register for has nobody to hand a card to. Its days ride
+    // along, so the desk can pick the day a tap is for.
+    .select(cols)
     .eq('is_active', true)
     .eq('is_published', true)
     // Newest first. A card desk is nearly always working on the next event
     // or the one running today, not on something from two years ago.
-    .order('event_date', { ascending: false });
+    .order('event_date', { ascending: false }));
   if (eventsError) throw eventsError;
+  // A committee member sees the events they are assigned to.
+  const events = (all || []).filter((e) => !scope || scope.includes(String(e.id)));
 
-  const ids = (events || []).map((e) => e.id);
+  const ids = events.map((e) => e.id);
   if (ids.length === 0) return [];
 
   // Both tables read whole rather than per event, then counted in memory.
@@ -79,7 +110,7 @@ async function eventOverview() {
     c.carded += 1;
   });
 
-  return (events || []).map((e) => ({ ...e, summary: counts.get(e.id) }));
+  return events.map((e) => ({ ...e, summary: counts.get(e.id) }));
 }
 
 // GET /api/rfid/event-checkin?eventId=..
@@ -88,10 +119,22 @@ async function eventOverview() {
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
+    // Names and phone numbers of attendees: staff only. The page sends who is
+    // asking as ?actorId= or the x-actor-id header (lib/eventCardClient.js).
+    const actorId = actorIdOf(request);
 
     if (searchParams.get('overview')) {
-      return NextResponse.json({ success: true, data: await eventOverview() });
+      const gate = await gateDesk(actorId, null);
+      if (gate.denied) return gate.denied;
+      return NextResponse.json({ success: true, data: await eventOverview(deskEventScope(gate.actor)) });
     }
+
+    const askedFor = searchParams.get('eventId');
+    if (!askedFor) {
+      return NextResponse.json({ success: false, message: 'eventId required' }, { status: 400 });
+    }
+    const gate = await gateDesk(actorId, askedFor);
+    if (gate.denied) return gate.denied;
 
     // ?eventId=..&uid=..  Who is this card, without doing anything about it.
     //
@@ -129,20 +172,20 @@ export async function GET(request) {
       }
 
       // What they have already collected, so the counter cannot hand out a
-      // second one and can see at a glance what is still owed.
-      const { data: claims } = await supabaseAdmin
-        .from('event_claims')
-        .select('kind, day_number, claimed_at, items')
-        .eq('registration_id', found.registration.id);
-
-      // Which days they have actually turned up for. The kit and meal
-      // counters refuse anybody who has not arrived, so they need this in
-      // the same round trip - a second request would be a second chance to
-      // be out of date while somebody waits at a counter.
-      const { data: days } = await supabaseAdmin
-        .from('event_day_attendance')
-        .select('day_number, attended_at')
-        .eq('registration_id', found.registration.id);
+      // second one and can see at a glance what is still owed - and which
+      // days they have actually turned up for, because the kit and meal
+      // counters refuse anybody who has not arrived. Both in the same round
+      // trip, asked side by side: somebody is waiting at a counter.
+      const [{ data: claims }, { data: days }] = await Promise.all([
+        supabaseAdmin
+          .from('event_claims')
+          .select('kind, day_number, claimed_at, items')
+          .eq('registration_id', found.registration.id),
+        supabaseAdmin
+          .from('event_day_attendance')
+          .select('day_number, attended_at')
+          .eq('registration_id', found.registration.id),
+      ]);
 
       return NextResponse.json({
         success: true, result: 'matched', uid,
@@ -181,14 +224,39 @@ export async function GET(request) {
       .order('attendee_name', { ascending: true });
     if (error) throw error;
 
-    const { data: allLinks } = await supabaseAdmin
-      .from('rfid_event_cards')
-      .select('*')
-      .eq('event_id', eventId);
+    // The cards and the days come in side by side: one query each for the
+    // whole event, never one per person.
+    const [{ data: allLinks }, dayRes] = await Promise.all([
+      supabaseAdmin
+        .from('rfid_event_cards')
+        .select('*')
+        .eq('event_id', eventId),
+      // Which days each person came. Without the per-day table (an older
+      // database) every row simply has no days, and the door list still
+      // draws from `attended`.
+      supabaseAdmin
+        .from('event_day_attendance')
+        .select('registration_id, day_number, attended_at')
+        .eq('event_id', eventId),
+    ]);
     const { held: links } = await splitReturnedLinks(allLinks);
 
     const byReg = new Map(links.map((l) => [l.registration_id, l]));
-    const data = (regs || []).map((r) => ({ ...r, card: byReg.get(r.id) || null }));
+    const daysByReg = new Map();
+    (dayRes?.error ? [] : (dayRes?.data || [])).forEach((d) => {
+      const list = daysByReg.get(d.registration_id) || [];
+      list.push({ day_number: d.day_number, attended_at: d.attended_at });
+      daysByReg.set(d.registration_id, list);
+    });
+    const data = (regs || []).map((r) => ({
+      ...r,
+      card: byReg.get(r.id) || null,
+      days: (daysByReg.get(r.id) || []).sort((a, b) => a.day_number - b.day_number),
+    }));
+
+    // How many came on each day, for the day picker and the counts.
+    const byDay = {};
+    data.forEach((r) => r.days.forEach((d) => { byDay[d.day_number] = (byDay[d.day_number] || 0) + 1; }));
 
     return NextResponse.json({
       success: true,
@@ -197,6 +265,8 @@ export async function GET(request) {
         verified: data.length,
         carded: data.filter((r) => r.card).length,
         attended: data.filter((r) => r.attended).length,
+        byDay,
+        hasDays: !dayRes?.error,
       },
     });
   } catch (error) {
@@ -211,16 +281,23 @@ export async function POST(request) {
     const body = await request.json();
     const { eventId, actorId } = body;
     const raw = body.uid;
-    // Which day of the event this tap is for. The desk picks it, because only
-    // the desk knows: a door open at 8am on Day 2 is checking people in for
-    // Day 2 whatever the server's clock says about timezones, and an event
-    // running past midnight would otherwise roll over mid-queue.
-    const dayNumber = Math.max(1, Number(body.dayNumber) || 1);
-
     if (!eventId) return NextResponse.json({ success: false, message: 'Choose an event first' }, { status: 400 });
     if (!isPlausibleUid(raw)) {
       return NextResponse.json({ success: false, message: 'That does not look like a card number' }, { status: 400 });
     }
+    const gate = await gateDesk(actorId, eventId);
+    if (gate.denied) return gate.denied;
+
+    // Which day of the event this tap is for. The desk picks it, because only
+    // the desk knows: a door open at 8am on Day 2 is checking people in for
+    // Day 2 whatever the server's clock says about timezones, and an event
+    // running past midnight would otherwise roll over mid-queue.
+    //
+    // A tap that does not say (an older page, a desk with no day picker) is
+    // today's day of the event by the calendar - never quietly Day 1, which
+    // filed every Day 2 tap from the Events RFID page under the wrong day.
+    const asked = Math.floor(Number(body.dayNumber));
+    const dayNumber = asked >= 1 ? asked : await todaysEventDay(eventId);
 
     const uid = normalizeUid(raw);
 
@@ -388,6 +465,8 @@ export async function PUT(request) {
     if (!isPlausibleUid(raw)) {
       return NextResponse.json({ success: false, message: 'That does not look like a card number' }, { status: 400 });
     }
+    const gate = await gateDesk(actorId, eventId);
+    if (gate.denied) return gate.denied;
 
     const uid = normalizeUid(raw);
 
@@ -397,6 +476,9 @@ export async function PUT(request) {
       .eq('id', registrationId)
       .maybeSingle();
     if (!reg) return NextResponse.json({ success: false, message: 'Registration not found' }, { status: 404 });
+    if (reg.event_id !== eventId) {
+      return NextResponse.json({ success: false, message: 'That registration is for a different event' }, { status: 400 });
+    }
 
     // A card can be handed out with the ID, before the money is in - the ID
     // desk prints for everybody on the list. That hands out no access: every
@@ -457,7 +539,16 @@ export async function PUT(request) {
   }
 }
 
-// DELETE /api/rfid/event-checkin?registrationId=..   take the card back
+// DELETE /api/rfid/event-checkin?registrationId=..&actorId=..   take the card back
+//
+// Every way of taking a card back is a return, and goes on the returns log
+// (rfid_card_returns) like the Return RFID tab's - "Take back" on the Events
+// RFID page and "Remove card" in Assign RFID used to delete the link and
+// leave no record, so the returns count came up short. The log row is
+// written first; the link is let go of after it, so a failure in between
+// still reads as handed back (splitReturnedLinks), never as a card that went
+// missing with no record of whose it was.
+const RETURN_FIELDS = 'id, event_id, registration_id, uid, returned_by, returned_at, event_registrations(attendee_name, church_name)';
 export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -465,12 +556,54 @@ export async function DELETE(request) {
     if (!registrationId) {
       return NextResponse.json({ success: false, message: 'registrationId required' }, { status: 400 });
     }
-    const { error } = await supabaseAdmin
+
+    const { data: links, error: linkErr } = await supabaseAdmin
       .from('rfid_event_cards')
-      .delete()
+      .select('id, event_id, registration_id, uid, assigned_at')
       .eq('registration_id', registrationId);
-    if (error) throw error;
-    return NextResponse.json({ success: true, message: 'Card taken back' });
+    if (linkErr) throw linkErr;
+
+    // Whose event this is decides who may do it - from the card, or from the
+    // registration when there is no card left to take.
+    let eventId = links?.[0]?.event_id || null;
+    if (!eventId) {
+      const { data: reg } = await supabaseAdmin
+        .from('event_registrations').select('event_id').eq('id', registrationId).maybeSingle();
+      eventId = reg?.event_id || null;
+    }
+    const gate = await gateDesk(actorIdOf(request), eventId);
+    if (gate.denied) return gate.denied;
+
+    if (!links || links.length === 0) {
+      return NextResponse.json({ success: true, message: 'This attendee holds no card.' });
+    }
+
+    // A link an older return already covers is not logged a second time.
+    const { held } = await splitReturnedLinks(links);
+    let logged = null;
+    if (held.length > 0) {
+      const { data: rows, error: logErr } = await supabaseAdmin
+        .from('rfid_card_returns')
+        .insert(held.map((l) => ({
+          event_id: l.event_id, registration_id: l.registration_id, uid: l.uid, returned_by: gate.actor?.id || null,
+        })))
+        .select(RETURN_FIELDS);
+      // Before rfid_card_returns.sql there is no log to write to - the card
+      // is still taken back, as it always was.
+      if (logErr && !/rfid_card_returns/i.test(logErr.message || '')) throw logErr;
+      logged = (rows || []).map(({ event_registrations: r, ...rest }) => ({
+        ...rest, attendee_name: r?.attendee_name || '', church_name: r?.church_name || '',
+      }));
+    }
+
+    await releaseLinks(links);
+    return NextResponse.json({
+      success: true,
+      returns: logged || [],
+      message: logged && logged.length > 0
+        ? 'Card taken back - logged under Return RFID, and free to give to somebody else'
+        : 'Card taken back',
+    });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }

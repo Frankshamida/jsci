@@ -97,7 +97,7 @@ export async function POST(request) {
           title: `📋 New Sub Request — ${role}`,
           message: `${requesterName} (${role}) is requesting a substitute for ${dateFormatted}. Reason: "${reason}". Please review and approve or reject.`,
           type: 'substitute',
-          link: '/dashboard?section=create-lineup',
+          link: 'create-lineup',
         }));
         await supabase.from('notifications').insert(adminNotifs);
       }
@@ -167,7 +167,7 @@ export async function PUT(request) {
             title: `🔔 ${roleLabel} Sub Request Available!`,
             message: `${sub.requester_name} (${roleLabel}) is requesting a substitute for ${dateFormatted}. Reason: "${sub.reason}". Are you available to sub?`,
             type: 'substitute',
-            link: '/dashboard?section=praise-worship',
+            link: 'praise-worship',
           }));
         if (notifications.length > 0) {
           await supabase.from('notifications').insert(notifications);
@@ -180,7 +180,7 @@ export async function PUT(request) {
         title: `✅ Sub Request Approved! (${roleLabel})`,
         message: `Your substitute request (${roleLabel}) for ${dateFormatted} has been approved by the admin. All ${rolePlural} have been notified and can volunteer to sub for you.`,
         type: 'substitute',
-        link: '/dashboard?section=praise-worship',
+        link: 'praise-worship',
       });
 
       return NextResponse.json({ success: true, message: `Sub request approved! All ${rolePlural} have been notified.` });
@@ -201,7 +201,7 @@ export async function PUT(request) {
         title: `❌ Sub Request Rejected (${roleLabel})`,
         message: `Your substitute request (${roleLabel}) for ${dateFormatted} was rejected.${adminNote ? ` Admin note: ${adminNote}` : ''}`,
         type: 'substitute',
-        link: '/dashboard?section=praise-worship',
+        link: 'praise-worship',
       });
 
       return NextResponse.json({ success: true, message: 'Sub request rejected.' });
@@ -275,7 +275,7 @@ export async function PUT(request) {
         title: '🎉 Substitute Found!',
         message: `${substituteName} has accepted your substitute request (${roleLabel}) for ${dateFormatted}! The lineup has been updated.`,
         type: 'substitute',
-        link: '/dashboard?section=praise-worship',
+        link: 'praise-worship',
       });
 
       return NextResponse.json({ success: true, message: `You accepted the sub! You're now substituting for ${sub.requester_name} on ${dateFormatted}.` });
@@ -299,7 +299,7 @@ export async function PUT(request) {
           title: `💛 ${sub.requester_name} says Thank You!`,
           message: `${sub.requester_name} sent you a thank you message for substituting as ${roleLabel} on ${dateFormatted}: "${msg}"`,
           type: 'substitute',
-          link: '/dashboard?section=praise-worship',
+          link: 'praise-worship',
         });
       }
 

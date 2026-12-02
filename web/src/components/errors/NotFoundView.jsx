@@ -73,7 +73,7 @@ function AskJoy({ shown }) {
                 {answer.pages[1] && <> or <a className="ep-link" href={answer.pages[1].path}>{answer.pages[1].name}</a></>}.
               </>
             )
-            : <>I don&apos;t have a page for &ldquo;{answer.text}&rdquo; yet. Ask me on the <a className="ep-link" href="/">home page</a> and I&apos;ll help you there.</>)}
+            : <>I don&apos;t have a page for &ldquo;{answer.text}&rdquo; yet. Ask me on the <a className="ep-link" href={`/?joy=open&q=${encodeURIComponent(answer.text)}`}>home page</a> and I&apos;ll help you there.</>)}
         </p>
       </div>
     </div>

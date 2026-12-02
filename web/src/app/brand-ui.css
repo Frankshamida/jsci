@@ -1,0 +1,347 @@
+/* ==========================================================================
+   SanctuaryHub buttons and fields (the Button Kit, 2026-12-02)
+
+   One set of sizes, colours and hover effects for every page. Loaded once by
+   the root layout, so pop-ups rendered on <body> (createPortal) get the same
+   tokens as the dashboard.
+
+   - Sizes switch with the kind of pointer: a mouse gets 32/40/48px, a finger
+     (phones, tablets) 40/48/52px and 16px field text, which also stops the
+     iPhone zooming in on a field.
+   - Light mode: gold #926C15 with white text. Dark mode (body.dark-mode):
+     yellow #FFC300 with navy #1a1a2e text. Both pass WCAG AA.
+   - The old classes (.btn-primary, .btn-secondary, .btn-small, .form-control,
+     .form-select, .form-group label) use these tokens in dashboard.css. New
+     screens can use the ui- classes below.
+   - Only transform, shadow and colours animate (no `transition: all`), and
+     reduced motion keeps the colour change only.
+   ========================================================================== */
+
+:root {
+  --ui-h-sm: 32px;
+  --ui-h-md: 40px;
+  --ui-h-lg: 48px;
+  --ui-h-ic: 36px;
+  --ui-h-chip: 32px;
+  --ui-f-sm: 13.5px;
+  --ui-f-md: 15px;
+  --ui-f-lg: 16px;
+  --ui-f-in: 15px;
+  --ui-gap: 8px;
+  /* Vertical padding that makes a bordered control --ui-h-md tall with
+     --ui-f-md text (line-height 1.2; fields 1.35). Chrome and Edge draw the
+     1.5px border as 1px, so the sums use 1px. Sizes come from padding so a
+     screen that sets its own height still wins. */
+  --ui-pad-md: 10px;
+  --ui-pad-sm: 6.9px;
+  --ui-pad-in: 8.9px;
+  --ui-radius: 10px;
+  --ui-ease: cubic-bezier(.2, .8, .2, 1);
+
+  --ui-ink: #1a1a2e;
+  --ui-p: #926C15;
+  --ui-p-hover: #7d5c12;
+  --ui-p-ink: #ffffff;
+  --ui-p-glow: rgba(146, 108, 21, .45);
+  --ui-soft-ink: #7d5c12;
+  --ui-soft-line: rgba(146, 108, 21, .45);
+  --ui-soft-fill: rgba(146, 108, 21, .11);
+  --ui-quiet-ink: #3d3a33;
+  --ui-quiet-fill: rgba(146, 108, 21, .09);
+  --ui-danger: #B3261E;
+  --ui-danger-hover: #93201a;
+  --ui-danger-ink: #ffffff;
+  --ui-ok: #1E7B47;
+  --ui-ok-hover: #186539;
+  --ui-ok-ink: #ffffff;
+  --ui-ring: #926C15;
+  --ui-sheen: rgba(255, 255, 255, .34);
+
+  --ui-f-bg: #ffffff;
+  --ui-f-line: #9A917F;
+  --ui-f-line-h: #6F6A60;
+  --ui-f-ink: #1a1a2e;
+  --ui-f-ph: #6F6A60;
+  --ui-f-label: #3d3a33;
+  --ui-f-help: #62626e;
+  --ui-f-err: #B3261E;
+  --ui-f-ring: rgba(146, 108, 21, .22);
+  --ui-f-dis: #f1eee7;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --ui-h-sm: 40px;
+    --ui-h-md: 48px;
+    --ui-h-lg: 52px;
+    --ui-h-ic: 44px;
+    --ui-h-chip: 40px;
+    --ui-f-sm: 14px;
+    --ui-f-md: 16px;
+    --ui-f-lg: 17px;
+    --ui-f-in: 16px;
+    --ui-gap: 12px;
+    --ui-pad-md: 13.4px;
+    --ui-pad-sm: 10.6px;
+    --ui-pad-in: 12.2px;
+  }
+}
+
+/* Dark mode. On <body> (not only .dashboard-wrapper) so pop-ups follow, and
+   with color-scheme so date pickers, scrollbars and plain inputs go dark too. */
+body.dark-mode {
+  color-scheme: dark;
+  --ui-ink: #ecebf3;
+  --ui-p: #FFC300;
+  --ui-p-hover: #FFD235;
+  --ui-p-ink: #1a1a2e;
+  --ui-p-glow: rgba(255, 195, 0, .38);
+  --ui-soft-ink: #FFD235;
+  --ui-soft-line: rgba(255, 195, 0, .5);
+  --ui-soft-fill: rgba(255, 195, 0, .13);
+  --ui-quiet-ink: #dcdaea;
+  --ui-quiet-fill: rgba(255, 255, 255, .08);
+  --ui-danger: #FF8A80;
+  --ui-danger-hover: #ffa49c;
+  --ui-danger-ink: #1a1a2e;
+  --ui-ok: #5DD39E;
+  --ui-ok-hover: #7fdcb2;
+  --ui-ok-ink: #1a1a2e;
+  --ui-ring: #FFC300;
+  --ui-sheen: rgba(255, 255, 255, .55);
+
+  --ui-f-bg: #1c1c33;
+  --ui-f-line: #6E6E96;
+  --ui-f-line-h: #9c9cba;
+  --ui-f-ink: #ecebf3;
+  --ui-f-ph: #9c9cba;
+  --ui-f-label: #dcdaea;
+  --ui-f-help: #a6a6bd;
+  --ui-f-err: #FF8A80;
+  --ui-f-ring: rgba(255, 195, 0, .26);
+  --ui-f-dis: #23233a;
+}
+/* News Studio has no dark mode: its native controls stay light. */
+body.dark-mode .ns-app { color-scheme: light; }
+
+/* A keyboard focus ring wherever a screen has not drawn its own. */
+:where(button, a, [role="button"], summary):focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- buttons */
+.ui-btn {
+  --ui-h: var(--ui-h-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--ui-h);
+  padding: 0 calc(var(--ui-h) * .45);
+  min-width: calc(var(--ui-h) * 1.6);
+  border: 1.5px solid transparent;
+  border-radius: var(--ui-radius);
+  background: none;
+  background-repeat: no-repeat;
+  color: var(--ui-ink);
+  font: 600 var(--ui-f-md)/1 var(--font-body, 'Outfit'), 'Segoe UI', sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform .22s var(--ui-ease), box-shadow .22s var(--ui-ease), background-color .16s, color .16s, border-color .16s, background-size .28s var(--ui-ease);
+}
+.ui-btn i, .ui-btn svg { flex: none; transition: transform .22s var(--ui-ease); }
+.ui-btn--sm { --ui-h: var(--ui-h-sm); font-size: var(--ui-f-sm); gap: 6px; }
+.ui-btn--lg { --ui-h: var(--ui-h-lg); font-size: var(--ui-f-lg); font-weight: 700; }
+.ui-btn--block { width: 100%; }
+
+/* Primary: lifts, glows, and a sheen sweeps across once. The sheen is a
+   background layer, so the button needs no overflow:hidden or ::after. */
+.ui-btn--primary {
+  background-color: var(--ui-p);
+  background-image: linear-gradient(105deg, transparent 42%, var(--ui-sheen) 50%, transparent 58%);
+  background-size: 250% 100%;
+  background-position: 100% 0;
+  color: var(--ui-p-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 1px 2px rgba(0, 0, 0, .14);
+}
+.ui-btn--soft {
+  color: var(--ui-soft-ink);
+  border-color: var(--ui-soft-line);
+  background-image: linear-gradient(var(--ui-soft-fill), var(--ui-soft-fill));
+  background-position: bottom;
+  background-size: 100% 0%;
+}
+.ui-btn--quiet { color: var(--ui-quiet-ink); }
+.ui-btn--danger { color: var(--ui-danger); border-color: var(--ui-danger); }
+.ui-btn--ok { background-color: var(--ui-ok); color: var(--ui-ok-ink); }
+
+@media (hover: hover) {
+  .ui-btn--primary:hover {
+    background-color: var(--ui-p-hover);
+    background-position: 0 0;
+    transform: translateY(-2px);
+    box-shadow: 0 12px 24px -10px var(--ui-p-glow), 0 2px 5px rgba(0, 0, 0, .1);
+    transition: transform .22s var(--ui-ease), box-shadow .22s var(--ui-ease), background-color .16s, color .16s, background-position .7s var(--ui-ease);
+  }
+  .ui-btn--soft:hover { background-size: 100% 100%; border-color: var(--ui-soft-ink); transform: translateY(-1px); }
+  .ui-btn--quiet:hover { background-color: var(--ui-quiet-fill); color: var(--ui-ink); }
+  .ui-btn--danger:hover { background-color: var(--ui-danger); color: var(--ui-danger-ink); transform: translateY(-1px); }
+  .ui-btn--ok:hover { background-color: var(--ui-ok-hover); transform: translateY(-2px); box-shadow: 0 10px 20px -10px var(--ui-ok); }
+  .ui-btn:hover .ui-end { transform: translateX(4px); }
+}
+.ui-btn:active { transform: translateY(0) scale(.97); box-shadow: none; transition-duration: .09s; }
+.ui-btn:focus-visible { outline: 2px solid var(--ui-ring); outline-offset: 3px; }
+.ui-btn:disabled, .ui-btn[aria-disabled="true"] {
+  opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; background-size: 100% 0%;
+}
+.ui-btn--primary:disabled { background-size: 250% 100%; }
+
+/* Joy (AI) buttons: a gold border that turns while hovered. */
+@property --ui-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.ui-btn--joy {
+  color: var(--ui-soft-ink);
+  border-color: transparent;
+  background: linear-gradient(var(--bg-card, #fff), var(--bg-card, #fff)) padding-box,
+    conic-gradient(from var(--ui-a), #FFC300, #926C15, #FFD235, #C9980B, #FFC300) border-box;
+}
+@media (hover: hover) {
+  .ui-btn--joy:hover { animation: ui-spin 2.4s linear infinite; transform: translateY(-1px); }
+  .ui-btn--joy:hover i, .ui-btn--joy:hover svg { animation: ui-twinkle .9s var(--ui-ease) infinite alternate; }
+}
+@keyframes ui-spin { to { --ui-a: 360deg; } }
+@keyframes ui-twinkle { from { transform: scale(.85) rotate(-12deg); } to { transform: scale(1.15) rotate(12deg); } }
+
+/* Icon buttons: round, a soft circle blooms behind the icon. */
+.ui-ib {
+  position: relative;
+  width: var(--ui-h-ic);
+  height: var(--ui-h-ic);
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ui-quiet-ink);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color .16s;
+}
+.ui-ib::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--ui-quiet-fill);
+  transform: scale(.4);
+  opacity: 0;
+  transition: transform .22s var(--ui-ease), opacity .16s;
+}
+.ui-ib > * { position: relative; transition: transform .25s var(--ui-ease); }
+@media (hover: hover) {
+  .ui-ib:hover::before { transform: scale(1); opacity: 1; }
+  .ui-ib.is-close:hover > * { transform: rotate(90deg); }
+}
+.ui-ib:active > * { transform: scale(.85); }
+.ui-ib:focus-visible { outline: 2px solid var(--ui-ring); outline-offset: 2px; }
+
+/* Chips (filters): round; a tick slides in when on. */
+.ui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ui-h-chip);
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ui-soft-line);
+  background: none;
+  color: var(--ui-ink);
+  font: 600 13.5px/1 var(--font-body, 'Outfit'), sans-serif;
+  cursor: pointer;
+  transition: background-color .16s, color .16s, border-color .16s;
+}
+@media (hover: hover) { .ui-chip:hover { border-color: var(--ui-soft-ink); background-color: var(--ui-soft-fill); } }
+.ui-chip[aria-pressed="true"] { background-color: var(--ui-p); border-color: var(--ui-p); color: var(--ui-p-ink); }
+.ui-chip:focus-visible { outline: 2px solid var(--ui-ring); outline-offset: 3px; }
+
+/* ----------------------------------------------------------------- fields */
+.ui-fl { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-bottom: 16px; }
+.ui-fl > label, .ui-fl > .ui-lb { font: 600 14px/1.3 var(--font-body, 'Outfit'), sans-serif; color: var(--ui-f-label); }
+.ui-fl .ui-opt { font-weight: 500; color: var(--ui-f-help); }
+.ui-help, .ui-err { margin: 0; font-size: 13px; line-height: 1.35; color: var(--ui-f-help); }
+.ui-err { color: var(--ui-f-err); }
+.ui-in {
+  height: var(--ui-h-md);
+  width: 100%;
+  padding: 0 14px;
+  border: 1.5px solid var(--ui-f-line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-f-bg);
+  color: var(--ui-f-ink);
+  font: 500 var(--ui-f-in)/1.2 var(--font-body, 'Outfit'), 'Segoe UI', sans-serif;
+  box-sizing: border-box;
+  transition: border-color .16s, box-shadow .16s, background-color .16s;
+}
+textarea.ui-in { height: auto; min-height: 92px; padding: 10px 14px; line-height: 1.5; resize: vertical; display: block; }
+.ui-in::placeholder { color: var(--ui-f-ph); opacity: 1; font-weight: 400; }
+.ui-in:hover:not(:focus):not(:disabled) { border-color: var(--ui-f-line-h); }
+.ui-in:focus { outline: none; border-color: var(--ui-p); box-shadow: 0 0 0 4px var(--ui-f-ring); }
+.ui-in[aria-invalid="true"] { border-color: var(--ui-f-err); }
+.ui-in:disabled { background: var(--ui-f-dis); color: var(--ui-f-help); border-style: dashed; cursor: not-allowed; }
+/* A field with its own button: one shape. */
+.ui-join { display: flex; }
+.ui-join > .ui-in, .ui-join > .form-control { border-radius: var(--ui-radius) 0 0 var(--ui-radius); border-right: 0; flex: 1; min-width: 0; }
+.ui-join > .ui-btn, .ui-join > .btn-primary, .ui-join > .btn-secondary { border-radius: 0 var(--ui-radius) var(--ui-radius) 0; flex: none; min-width: 0; }
+.ui-join > :focus { position: relative; z-index: 1; }
+
+/* Checkboxes and radios in the brand colour, with a 20px box. */
+.ui-ck {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--ui-h-sm);
+  font: 500 15px/1.3 var(--font-body, 'Outfit'), sans-serif;
+  color: var(--ui-f-ink);
+  cursor: pointer;
+}
+.ui-ck input { accent-color: var(--ui-p); width: 20px; height: 20px; margin: 0; flex: none; cursor: pointer; }
+
+/* ---------------------------------------------------------- form footers */
+/* Cancel, then the main action, at the right edge of the fields. On a phone
+   two buttons share the row and three or more stack, main action last. */
+.ui-acts {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ui-gap);
+  margin-top: 8px;
+}
+.ui-acts.is-fill > * { flex: 1 1 0; }
+@media (max-width: 600px) {
+  .ui-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .ui-acts:has(> :nth-child(3)) { grid-auto-flow: row; }
+  .ui-acts > * { width: 100%; justify-content: center; }
+}
+
+/* ------------------------------------------------- 16px text on a touch screen */
+/* An iPhone zooms the whole page in on a field with text under 16px. On a
+   touch screen every field gets at least 16px; the fields drawn larger on
+   purpose (a title, an amount, a big search) keep their own size. */
+@media (pointer: coarse) {
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]), select, textarea):not(.ns-title, .ns-summary, .gv-input, .acck-input input, .evt-desk-discount-amt input, .hp-joy input, .pay-money input, .vfind-search input, .ep-form input) {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
+/* ------------------------------------------------------------ less motion */
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn, .ui-btn *, .ui-ib, .ui-ib *, .ui-ib::before, .ui-chip,
+  .btn-primary, .btn-secondary, .btn-small {
+    animation: none !important;
+    transition-property: background-color, color, border-color !important;
+  }
+  .ui-btn:hover, .ui-btn:active, .btn-primary:hover, .btn-secondary:hover, .btn-small:hover,
+  .btn-primary:active, .btn-secondary:active, .btn-small:active { transform: none !important; }
+}

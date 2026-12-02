@@ -2987,17 +2987,17 @@ export default function CommitteeDashboardPage() {
                 <div className="stat-value">{events.length || '—'}</div>
                 <div className="stat-label">{isManager ? 'Events' : 'Assigned Events'}</div>
               </div>
-              <div className="stat-card" onClick={() => eventRegsModal && setManageTab('registrations')}>
+              <div className="stat-card" onClick={() => { if (eventRegsModal) { setManageTab('registrations'); setRegMoneyFilter('all'); } showSection('events'); }}>
                 <div className="stat-icon"><i className="fas fa-users"></i></div>
                 <div className="stat-value">{eventRegsModal ? stats.holding : '—'}</div>
                 <div className="stat-label">Holding A Slot</div>
               </div>
-              <div className="stat-card" onClick={() => { if (eventRegsModal) { setManageTab('registrations'); setRegMoneyFilter('pending'); showSection('events'); } }}>
+              <div className="stat-card" onClick={() => { if (eventRegsModal) { setManageTab('registrations'); setRegMoneyFilter('pending'); } showSection('events'); }}>
                 <div className="stat-icon"><i className="fas fa-receipt"></i></div>
                 <div className="stat-value">{eventRegsModal ? stats.toVerify : '—'}</div>
                 <div className="stat-label">To Verify</div>
               </div>
-              <div className="stat-card" onClick={() => { if (eventRegsModal) { setManageTab('attendance'); showSection('events'); } }}>
+              <div className="stat-card" onClick={() => { if (eventRegsModal) setManageTab('attendance'); showSection('events'); }}>
                 <div className="stat-icon"><i className="fas fa-user-check"></i></div>
                 <div className="stat-value">{eventRegsModal ? stats.attended : '—'}</div>
                 <div className="stat-label">Checked In</div>

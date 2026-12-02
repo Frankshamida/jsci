@@ -517,6 +517,11 @@ export default function HomePage() {
   // Who is signed in on this browser (a Guest stays on this page; see below).
   const { viewer } = useViewer();
   const pathname = usePathname();
+  // The address's ?query as the page was opened (?joy=open, ?isom=inquire).
+  // The effects that act on it tidy the address, and the sign-in redirect
+  // further down still has to see what was asked for.
+  const openedWith = useRef(null);
+  if (openedWith.current === null && typeof window !== 'undefined') openedWith.current = window.location.search;
   // Whose name the page wears - the church's, or SanctuaryHub's. Chosen by a
   // Super Admin under System Configuration; see lib/branding.js.
   const brand = useBranding();
@@ -605,6 +610,16 @@ export default function HomePage() {
     setIsomInquireResult(null);
     setShowIsomInquire(true);
   };
+  // /?isom=inquire: the ISOM page's "Enroll Now" opens this form here.
+  useEffect(() => {
+    const sp = new URLSearchParams(openedWith.current || '');
+    if (sp.get('isom') !== 'inquire') return;
+    openIsomInquire();
+    sp.delete('isom');
+    const rest = sp.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const submitIsomInquiry = async () => {
     if (!isomInquireForm.fullName.trim()) {
@@ -1715,6 +1730,20 @@ export default function HomePage() {
   }, []);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  // /?joy=open: the footer's "Ask Joy" on the other pages, and the 404 page's
+  // "Ask me on the home page" (with &q=, typed in for them, not sent). If the
+  // Super Admin has rested Joy, the settings check above closes it again.
+  useEffect(() => {
+    const sp = new URLSearchParams(openedWith.current || '');
+    if (sp.get('joy') !== 'open') return;
+    setChatOpen(true);
+    const q = String(sp.get('q') || '').trim().slice(0, 300);
+    if (q) setChatInput(q);
+    sp.delete('joy');
+    sp.delete('q');
+    const rest = sp.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+  }, []);
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
@@ -1740,7 +1769,11 @@ export default function HomePage() {
     const roles = [userData?.role, ...(userData?.additional_roles || [])].filter(Boolean);
     const guestOnly = roles.every((r) => r === 'Guest');
     const onEventLink = !!slugFromPath(window.location.pathname);
-    if (signedIn && (!guestOnly || onEventLink)) {
+    const asked = new URLSearchParams(openedWith.current || '');
+    // The ISOM page's "Enroll Now" (/?isom=inquire): the Inquire or Enroll
+    // window is only here, so a signed-in member stays for it.
+    const enrolling = asked.get('isom') === 'inquire';
+    if (signedIn && (!guestOnly || onEventLink) && !enrolling) {
       // Somebody signed in is sent to their dashboard. But an event link IS
       // this page's address, and sending
       // them to /dashboard threw the slug away: tapping a link to a specific
@@ -1756,7 +1789,8 @@ export default function HomePage() {
         try { sessionStorage.setItem('pendingEventLink', linkSlug); } catch { /* ignore */ }
         router.replace('/events');
       } else {
-        router.replace('/dashboard');
+        // The website's "Ask Joy" (/?joy=open) opens the dashboard's Joy.
+        router.replace(asked.get('joy') === 'open' ? '/dashboard?joy=open' : '/dashboard');
       }
       return;
     }
@@ -3147,7 +3181,7 @@ ${eventsDigest}`;
 
           <div className="hp-ministry-grid hp-animate">
             {MINISTRIES.map((m) => (
-              <a key={m.name} href="/signup" className="hp-ministry-card">
+              <a key={m.name} href={viewer ? '/dashboard' : '/signup'} className="hp-ministry-card">
                 <strong>{m.name}</strong>
                 <p>{m.desc}</p>
                 <span className="hp-ministry-cta">Get involved</span>

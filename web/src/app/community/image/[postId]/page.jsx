@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { goBack } from '@/lib/goBack';
+import { readViewer } from '@/lib/viewer';
 import '@/app/dashboard/dashboard.css';
 import { ReactionIcon } from '@/components/community/ReactionIcon';
 
@@ -50,9 +52,16 @@ export default function ImageViewerPage({ params }) {
   useEffect(() => { fetchPost(); }, [fetchPost]);
   useEffect(() => { setIndex(initialIdx); }, [initialIdx]);
 
+  // The post in the Community Hub (the dashboard scrolls to it). Without an
+  // account the Hub asks for one first and then comes back here.
+  const postHref = `/community-hub?post=${encodeURIComponent(postId)}`;
+  // A shared photo is often opened on its own: Back then goes to the post
+  // for a signed-in member, or home for anyone else.
+  const leave = () => goBack(router, readViewer() ? postHref : '/');
+
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') router.back();
+      if (e.key === 'Escape') leave();
       if (e.key === 'ArrowRight') goNext();
       if (e.key === 'ArrowLeft') goPrev();
     };
@@ -81,7 +90,8 @@ export default function ImageViewerPage({ params }) {
     <div className="viewer-page" style={{ minHeight: '100vh', background: '#05060a', color: '#f5f7ff', display: 'flex', flexDirection: 'column' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
         <button
-          onClick={() => router.back()}
+          type="button"
+          onClick={leave}
           style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: '#fff', padding: '8px 12px', borderRadius: 8, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
         >
           <span style={{ fontSize: 18 }}>←</span> <span>Back</span>
@@ -164,8 +174,8 @@ export default function ImageViewerPage({ params }) {
               )}
 
               <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-                <Link href="#" style={{ color: '#9aa0b5', fontSize: 13 }}>View comments</Link>
-                <Link href="#" style={{ color: '#9aa0b5', fontSize: 13 }}>Open post</Link>
+                <Link href={postHref} style={{ color: '#9aa0b5', fontSize: 13 }}>View comments</Link>
+                <Link href={postHref} style={{ color: '#9aa0b5', fontSize: 13 }}>Open post</Link>
               </div>
             </>
           )}

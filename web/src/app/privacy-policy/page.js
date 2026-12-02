@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { goBack } from '@/lib/goBack';
 import '../terms/terms.css';
 
 export default function PrivacyPolicyPage() {
@@ -28,9 +29,8 @@ export default function PrivacyPolicyPage() {
     document.documentElement.classList.toggle('dark-mode', next);
   };
 
-  const handleBack = () => {
-    router.back();
-  };
+  // Opened on its own (a new tab, a link from an email), it goes home.
+  const handleBack = () => goBack(router, '/');
 
   return (
     <>

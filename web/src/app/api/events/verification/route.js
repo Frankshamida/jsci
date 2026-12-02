@@ -14,9 +14,8 @@ import { findEventActor, isEventManager } from '@/lib/eventCommittee';
 //   - a committee member whose assignment for this event
 //     (committee_assignments.roles) includes Registration / Verification.
 //
-// POST { eventId, actorId, password } is a TEMPORARY way in for testing,
-// without a card: VERIFY_TEST_PASSWORD, or Pass@123! when that is not set.
-// Remove it (and the button) once the cards are handed out.
+// The test password that once started it without a card is gone: the Super
+// Admin taps their own Super Admin Access card instead (api/rfid/super-access).
 //
 // Only an Admin or Super Admin can open verification (actorId), so a card's
 // holder is never told to anybody else. Every tap is logged in rfid_scans.
@@ -79,7 +78,7 @@ export async function GET(request) {
 
     const staff = { id: user.id, name: nameOf(user), role: user.role, picture: user.profile_picture || null };
     // A Super Admin's own access card (Events RFID -> Super Admin Access) says
-    // so on the logs, where a password sign-in says "Test sign-in".
+    // so on the logs.
     if (isEventManager(user)) {
       const duty = card.label === 'Super Admin Access' && user.role === 'Super Admin' ? 'Super Admin Access card' : user.role;
       return answer(true, '', { staff: { ...staff, duty } });
@@ -98,30 +97,6 @@ export async function GET(request) {
       return answer(false, `${staff.name} is not assigned to Registration for this event. Give them the Registration role in the event's committee assignments.`);
     }
     return answer(true, '', { staff: { ...staff, duty } });
-  } catch (error) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
-// ---- TEMPORARY: start verification with a password, for testing ----
-const TEST_PASSWORD = process.env.VERIFY_TEST_PASSWORD || 'Pass@123!';
-
-export async function POST(request) {
-  try {
-    const { eventId, actorId, password } = await request.json();
-    if (!eventId) return NextResponse.json({ success: false, message: 'eventId required' }, { status: 400 });
-    const actor = await findEventActor(actorId);
-    if (!isEventManager(actor)) {
-      return NextResponse.json({ success: false, message: 'Only an Admin or Super Admin can start Registration Verification.' }, { status: 403 });
-    }
-    if (String(password || '') !== TEST_PASSWORD) {
-      return NextResponse.json({ success: true, ok: false, message: 'Wrong password.' });
-    }
-    return NextResponse.json({
-      success: true,
-      ok: true,
-      staff: { id: actor.id, name: nameOf(actor), role: actor.role, duty: 'Test sign-in (password)', picture: actor.profile_picture || null },
-    });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }

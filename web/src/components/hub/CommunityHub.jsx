@@ -49,6 +49,8 @@ export default function CommunityHub({
   showToast = () => {}, askConfirm = (_m, yes) => yes(), onMessage = () => {}, go = () => {}, draft = '', onDraftUsed = () => {},
   // Inside the dashboard: a story opens in Church News, an event in Events.
   onOpenNews = null, onOpenEvent = null,
+  // Opened for one post (Messages' "Open in Hub"): scrolled to and lit once.
+  focusPost = null, onFocusDone = () => {},
 }) {
   const roles = getUserRoles(user);
   const isAdmin = roles.includes('Super Admin') || roles.includes('Admin');
@@ -274,6 +276,14 @@ export default function CommunityHub({
       setHl(id); setTimeout(() => setHl(null), 1600);
     }, 60);
   }
+  useEffect(() => {
+    if (!active || focusPost == null || !posts) return;
+    const p = posts.find((x) => String(x.id) === String(focusPost));
+    if (p) goto(p.id);
+    else showToast('That post is no longer in the Hub feed', 'info');
+    onFocusDone();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, focusPost, posts]);
   const hidePromo = (kind) => {
     const until = Date.now() + PROMO_HIDE_MS;
     setHidden((h) => ({ ...h, [kind]: until }));
@@ -477,7 +487,7 @@ export default function CommunityHub({
             if (item.kind === 'bday') return (
               <div key="bday" className={hl === 'bday' ? 'is-hl-wrap' : ''}>
                 <HubBirthday celebrants={celebrants} today={today?.today || manilaDay()} viewer={viewer} dark={dark} joy={joy} canReact={canReact}
-                  sel={bdSel} onSel={setBdSel} focusNonce={bdFocus} onReact={bdReact} onWish={bdWish} onThanks={thanks} showToast={showToast} />
+                  sel={bdSel} onSel={setBdSel} focusNonce={bdFocus} onReact={bdReact} onWish={bdWish} onThanks={canPost ? thanks : null} showToast={showToast} />
               </div>
             );
             if (item.kind === 'promo') {
@@ -504,7 +514,7 @@ export default function CommunityHub({
         {/* ---- Right: Today ---- */}
         <aside className="hb-rrail" ref={railRef} aria-label="Today">
           <HubRail
-            today={today} viewer={viewer} isom={isomOn ? isom : null} campaign={campaign}
+            today={today} viewer={viewer} isom={isomOn ? isom : null} campaign={campaign} onOpenEvent={onOpenEvent}
             onWish={(i) => { setBdSel(i); setBdFocus(Date.now()); goto('bday'); }}
             onMessage={(p) => onMessage({ ...p, images: [] })} onChanged={() => { loadToday().catch(() => {}); refresh(); }}
             askConfirm={askConfirm} showToast={showToast}

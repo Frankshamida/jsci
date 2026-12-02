@@ -274,6 +274,19 @@ export function buildPdf(spec, logo) {
         });
         top = lineTop + 18;
       }
+
+      // A few sentences above the table, on a soft gold band with a bar.
+      const summary = String(spec.summary || '').trim();
+      if (summary) {
+        const lines = wrapText(summary, FONTS.helv, FS.metaValue, contentW - 20).slice(0, 10);
+        const h = lines.length * 11 + 10;
+        content.rect(MARGIN, top, contentW, h, pdfRgb('F4EDDC'), pageH);
+        content.rect(MARGIN, top, 2.5, h, pdfRgb('FFC300'), pageH);
+        lines.forEach((lineText, li) => {
+          content.text(lineText, MARGIN + 10, top + 13 + li * 11, FONTS.helv, FS.metaValue, INK, pageH);
+        });
+        top += h + 10;
+      }
     } else {
       // Continuation pages: one quiet line, so a loose sheet still says what
       // it belongs to without repeating the whole letterhead.

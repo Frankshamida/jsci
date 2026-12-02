@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import JoyKnowledgeManager from '@/components/JoyKnowledgeManager';
+import { loadJoySettings } from '@/components/joy/JoyGuide';
 import { useJoySrc } from '@/components/chat/chatUi';
 import {
   AUDIENCES, JOY_PAGES, KEEP_DAYS, LANGUAGES, STARTER_PAGES, SUGGESTED_DOCS, TONES, hasSuggested, suggestedStarters,
@@ -113,6 +114,16 @@ export default function JoyAiPage({ viewer, isSuperAdmin = false, active = true,
   };
   const dirty = settings && draft && JSON.stringify(settings) !== JSON.stringify(draft);
   const open = (list || []).filter((r) => r.status === 'open').length;
+  // "Open Joy" opens the dashboard's Joy, who is not there when she is
+  // switched off ("Joy in the dashboard" in Settings). The Super Admin's own
+  // saved settings are the latest; everyone else asks once per page load.
+  const [dashShared, setDashShared] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    loadJoySettings().then((s) => { if (alive) setDashShared(s?.dash !== false); });
+    return () => { alive = false; };
+  }, []);
+  const joyInDash = (settings ? settings.dash : dashShared) !== false;
 
   return (
     <div className="ja">
@@ -124,8 +135,9 @@ export default function JoyAiPage({ viewer, isSuperAdmin = false, active = true,
             <p>{isSuperAdmin ? 'Teach Joy, test her, and set what she may do.' : 'The documents Joy answers from. The Super Admin sets how she behaves.'}</p>
           </div>
         </div>
-        <button type="button" className="ja-btn is-soft" onClick={() => window.dispatchEvent(new Event('sh-joy-open'))}>
-          <i className="fas fa-comment-dots"></i> Open Joy
+        <button type="button" className="ja-btn is-soft" disabled={!joyInDash} onClick={() => window.dispatchEvent(new Event('sh-joy-open'))}
+          title={joyInDash ? undefined : 'Joy is switched off in the dashboard (Settings > Joy in the dashboard).'}>
+          <i className="fas fa-comment-dots"></i> {joyInDash ? 'Open Joy' : 'Joy is off'}
         </button>
       </header>
 

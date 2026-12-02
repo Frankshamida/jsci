@@ -8,7 +8,7 @@ import { findEventActor } from '@/lib/eventCommittee';
 // It is an ordinary member card (rfid_cards) held by the Super Admin and
 // labelled "Super Admin Access", so everywhere that already takes a staff
 // card takes it too - tapped at Registration Verification, it signs the desk
-// in as the Super Admin instead of the test password (api/events/verification).
+// in as the Super Admin (api/events/verification).
 //
 //   GET    ?actorId=..               the signed-in Super Admin's access cards
 //   POST   { actorId, uid }          set a card as their access card
