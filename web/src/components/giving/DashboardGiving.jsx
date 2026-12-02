@@ -269,7 +269,9 @@ function DriveStory({ c, onClose, onGiven }) {
   );
 }
 
-function Donations() {
+// drive: a drive's slug to open at once (a link to /donation/<slug> followed
+// by somebody signed in, lib/insidePaths); onDriveShown says it was used.
+function Donations({ drive = null, onDriveShown }) {
   const [drives, setDrives] = useState(null);
   const [error, setError] = useState('');
   const [story, setStory] = useState(null); // { c, opener }
@@ -283,6 +285,12 @@ function Donations() {
     } catch (e) { setError(e.message); setDrives((d) => d || []); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!drive || drives === null) return;
+    const hit = drives.find((c) => c.slug === drive);
+    if (hit) setStory({ c: hit, opener: null });
+    onDriveShown?.();
+  }, [drive, drives, onDriveShown]);
 
   return (
     <>
@@ -409,11 +417,11 @@ function MyGivingDesk({ onTab }) {
   );
 }
 
-export default function DashboardGiving({ tab, onTab }) {
+export default function DashboardGiving({ tab, onTab, drive = null, onDriveShown }) {
   return (
     <div className="dg gv-theme gd gd-page">
       {tab === 'tithes' && <Tithes onMy={() => onTab('my')} />}
-      {tab === 'donations' && <Donations />}
+      {tab === 'donations' && <Donations drive={drive} onDriveShown={onDriveShown} />}
       {tab === 'my' && <MyGivingDesk onTab={onTab} />}
     </div>
   );

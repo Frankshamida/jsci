@@ -164,10 +164,18 @@ export async function drawIdFront(canvas, { lastName, firstName }, scale = 1) {
   const bg = await loadImage(ID_FRONT_SRC);
   const ctx = prepare(canvas, scale);
   ctx.drawImage(bg, 0, 0, ID_W, ID_H);
+  return drawIdNames(ctx, { lastName, firstName });
+}
 
+/**
+ * The names in the white panel, where the front prints them - shared with the
+ * themed IDs (lib/idTemplate.js), which draw the same panel in other colours.
+ * `ctx` is already scaled to the 250 x 353 card. Resolves with the layout.
+ */
+export function drawIdNames(ctx, { lastName, firstName }, ink = '#000000') {
   const layout = layoutIdNames(ctx, { lastName, firstName });
   const spec = LAYOUTS[layout.template];
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 

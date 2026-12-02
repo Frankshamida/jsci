@@ -12,7 +12,8 @@ export default function FeaturedGiving({ variant = 'hub', className = '' }) {
   if (!campaigns?.length) return null;
   return (
     <div className={className}>
-      <GivingCard campaign={campaigns[0]} variant={variant} />
+      {/* Only ever drawn in the dashboard: the card opens Give > Donations there. */}
+      <GivingCard campaign={campaigns[0]} variant={variant} inside />
     </div>
   );
 }

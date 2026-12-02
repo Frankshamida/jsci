@@ -61,14 +61,37 @@ export function safeReturnPath(path) {
   return p.slice(0, 300);
 }
 
+// Kept for half an hour: long enough for a sign-up and a coffee, short enough
+// that a click from long ago never surprises anybody.
+const RETURN_TTL_MS = 30 * 60 * 1000;
+
 export function rememberReturn(path) {
   const p = safeReturnPath(path);
   if (!p) return;
-  try { sessionStorage.setItem(RETURN_KEY, p); } catch { /* not kept */ }
+  try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ p, at: Date.now() })); } catch { /* not kept */ }
 }
 
 export function peekReturn() {
-  try { return safeReturnPath(sessionStorage.getItem(RETURN_KEY)); } catch { return null; }
+  try {
+    const raw = sessionStorage.getItem(RETURN_KEY);
+    if (!raw) return null;
+    // Older tabs kept the bare path; it counts as fresh.
+    if (!raw.startsWith('{')) return safeReturnPath(raw);
+    const kept = JSON.parse(raw);
+    if (!kept || Date.now() - (Number(kept.at) || 0) > RETURN_TTL_MS) {
+      sessionStorage.removeItem(RETURN_KEY);
+      return null;
+    }
+    return safeReturnPath(kept.p);
+  } catch {
+    return null;
+  }
+}
+
+// "Go to my dashboard instead" on the sign-in page.
+export function clearReturn() {
+  try { sessionStorage.removeItem(RETURN_KEY); } catch { /* nothing kept */ }
+  recentlyTaken = null;
 }
 
 // Where to go after signing in: the remembered page (used once), else `fallback`.

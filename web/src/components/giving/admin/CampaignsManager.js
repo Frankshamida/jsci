@@ -16,6 +16,7 @@ import { campaignEnds, campaignOpen, campaignPath, peso } from '@/lib/giving';
 const MAX_PHOTOS = 8;
 import { Confirm, Field, ManageMenu, Modal, Notice, Switch } from '@/components/social/kit';
 import { DeskHead, JAR_IMAGE, Pill, Strip, Tabs, sized } from '@/components/giving/desk';
+import { visitorView } from '@/lib/insidePaths';
 
 const plural = (n, one, many = `${one}s`) => `${Number(n || 0).toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
@@ -230,7 +231,7 @@ export default function CampaignsManager({ actorId, onSeeGifts }) {
   return (
     <div className="gd gd-page">
       <DeskHead title="Donation drives" sub="Each drive gets its own page and a jar that fills toward the goal.">
-        <a className="gd-btn" href="/donation" target="_blank" rel="noopener noreferrer">View the giving page</a>
+        <a className="gd-btn" href={visitorView('/donation')} target="_blank" rel="noopener noreferrer">View the giving page</a>
         <button type="button" className="gd-btn is-primary" onClick={() => openForm()} disabled={!canCreate}>Create a drive</button>
       </DeskHead>
 

@@ -21,6 +21,7 @@ import { PH_OFFSET_MS, SERVICE_TIMES } from '@/lib/serviceTimes';
 import { SUNDAY_LABEL, streamTitle } from '@/lib/sundayService';
 import { canOpenSection } from '@/lib/userRoles';
 import { reactionIconSrc } from '@/components/community/ReactionIcon';
+import { INSIDE, linkFor } from '@/lib/insidePaths';
 import './watchTogether.css';
 
 const HUB_PATH = '/dashboard#community-hub';
@@ -62,7 +63,7 @@ export default function WatchTogether({ liveStream, viewer, nowMs, hubOnPage, on
   else if (sundayLater) chip = `Live today · ${SUNDAY.time}`;
   else if (wednesday) chip = 'Today · Wednesday';
 
-  const watchHref = !live ? '/midweek' : viewer ? '/sunday-service' : '/login?next=%2Fsunday-service';
+  const watchHref = !live ? linkFor('/midweek', viewer) : viewer ? INSIDE.live : '/login?next=%2Fsunday-service';
   const watchText = !live ? 'Watch the Midweek Service' : viewer ? 'Join now' : 'Sign in to watch';
 
   // The door: a member goes straight into the hub. Anyone else goes to the

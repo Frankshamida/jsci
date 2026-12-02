@@ -13,6 +13,9 @@ const doubleBooked = ({ songLeader, backupSingers, musicians, dancers }) => {
   return NextResponse.json({ success: false, message: `${name} has more than one part (${parts.join(', ')}). One person, one part on a date.` }, { status: 400 });
 };
 
+// The database has no schedules.call_time yet (supabase/migrations/attendance_desk.sql).
+const missingCallTime = (error) => /call_time/i.test(error?.message || '') || error?.code === 'PGRST204' || error?.code === '42703';
+
 // GET all schedules
 export async function GET() {
   try {
@@ -35,6 +38,7 @@ export async function GET() {
       scheduleDate: s.schedule_date,
       practiceDate: s.practice_date,
       practiceTime: s.practice_time || null,
+      callTime: s.call_time || null,
       slowSongs: s.slow_songs || [],
       fastSongs: s.fast_songs || [],
       submittedBy: s.submitted_by,
@@ -55,7 +59,7 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { songLeader, backupSingers, musicians, dancers, scheduleDate, practiceDate, practiceTime, slowSongs, fastSongs, submittedBy, songLeaderId } = body;
+    const { songLeader, backupSingers, musicians, dancers, scheduleDate, practiceDate, practiceTime, callTime, slowSongs, fastSongs, submittedBy, songLeaderId } = body;
 
     if (!songLeader || !scheduleDate) {
       return NextResponse.json({ success: false, message: 'Song leader and schedule date are required' }, { status: 400 });
@@ -74,25 +78,28 @@ export async function POST(request) {
       return NextResponse.json({ success: false, message: 'A schedule already exists for this date' }, { status: 409 });
     }
 
-    const { data: newSchedule, error } = await supabase
-      .from('schedules')
-      .insert({
-        song_leader: songLeader,
-        backup_singers: backupSingers || [],
-        // Only when sent (the Monthly Planner), so a lineup made elsewhere
-        // still saves on a database without the columns.
-        ...(musicians !== undefined && { musicians: cleanLineupMusicians(musicians) }),
-        ...(dancers !== undefined && { dancers: cleanNameList(dancers) }),
-        schedule_date: scheduleDate,
-        practice_date: practiceDate || null,
-        practice_time: practiceTime || null,
-        slow_songs: slowSongs || [],
-        fast_songs: fastSongs || [],
-        submitted_by: submittedBy || 'Unknown',
-        status: 'Active',
-      })
-      .select()
-      .single();
+    const row = {
+      song_leader: songLeader,
+      backup_singers: backupSingers || [],
+      // Only when sent (the Monthly Planner), so a lineup made elsewhere
+      // still saves on a database without the columns.
+      ...(musicians !== undefined && { musicians: cleanLineupMusicians(musicians) }),
+      ...(dancers !== undefined && { dancers: cleanNameList(dancers) }),
+      schedule_date: scheduleDate,
+      practice_date: practiceDate || null,
+      practice_time: practiceTime || null,
+      slow_songs: slowSongs || [],
+      fast_songs: fastSongs || [],
+      submitted_by: submittedBy || 'Unknown',
+      status: 'Active',
+    };
+    // The team's call time (attendance_desk.sql). Without that migration the
+    // lineup is saved without it rather than not at all.
+    let { data: newSchedule, error } = await supabase.from('schedules')
+      .insert(callTime ? { ...row, call_time: callTime } : row).select().single();
+    if (error && callTime && missingCallTime(error)) {
+      ({ data: newSchedule, error } = await supabase.from('schedules').insert(row).select().single());
+    }
 
     if (error) {
       console.error('Supabase insert error:', error);
@@ -133,7 +140,7 @@ export async function POST(request) {
 export async function PUT(request) {
   try {
     const body = await request.json();
-    const { scheduleId, songLeader, backupSingers, musicians, dancers, scheduleDate, practiceDate, practiceTime, slowSongs, fastSongs, songLeaderId, notifyLeader } = body;
+    const { scheduleId, songLeader, backupSingers, musicians, dancers, scheduleDate, practiceDate, practiceTime, callTime, slowSongs, fastSongs, songLeaderId, notifyLeader } = body;
 
     if (!scheduleId) {
       return NextResponse.json({ success: false, message: 'Schedule ID is required' }, { status: 400 });
@@ -151,13 +158,19 @@ export async function PUT(request) {
     if (scheduleDate !== undefined) patch.schedule_date = scheduleDate;
     if (practiceDate !== undefined) patch.practice_date = practiceDate || null;
     if (practiceTime !== undefined) patch.practice_time = practiceTime || null;
+    if (callTime !== undefined) patch.call_time = callTime || null;
     if (slowSongs !== undefined) patch.slow_songs = slowSongs || [];
     if (fastSongs !== undefined) patch.fast_songs = fastSongs || [];
 
-    const { error } = await supabase
+    let { error } = await supabase
       .from('schedules')
       .update(patch)
       .eq('schedule_id', scheduleId);
+    // Before attendance_desk.sql there is no call_time column: save the rest.
+    if (error && 'call_time' in patch && missingCallTime(error)) {
+      delete patch.call_time;
+      ({ error } = await supabase.from('schedules').update(patch).eq('schedule_id', scheduleId));
+    }
 
     if (error) {
       return NextResponse.json({ success: false, message: 'Error updating schedule: ' + error.message }, { status: 500 });

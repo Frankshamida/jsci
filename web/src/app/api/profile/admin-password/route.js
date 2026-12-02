@@ -1,84 +1,90 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { supabaseAdmin } from '@/lib/supabase';
+import { ADMIN_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
+import { limit, tooManyRequests } from '@/lib/rateLimiter';
 
-function hashPassword(password) {
-  return crypto.createHash('sha256').update(password).digest('hex');
+// The access password that opens Permissions Control - an Admin's or Super
+// Admin's own, for their own account only.
+//
+//   POST { userId, actorId, password }   set or change it
+//   PUT  { userId, actorId, password }   check it
+//   GET  ?userId=&actorId=               is one set?
+//
+// Kept as a bcrypt hash. Passwords saved before were plain SHA-256: they still
+// work, and are re-saved as bcrypt the first time they are typed correctly.
+
+const isOldHash = (v) => /^[0-9a-f]{64}$/.test(String(v || ''));
+const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
+
+// The caller must be signed in as an Admin or Super Admin, and asking about
+// their own account.
+async function self(request, body, userId) {
+  const gate = await requireRole(actorIdOf(request, body), ADMIN_ROLES);
+  if (gate.error) return gate;
+  if (!userId || String(gate.user.id) !== String(userId)) return { error: 'You can only manage your own access password.', status: 403 };
+  return gate;
 }
 
-// POST - Set or update admin access password
 export async function POST(request) {
   try {
-    const { userId, password } = await request.json();
-    if (!userId || !password) {
-      return NextResponse.json({ success: false, message: 'User ID and password required' }, { status: 400 });
+    const body = await request.json();
+    const { userId, password } = body;
+    const gate = await self(request, body, userId);
+    if (gate.error) return denied(gate);
+    if (!password || String(password).length < 6) {
+      return NextResponse.json({ success: false, message: 'Use at least 6 characters for the access password.' }, { status: 400 });
     }
-    if (password.length < 4) {
-      return NextResponse.json({ success: false, message: 'Password must be at least 4 characters' }, { status: 400 });
-    }
-
-    const hashed = hashPassword(password);
-    const { error } = await supabaseAdmin
-      .from('users')
-      .update({ admin_access_password: hashed })
-      .eq('id', userId);
-
+    const { error } = await supabaseAdmin.from('users')
+      .update({ admin_access_password: await bcrypt.hash(String(password), 12) }).eq('id', userId);
     if (error) throw error;
-
     return NextResponse.json({ success: true, message: 'Admin access password set successfully' });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
 }
 
-// PUT - Verify admin access password
 export async function PUT(request) {
   try {
-    const { userId, password } = await request.json();
-    if (!userId || !password) {
-      return NextResponse.json({ success: false, message: 'User ID and password required' }, { status: 400 });
-    }
+    const body = await request.json();
+    const { userId, password } = body;
+    const gate = await self(request, body, userId);
+    if (gate.error) return denied(gate);
+    if (!password) return NextResponse.json({ success: false, message: 'Please enter your access password' }, { status: 400 });
 
-    const { data, error } = await supabaseAdmin
-      .from('users')
-      .select('admin_access_password')
-      .eq('id', userId)
-      .single();
+    const attempt = await limit(`admin-access:${userId}`, 8, 15 * 60 * 1000, { shared: true });
+    if (!attempt.allowed) return tooManyRequests(attempt.retryAfterSec, 'Too many tries. Please wait a few minutes.');
 
+    const { data, error } = await supabaseAdmin.from('users').select('admin_access_password').eq('id', userId).single();
     if (error) throw error;
-
-    if (!data.admin_access_password) {
+    const stored = data?.admin_access_password;
+    if (!stored) {
       return NextResponse.json({ success: false, message: 'No admin access password set. Please set one in My Profile first.', noPassword: true }, { status: 403 });
     }
 
-    const hashed = hashPassword(password);
-    if (hashed !== data.admin_access_password) {
-      return NextResponse.json({ success: false, message: 'Incorrect password' }, { status: 401 });
-    }
+    const ok = isOldHash(stored)
+      ? crypto.timingSafeEqual(Buffer.from(stored), Buffer.from(sha256(password)))
+      : await bcrypt.compare(String(password), stored);
+    if (!ok) return NextResponse.json({ success: false, message: 'Incorrect password' }, { status: 401 });
 
+    // An old SHA-256 hash is replaced the moment the right password is known.
+    if (isOldHash(stored)) {
+      await supabaseAdmin.from('users').update({ admin_access_password: await bcrypt.hash(String(password), 12) }).eq('id', userId);
+    }
     return NextResponse.json({ success: true, message: 'Password verified' });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
 }
 
-// GET - Check if admin has set an access password
 export async function GET(request) {
   try {
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
-    if (!userId) {
-      return NextResponse.json({ success: false, message: 'User ID required' }, { status: 400 });
-    }
-
-    const { data, error } = await supabaseAdmin
-      .from('users')
-      .select('admin_access_password')
-      .eq('id', userId)
-      .single();
-
+    const userId = new URL(request.url).searchParams.get('userId');
+    const gate = await self(request, null, userId);
+    if (gate.error) return denied(gate);
+    const { data, error } = await supabaseAdmin.from('users').select('admin_access_password').eq('id', userId).single();
     if (error) throw error;
-
     return NextResponse.json({ success: true, hasPassword: !!data.admin_access_password });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

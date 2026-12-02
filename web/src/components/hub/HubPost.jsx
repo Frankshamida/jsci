@@ -20,7 +20,10 @@ export const openEvent = (ev) => { if (ev?.slug) window.open(`/events/${ev.slug}
 export default function HubPost({
   post, viewer, dark, isNew, canReact, canPin, joy,
   onReact, onPray, onPhotos, onWho, onProfile, onMessage, onPin, onDelete, onReport, onSaved, onCommentCount, showToast, askConfirm,
+  onOpenEvent = null,
 }) {
+  // Inside the dashboard the event opens in Events; elsewhere its public page.
+  const goEvent = (ev) => (onOpenEvent && ev?.id ? onOpenEvent(ev) : openEvent(ev));
   const type = typeOf(post);
   const anon = !!post.is_anonymous && !post.author_id && !post.mine;
   const own = !!post.mine;
@@ -164,7 +167,7 @@ export default function HubPost({
   // ---- The third button: Register on an event, Share on your own, else Message ----
   let third = null;
   if (isEvent && post.event) {
-    third = <button type="button" className="hb-act" onClick={() => openEvent(post.event)}><i className="fas fa-calendar-check" aria-hidden="true" /><span>{post.event.open ? 'Register' : 'Event page'}</span></button>;
+    third = <button type="button" className="hb-act" onClick={() => goEvent(post.event)}><i className="fas fa-calendar-check" aria-hidden="true" /><span>{post.event.open ? 'Register' : 'Event page'}</span></button>;
   } else if (own && (post.images || []).length > 0) {
     // The photo page (/community/image/<id>) is what a shared link opens.
     third = (
@@ -259,7 +262,7 @@ export default function HubPost({
                       <small>{eventDay(post.event.date)}{post.event.place ? ` · ${post.event.place}` : ''}</small>
                       <span className={`hb-seats ${post.event.open ? '' : 'is-closed'}`}>{seatsLine(post.event)}</span>
                     </div>
-                    <button type="button" className="hb-btn is-primary" onClick={() => openEvent(post.event)}>{post.event.open ? 'Register' : 'Open'}</button>
+                    <button type="button" className="hb-btn is-primary" onClick={() => goEvent(post.event)}>{post.event.open ? 'Register' : 'Open'}</button>
                   </div>
                 </div>
               )}

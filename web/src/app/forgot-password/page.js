@@ -2,13 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import emailjs from '@emailjs/browser';
 import './forgot-password.css';
 import { useBranding } from '@/components/BrandingProvider';
 
-const EMAILJS_SERVICE_ID = process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID;
-const EMAILJS_TEMPLATE_ID = process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID;
-const EMAILJS_PUBLIC_KEY = process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY;
 
 export default function ForgotPasswordPage() {
   const router = useRouter();
@@ -81,29 +77,21 @@ export default function ForgotPasswordPage() {
     setLoadingStep1(true);
     setEmailError('');
     try {
-      // 1. Generate OTP on the server
+      // The server makes the code and emails it (lib/resetCode.js). The code
+      // never comes to this page, and the answer is the same for any email.
       const response = await fetch('/api/auth/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!result.success) {
-        setEmailError(result.message || 'Email not found');
+        setEmailError(result.message || 'The code could not be sent. Please try again.');
         setLoadingStep1(false);
         return;
       }
 
-      // 2. Send email via EmailJS from client
-      await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
-        to_email: email.trim().toLowerCase(),
-        title: 'Password Reset Code',
-        name: result.firstname || 'User',
-        email: email.trim().toLowerCase(),
-        otp: result.otp,
-      }, { publicKey: EMAILJS_PUBLIC_KEY });
-
-      setAlert({ message: 'OTP sent to your email!', type: 'success' });
+      setAlert({ message: result.message || 'Check your email for the code.', type: 'success' });
       setCurrentStep(2);
       setResendCooldown(60);
     } catch (err) {
@@ -120,29 +108,19 @@ export default function ForgotPasswordPage() {
     setLoadingStep2(true);
     setOtpError('');
     try {
-      // 1. Generate new OTP on server
       const response = await fetch('/api/auth/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!result.success) {
-        setOtpError(result.message || 'Failed to resend OTP');
+        setOtpError(result.message || 'The code could not be sent. Please try again.');
         setLoadingStep2(false);
         return;
       }
 
-      // 2. Send email via EmailJS from client
-      await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
-        to_email: email.trim().toLowerCase(),
-        title: 'Password Reset Code',
-        name: result.firstname || 'User',
-        email: email.trim().toLowerCase(),
-        otp: result.otp,
-      }, { publicKey: EMAILJS_PUBLIC_KEY });
-
-      setAlert({ message: 'New OTP sent!', type: 'success' });
+      setAlert({ message: 'A new code is on its way.', type: 'success' });
       setResendCooldown(60);
       setOtp('');
     } catch (err) {
@@ -266,7 +244,7 @@ export default function ForgotPasswordPage() {
               <div className="step active">
                 <h3 style={{ marginBottom: '15px', color: 'var(--primary)' }}>Step 2: Enter OTP Code</h3>
                 <p style={{ fontSize: '0.9rem', color: '#666', marginBottom: '18px' }}>
-                  We sent a 6-digit code to <strong>{email}</strong>. Check your inbox (and spam folder).
+                  If <strong>{email}</strong> has an account, a 6-digit code is on its way. Check your inbox (and spam folder).
                 </p>
                 <div className="form-group">
                   <label>OTP Code <span className="required">*</span></label>

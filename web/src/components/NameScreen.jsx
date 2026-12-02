@@ -73,38 +73,53 @@ const BLANK = { firstName: '', lastName: '' };
 // the face turned away, then the card turns half a turn - always the same
 // way - so every tap is a flip and every flip lands on the new name.
 //
-//   who  { key, names: {firstName, lastName} | null, idle? } - a new key
-//        turns the card; null leaves it as it is.
-export function FlipId({ who }) {
+//   who   { key, names: {firstName, lastName} | null, idle? } - a new key
+//         turns the card; null leaves it as it is.
+//   draw  (canvas, names, scale) => Promise - how a face is drawn; the event
+//         ID by default, a themed one on the attendance screen
+//   look  a new value redraws the face that is up, in place (a new theme)
+export function FlipId({ who, draw = drawIdFront, look = '' }) {
   const faceA = useRef(null);
   const faceB = useRef(null);
   const turnRef = useRef(0);
   const [turn, setTurn] = useState(0);
   const [lifting, setLifting] = useState(false);
   const [ready, setReady] = useState(false);
-  const shown = useRef({ key: 'idle', blank: true });
+  const shown = useRef({ key: 'idle', blank: true, names: BLANK });
   const queue = useRef(Promise.resolve());
   const whoRef = useRef(who);
   whoRef.current = who;
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
 
   // The blank ID first, on the face that is showing.
   useEffect(() => {
     let live = true;
-    drawIdFront(faceA.current, BLANK, SCALE).then(() => live && setReady(true)).catch(() => live && setReady(true));
+    drawRef.current(faceA.current, BLANK, SCALE).then(() => live && setReady(true)).catch(() => live && setReady(true));
     return () => { live = false; };
   }, []);
+
+  // A new look: the face that is up drawn again, the same name on it.
+  const firstLook = useRef(true);
+  useEffect(() => {
+    if (firstLook.current) { firstLook.current = false; return; }
+    queue.current = queue.current.then(async () => {
+      const visible = turnRef.current % 2 === 1 ? faceB.current : faceA.current;
+      await drawRef.current(visible, shown.current.names || BLANK, SCALE).catch(() => {});
+    });
+  }, [look]);
 
   useEffect(() => {
     const next = whoRef.current;
     if (!next || next.key === shown.current.key) return;
     // Back to nobody while the blank ID is already up: nothing to turn.
-    if (!next.names && next.idle && shown.current.blank) { shown.current = { key: next.key, blank: true }; return; }
+    if (!next.names && next.idle && shown.current.blank) { shown.current = { key: next.key, blank: true, names: BLANK }; return; }
     queue.current = queue.current.then(async () => {
       const latest = whoRef.current;
       if (!latest || latest.key !== next.key) return; // somebody newer is already waiting
       const hidden = (turnRef.current + 1) % 2 === 1 ? faceB.current : faceA.current;
-      await drawIdFront(hidden, next.names || BLANK, SCALE).catch(() => {});
-      shown.current = { key: next.key, blank: !next.names };
+      await drawRef.current(hidden, next.names || BLANK, SCALE).catch(() => {});
+      shown.current = { key: next.key, blank: !next.names, names: next.names || BLANK };
       turnRef.current += 1;
       setTurn(turnRef.current);
       setLifting(true);

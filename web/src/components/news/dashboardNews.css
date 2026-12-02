@@ -1,0 +1,54 @@
+/* Dashboard > Church News (components/news/DashboardNews): the public news
+   styles (app/news/news.css), fitted into the dashboard's content column -
+   no navbar to clear, no page-wide bands, the dashboard's own background. */
+
+.nw-page.dn { min-height: 0; background: transparent; }
+.dn .nw-wrap { padding: 0; }
+.dn .nf { padding-top: 4px; }
+.dn .nf .nw-wrap, .dn .nw-keep .nw-wrap { padding: 0; }
+.dn .nb { scroll-margin-top: 80px; }
+
+/* A story: its dark header as a rounded card, not a full-bleed band. */
+.dn .nw-story { background: transparent; }
+.dn .nw-story-hero { padding-top: 40px; border-radius: 18px; overflow: hidden; }
+.dn .nw-story-hero.has-cover { padding-bottom: 0; }
+.dn .nw-story-cover img { border-radius: 14px 14px 0 0; }
+.dn .nw-rail .nw-share { top: 90px; }
+.dn .nw-keep { margin-top: 40px; padding: 36px 0 44px; border-radius: 18px; }
+.dn .nw-keep > .nw-wrap { padding: 0 24px; }
+
+.dn-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 9px 16px;
+  min-height: 40px;
+  border: 1px solid rgba(146, 108, 21, 0.35);
+  border-radius: 999px;
+  background: #fff;
+  color: #6e500c;
+  font: 600 0.9rem var(--font-body, Poppins, system-ui, sans-serif);
+  cursor: pointer;
+}
+.dn-back:hover { background: #faf3e0; }
+.dn-back:focus-visible { outline: 2px solid #FFC300; outline-offset: 2px; }
+
+.dn-loading { display: grid; place-items: center; min-height: 320px; }
+.dn-spin { width: 36px; height: 36px; border-radius: 50%; border: 3px solid #eadcb8; border-top-color: #926C15; animation: dn-spin 0.8s linear infinite; }
+@keyframes dn-spin { to { transform: rotate(360deg); } }
+
+.dn-error { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 56px 20px; border: 1px dashed var(--nw-line); border-radius: 18px; }
+.dn-error > i { font-size: 2rem; color: #926C15; }
+.dn-error strong { font-size: 1.15rem; }
+.dn-error p { margin: 0; color: var(--nw-muted); }
+.dn-error-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .dn .nw-story-hero { padding-top: 28px; border-radius: 14px; }
+  .dn .nw-keep > .nw-wrap { padding: 0 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .dn-spin { animation: none; } }
+
+body.dark-mode .dn-back { background: #1f1f2c; color: #ffd77a; border-color: rgba(255, 215, 122, 0.35); }
+body.dark-mode .dn-back:hover { background: #26263a; }

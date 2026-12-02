@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { limit, tooManyRequests } from '@/lib/rateLimiter';
 import bcrypt from 'bcryptjs';
+import { codeMatches } from '@/lib/resetCode';
 
 // Changing a password needs the emailed code, checked here again - not only
 // in /verify-otp. Without that, anyone could send an email address and a new
@@ -30,11 +31,10 @@ export async function POST(request) {
 
     const { data: resetRecord } = await supabase
       .from('password_resets')
-      .select('id, expires_at')
+      .select('id, otp, expires_at')
       .eq('email', normalizedEmail)
-      .eq('otp', String(otp).trim())
       .maybeSingle();
-    if (!resetRecord) {
+    if (!resetRecord || !codeMatches(resetRecord.otp, normalizedEmail, otp)) {
       return NextResponse.json({ success: false, message: 'Invalid or used code. Please request a new one.' }, { status: 401 });
     }
     if (new Date(resetRecord.expires_at) < new Date()) {

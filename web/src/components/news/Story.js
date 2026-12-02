@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { NEWS_LANGS, articleIn, articleLangs } from '@/lib/news';
+import { useNewsPaths } from '@/lib/newsPaths';
 import ArticleBody from '@/components/news/ArticleBody';
 import { ShareBar } from '@/components/news/NewsClient';
 
@@ -32,6 +33,7 @@ const UI = {
 export default function Story({ article, events, path, minutes, labels, cover, aside = null, asideInline = null }) {
   const langs = useMemo(() => articleLangs(article), [article]);
   const [lang, setLang] = useState('en');
+  const paths = useNewsPaths();
 
   // The language asked for in the link, or the one this reader chose before.
   useEffect(() => {
@@ -53,7 +55,7 @@ export default function Story({ article, events, path, minutes, labels, cover, a
   const view = useMemo(() => articleIn(article, lang), [article, lang]);
   const t = UI[lang] || UI.en;
   const info = NEWS_LANGS.find((l) => l.code === lang);
-  const topicHref = `/news?category=${encodeURIComponent(article.category)}`;
+  const topicHref = `${paths.list}?category=${encodeURIComponent(article.category)}`;
   const shareTitle = view.title;
   const sharePath = lang === 'en' ? path : `${path}?lang=${lang}`;
 
@@ -66,9 +68,9 @@ export default function Story({ article, events, path, minutes, labels, cover, a
         </div>
         <div className="nw-story-head">
           <nav className="nw-crumbs" aria-label="Breadcrumb">
-            <Link href="/">Home</Link>
+            <Link href={paths.home}>Home</Link>
             <i className="fas fa-chevron-right" aria-hidden="true"></i>
-            <Link href="/news">News</Link>
+            <Link href={paths.list}>News</Link>
           </nav>
           <div className="nw-story-kicker">
             <Link href={topicHref} className="nw-story-topic">{article.category}</Link>
@@ -139,7 +141,7 @@ export default function Story({ article, events, path, minutes, labels, cover, a
               {(article.tags || []).length > 0 && (
                 <div className="nw-tags">
                   {article.tags.map((tag) => (
-                    <Link key={tag} href={`/news?q=${encodeURIComponent(tag)}#all-news`} className="nw-tag">#{tag}</Link>
+                    <Link key={tag} href={`${paths.list}?q=${encodeURIComponent(tag)}#all-news`} className="nw-tag">#{tag}</Link>
                   ))}
                 </div>
               )}

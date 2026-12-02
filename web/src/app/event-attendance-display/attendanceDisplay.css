@@ -1,0 +1,95 @@
+/* The Attendance desk's name screen - /event-attendance-display. The door's
+   screen (../rfid-chekin-display/checkinDisplay.css, the .rcd-* classes) in
+   the colours of the gathering's ID template: the page sets --rcd-gold /
+   --rcd-gold-2 and the --ead-* colours from the palette (lib/idTemplate.js). */
+
+.rcd.ead { background: var(--ead-night, #1b1405); transition: background 0.6s ease; }
+.ead .rcd-bg.is-plain {
+  background:
+    radial-gradient(circle at 28% 22%, var(--ead-glow, #c8960f) 0%, var(--ead-base, #926c15) 38%, var(--ead-deep, #5a3f07) 70%, var(--ead-night, #1b1405) 100%);
+  transition: background 0.6s ease;
+}
+.ead .rcd-shade {
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.32) 48%, rgba(0, 0, 0, 0.12) 100%),
+    radial-gradient(ellipse at 75% 50%, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0) 60%);
+}
+.ead .rcd-face { background: var(--ead-base, #7a0c10); }
+.ead .rcd-line-count, .ead .rcd-line li.is-next .rcd-line-num { color: var(--ead-night, #3a2a06); }
+.ead .rcd-line-num { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.25); }
+
+/* The verse, under the gathering's name. */
+.ead-verse {
+  margin: 0; max-width: 34ch; font-size: clamp(0.95rem, 1.35vw, 1.45rem); line-height: 1.45; font-style: italic;
+  color: rgba(255, 255, 255, 0.86);
+}
+.ead-verse b {
+  display: block; margin-top: 4px; font-style: normal; font-weight: 800; letter-spacing: 0.18em; font-size: 0.78em;
+  color: var(--rcd-gold);
+}
+
+/* Corner chips: a span looks like the button beside it. */
+.ead span.rcd-station-chip { cursor: default; }
+
+/* ---- ID template ----
+   Docked on the left, over the welcome, so the card on the right stays in
+   view as the preview. */
+.ead-tpl-overlay {
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: flex-start;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 60%);
+  animation: rcd-say-in 0.2s ease backwards;
+}
+.ead .ead-sheet {
+  width: min(440px, 100%); background: rgba(12, 10, 8, 0.92); border-color: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.ead .rcd-station-btn.primary { color: var(--ead-night, #2a1d03); }
+.ead .rcd-station-field select option { background: #15120e; }
+.ead-sheet textarea {
+  width: 100%; min-height: 64px; padding: 10px 12px; border-radius: 10px; font: inherit; font-size: 0.9rem; line-height: 1.4;
+  border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.35); color: #fff; resize: vertical;
+}
+.ead-sheet textarea:focus { outline: 2px solid var(--rcd-gold); outline-offset: 1px; }
+.ead-sheet input:focus { outline-color: var(--rcd-gold); }
+
+.ead-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ead-swatch {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 8px 4px 7px;
+  border-radius: 12px; cursor: pointer; font: inherit; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04);
+}
+.ead-swatch:hover { background: rgba(255, 255, 255, 0.09); }
+.ead-swatch.on { border-color: var(--rcd-gold); background: rgba(255, 255, 255, 0.1); box-shadow: 0 0 0 2px var(--rcd-gold) inset; }
+.ead-swatch:focus-visible { outline: 3px solid var(--rcd-gold); outline-offset: 2px; }
+/* A tiny card: the palette's gradient with its shining strip. */
+.ead-chip {
+  width: 34px; height: 46px; border-radius: 7px; position: relative; overflow: hidden;
+  background: radial-gradient(circle at 25% 25%, var(--sw-a) 0%, var(--sw-b) 50%, var(--sw-c) 100%);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.ead-chip::before { content: ''; position: absolute; left: 6px; right: 6px; top: 11px; height: 20px; border-radius: 5px; background: #fff; }
+.ead-chip::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: linear-gradient(90deg, var(--sw-b), var(--sw-m), #fff, var(--sw-m), var(--sw-b)); }
+.ead-swatch small { font-size: 0.7rem; font-weight: 700; text-align: center; line-height: 1.2; color: rgba(255, 255, 255, 0.85); }
+
+.ead-colors { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; }
+.ead-colors span { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: rgba(255, 255, 255, 0.75); }
+.ead-colors i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.35); }
+.ead-colors code { font-size: 0.72rem; color: rgba(255, 255, 255, 0.55); font-family: ui-monospace, Consolas, monospace; }
+
+.rcd.ead.is-editing .rcd-welcome { opacity: 0.25; transition: opacity 0.3s ease; }
+
+@media (orientation: portrait) {
+  .ead-verse { text-align: center; margin: 0 auto; }
+  .ead-tpl-overlay { align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.35); }
+  .ead .ead-sheet { max-height: 55dvh; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .ead-verse { display: none; }
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  .ead .rcd-rotate { background: radial-gradient(circle at 50% 35%, var(--ead-base, #3a2a06) 0%, var(--ead-night, #1b1405) 70%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ead-tpl-overlay { animation: none; }
+}

@@ -31,3 +31,18 @@ export async function requireRole(actorId, roles) {
   }
   return { user, name: [user.firstname, user.lastname].filter(Boolean).join(' ') };
 }
+
+// The caller's id, wherever the page put it: the JSON body, ?actorId=, or the
+// x-actor-id header (a form upload carries it as a field instead - read it
+// from the FormData and pass it to requireRole directly).
+export function actorIdOf(request, body) {
+  if (body && body.actorId) return String(body.actorId);
+  try {
+    const q = new URL(request.url).searchParams.get('actorId');
+    if (q) return q;
+  } catch { /* no url */ }
+  return request.headers.get('x-actor-id') || '';
+}
+
+// The JSON answer for a failed requireRole.
+export const denied = (gate) => Response.json({ success: false, message: gate.error }, { status: gate.status });

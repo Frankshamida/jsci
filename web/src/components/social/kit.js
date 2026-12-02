@@ -16,6 +16,7 @@ import MidweekThumbnail from '@/components/midweek/MidweekThumbnail';
 import { thumbnailPng } from '@/lib/midweekThumbnailClient';
 import { THUMBNAIL_TEMPLATES, slugify } from '@/lib/serviceVideos';
 import './social.css';
+import { visitorView } from '@/lib/insidePaths';
 
 // A value that settles: the thumbnails redraw 150 ms after typing stops.
 export function useSettled(value, ms = 150) {
@@ -227,7 +228,7 @@ export function ManagerHead({ title, text, pageHref, pageLabel, action }) {
         <p>{text}</p>
       </div>
       <div className="sm-head-actions">
-        <a href={pageHref} target="_blank" rel="noopener noreferrer" className="sm-btn is-ghost">{pageLabel}</a>
+        <a href={visitorView(pageHref)} target="_blank" rel="noopener noreferrer" className="sm-btn is-ghost">{pageLabel}</a>
         {action}
       </div>
     </div>

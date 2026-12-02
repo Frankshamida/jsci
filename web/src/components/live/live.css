@@ -46,3 +46,15 @@
 .sidebar.collapsed .menu-live-pill { position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; padding: 0; font-size: 0; border: 2px solid var(--sidebar-bg, #fff); }
 .sidebar.collapsed .menu-live-pill .lv-dot { display: none; }
 @media (prefers-reduced-motion: reduce) { .lv-dot::after { animation: none; } }
+
+/* Tithes & Offering, asked for (Give > Tithes & Offerings, a Home card, a
+   public link to /sunday-service#give): a short gold glow round the box. */
+.lv-give { scroll-margin-top: 90px; border-radius: 18px; }
+.lv-give.is-asked { animation: lv-give-glow 2.4s ease-out 1; }
+@keyframes lv-give-glow {
+  0%, 30% { box-shadow: 0 0 0 4px rgba(255, 195, 0, 0.75); }
+  100% { box-shadow: 0 0 0 4px rgba(255, 195, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lv-give.is-asked { animation: none; box-shadow: 0 0 0 3px rgba(255, 195, 0, 0.7); }
+}

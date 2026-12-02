@@ -5,6 +5,7 @@ import { brandFor } from '@/lib/branding';
 import { readBranding } from '@/lib/brandingServer';
 import BrandingProvider from '@/components/BrandingProvider';
 import DeveloperWelcomeHost from '@/components/developers/DeveloperWelcomeHost';
+import OfflineNotice from '@/components/errors/OfflineNotice';
 import HomeSectionsProvider from '@/components/HomeSectionsProvider';
 import { readHomeSections } from '@/lib/homeSectionsServer';
 
@@ -112,6 +113,8 @@ export default async function RootLayout({ children }) {
           {/* "Meet the Developers": one window for every page, opened by the
               homepage once a session and by the footers' button. */}
           <DeveloperWelcomeHost />
+          {/* "You're offline", over whatever page lost its connection. */}
+          <OfflineNotice />
           </HomeSectionsProvider>
         </BrandingProvider>
       </body>

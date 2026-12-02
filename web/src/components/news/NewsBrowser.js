@@ -13,7 +13,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { articlePath, newsDate, newsImage, timeAgo } from '@/lib/news';
+import { newsDate, newsImage, timeAgo } from '@/lib/news';
+import { useNewsPaths } from '@/lib/newsPaths';
 
 const PAGE = 12;
 const SORTS = [
@@ -28,8 +29,9 @@ const srcSet = (url, widths) => widths.map((w) => `${newsImage(url, w)} ${w}w`).
 
 function FeaturedCard({ article, wide }) {
   const a = article;
+  const paths = useNewsPaths();
   return (
-    <Link href={articlePath(a.slug)} className={`nf-card ${wide ? 'wide' : ''}`}>
+    <Link href={paths.story(a.slug)} className={`nf-card ${wide ? 'wide' : ''}`}>
       <span className="nf-img">
         {a.featured_image_url
           ? <img src={newsImage(a.featured_image_url, wide ? 1400 : 760)} srcSet={srcSet(a.featured_image_url, [480, 760, 1100, 1400])} sizes={wide ? '(max-width: 760px) 90vw, 1150px' : '(max-width: 760px) 85vw, 400px'} alt="" decoding="async" />
@@ -118,8 +120,9 @@ function StoryTile({ article, view, term, index }) {
   const a = article;
   const date = newsDate(a.published_at);
   const ago = timeAgo(a.published_at);
+  const paths = useNewsPaths();
   return (
-    <Link href={articlePath(a.slug)} className={`nb-card ${view} nb-rise`} style={{ '--i': index % PAGE }}>
+    <Link href={paths.story(a.slug)} className={`nb-card ${view} nb-rise`} style={{ '--i': index % PAGE }}>
       <span className="nb-img">
         {a.featured_image_url
           ? <img src={newsImage(a.featured_image_url, view === 'list' ? 440 : 640)} srcSet={srcSet(a.featured_image_url, [320, 440, 640])} sizes={view === 'list' ? '(max-width: 640px) 110px, 240px' : '(max-width: 640px) 92vw, 380px'} alt="" loading="lazy" decoding="async" />
@@ -167,6 +170,7 @@ export function NewsBrowser({ initial = [], total: firstTotal = 0, counts = {}, 
   const search = useRef(null);
   const request = useRef(null);
   const first = useRef(true);
+  const paths = useNewsPaths();
 
   const allCount = useMemo(() => Object.values(counts).reduce((a, b) => a + b, 0), [counts]);
   const topics = categories.filter((c) => counts[c] > 0 || c === category);
@@ -220,7 +224,7 @@ export function NewsBrowser({ initial = [], total: firstTotal = 0, counts = {}, 
     if (category) qs.set('category', category);
     if (term) qs.set('q', term);
     if (sort !== 'newest') qs.set('sort', sort);
-    window.history.replaceState(null, '', `/news${qs.toString() ? `?${qs}` : ''}${window.location.hash}`);
+    window.history.replaceState(null, '', `${paths.list}${qs.toString() ? `?${qs}` : ''}${window.location.hash}`);
     setLoading(true);
     setError('');
     load(0)
@@ -228,7 +232,7 @@ export function NewsBrowser({ initial = [], total: firstTotal = 0, counts = {}, 
       .catch((err) => { if (live && err.name !== 'AbortError') setError(err.message); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [category, term, sort, load]);
+  }, [category, term, sort, load, paths.list]);
 
   const loadMore = async () => {
     setMore(true);
@@ -302,11 +306,11 @@ export function NewsBrowser({ initial = [], total: firstTotal = 0, counts = {}, 
       </div>
 
       <nav className="nb-chips" aria-label="Topics">
-        <a href="/news" className={!category ? 'on' : ''} aria-current={!category ? 'true' : undefined} onClick={(e) => pickTopic(e, null)}>
+        <a href={paths.list} className={!category ? 'on' : ''} aria-current={!category ? 'true' : undefined} onClick={(e) => pickTopic(e, null)}>
           All <span>{allCount}</span>
         </a>
         {topics.map((c) => (
-          <a key={c} href={`/news?category=${encodeURIComponent(c)}`} className={category === c ? 'on' : ''} aria-current={category === c ? 'true' : undefined} onClick={(e) => pickTopic(e, c)}>
+          <a key={c} href={`${paths.list}?category=${encodeURIComponent(c)}`} className={category === c ? 'on' : ''} aria-current={category === c ? 'true' : undefined} onClick={(e) => pickTopic(e, c)}>
             {c} <span>{counts[c] || 0}</span>
           </a>
         ))}

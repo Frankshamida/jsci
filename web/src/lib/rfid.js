@@ -228,3 +228,88 @@ export function formatUid(uid) {
   if (clean.length % 2 !== 0) return clean;
   return clean.match(/.{2}/g).join(' ');
 }
+
+// ---- The Arduino, over Web Serial ----
+// Shared by the dashboard's reader and the desk hook (useRfidReader), so the
+// two read the board the same way and say the same thing when it fails.
+
+/** The same card read again within this long is the same tap, not a second one. */
+export const REPEAT_TAP_MS = 3000;
+
+// A bare card number is only believed at a real UID length: 4, 7 or 10 bytes.
+const BARE_UID_HEX_LENGTHS = [8, 14, 20];
+
+/**
+ * The card number on one line from the board, or '' if the line is not a card.
+ *
+ *   UID:C3C8D6E4            our sketches (web/hardware/)
+ *   Card UID: C3 C8 D6 E4   the MFRC522 library's DumpInfo example
+ *   C3C8D6E4                a sketch that prints the number and nothing else
+ *
+ * A bare line has to be hex at a real UID length, so the board's other lines
+ * (VERSION:0x92, ALIVE) and the sixteen-byte rows of a sector dump never pass
+ * as a card.
+ *
+ * @param {string} line one line, as the board printed it
+ * @returns {string} the normalised UID, or ''
+ */
+export function serialLineUid(line) {
+  const text = String(line ?? '').trim();
+  const tagged = /^(?:card\s+)?uid\s*[:=]\s*([0-9a-f][0-9a-f\s:.\-]*)$/i.exec(text);
+  let raw = tagged ? tagged[1] : '';
+  if (!raw && /^[0-9a-f]{2}(?:[\s:\-]?[0-9a-f]{2})+$/i.test(text)) {
+    const hex = text.replace(/[\s:\-]/g, '');
+    if (BARE_UID_HEX_LENGTHS.includes(hex.length)) raw = hex;
+  }
+  if (!raw || !isPlausibleUid(raw)) return '';
+  return normalizeUid(raw);
+}
+
+/* requestPort() rejects with the same NotFoundError whether the person closed
+   the list of ports or the browser never showed one. It refuses to show one
+   when serial ports are blocked in the site's settings, or while another
+   port list is already open. Nobody can close the list in under half a
+   second, so how long the call took tells the two apart - and only the first
+   one is worth a message. */
+export const PORT_LIST_NEVER_SHOWN_MS = 500;
+
+/**
+ * Is the port held by another program? On Windows that is almost always the
+ * Arduino IDE's Serial Monitor, left open after an upload - the board is
+ * plugged in and working, and the browser is simply refused it.
+ *
+ * @param {Error} err what port.open() threw
+ * @returns {boolean}
+ */
+export function isPortBusy(err) {
+  const msg = String(err?.message || err || '');
+  return err?.name === 'NetworkError' || /failed to open|access.?denied/i.test(msg);
+}
+
+/**
+ * Why the board could not be chosen or opened, said in a way that points at
+ * the fix. `elapsedMs` is how long requestPort() took, when that is the call
+ * that failed.
+ *
+ * @param {Error} err
+ * @param {number} [elapsedMs]
+ * @returns {string} '' when the person simply closed the list
+ */
+export function explainSerialError(err, elapsedMs) {
+  const name = err?.name || '';
+  const msg = String(err?.message || err || '');
+  if (name === 'NotFoundError' && elapsedMs !== undefined) {
+    if (elapsedMs >= PORT_LIST_NEVER_SHOWN_MS) return '';
+    return 'The browser did not open its list of ports - serial ports are blocked for this site. Click the icon to the left of the web address, open Site settings (in Edge: Permissions for this site), set Serial ports to Ask or Allow, reload the page, then press Connect again. If it is already allowed, close any other tab that is asking for a port.';
+  }
+  if (isPortBusy(err) || /NetworkError/i.test(msg)) {
+    return 'Could not open the port - another program is holding it. Close the Arduino IDE Serial Monitor (and the Serial Plotter, and any other tab connected to this board), then press Connect again.';
+  }
+  if (name === 'InvalidStateError') {
+    return 'That port is already open in this tab. Press Disconnect, or refresh the page, then try again.';
+  }
+  if (name === 'SecurityError') {
+    return 'The browser only lists ports when Connect is pressed on this page itself, over https:// or http://localhost. Press Connect again.';
+  }
+  return msg || 'Could not open the reader';
+}

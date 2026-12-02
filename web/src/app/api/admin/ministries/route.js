@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { ADMIN_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 
 // GET - Fetch ministries
@@ -31,6 +32,9 @@ export async function GET() {
 // POST - Create ministry
 export async function POST(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
     const { name, description, leaderId, leaderName } = await request.json();
     if (!name) return NextResponse.json({ success: false, message: 'Ministry name required' }, { status: 400 });
 
@@ -48,6 +52,9 @@ export async function POST(request) {
 // PUT - Update ministry
 export async function PUT(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
     const body = await request.json();
     const { id, ...updates } = body;
     if (!id) return NextResponse.json({ success: false, message: 'ID required' }, { status: 400 });
@@ -69,6 +76,9 @@ export async function PUT(request) {
 // DELETE
 export async function DELETE(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ success: false, message: 'ID required' }, { status: 400 });

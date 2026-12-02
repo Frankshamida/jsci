@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
+import { ADMIN_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
 import { supabase } from '@/lib/supabase';
 
 // GET - Fetch audit logs (Super Admin)
 export async function GET(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
     const limit = parseInt(searchParams.get('limit')) || 100;
     const userId = searchParams.get('userId');
@@ -24,6 +28,9 @@ export async function GET(request) {
 // POST - Log an action
 export async function POST(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
     const { userId, userName, action, resource, resourceId, details } = await request.json();
 
     const { data, error } = await supabase.from('audit_logs').insert({

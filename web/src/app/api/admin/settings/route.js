@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { actorIdOf, denied, requireRole } from '@/lib/actor';
 import { supabase } from '@/lib/supabase';
 
 // GET - Fetch system settings
@@ -18,6 +19,9 @@ export async function GET() {
 // PUT - Update setting
 export async function PUT(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { key, value, updatedBy } = await request.json();
     if (!key) return NextResponse.json({ success: false, message: 'Setting key required' }, { status: 400 });
 

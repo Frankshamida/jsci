@@ -47,6 +47,8 @@ const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Typ
 export default function CommunityHub({
   viewer: user, active = true, dark = false, canPost = true, canReact = true, canPin = false,
   showToast = () => {}, askConfirm = (_m, yes) => yes(), onMessage = () => {}, go = () => {}, draft = '', onDraftUsed = () => {},
+  // Inside the dashboard: a story opens in Church News, an event in Events.
+  onOpenNews = null, onOpenEvent = null,
 }) {
   const roles = getUserRoles(user);
   const isAdmin = roles.includes('Super Admin') || roles.includes('Admin');
@@ -276,7 +278,7 @@ export default function CommunityHub({
     const until = Date.now() + PROMO_HIDE_MS;
     setHidden((h) => ({ ...h, [kind]: until }));
     try { localStorage.setItem(HIDE_KEY, JSON.stringify({ ...readHidden(), [kind]: until })); } catch { /* this visit only */ }
-    showToast('Hidden for a week. Church news is still on the News page.', 'info');
+    showToast('Hidden for a week. Church news is still on the Church News page.', 'info');
   };
 
   // The Today column scrolls with the page to its own end, then holds.
@@ -481,13 +483,13 @@ export default function CommunityHub({
             if (item.kind === 'promo') {
               const ready = item.promo === 'isom' ? promoReady.isom : item.promo === 'news' ? promoReady.news : promoReady.campaign;
               if (!ready) return null;
-              return <div key={`promo-${item.promo}`} className={hl === item.promo ? 'is-hl-wrap' : ''}><Promo kind={item.promo} isom={promoReady.isom} news={news} campaign={campaign} onHide={() => hidePromo(item.promo)} /></div>;
+              return <div key={`promo-${item.promo}`} className={hl === item.promo ? 'is-hl-wrap' : ''}><Promo kind={item.promo} isom={promoReady.isom} news={news} campaign={campaign} onHide={() => hidePromo(item.promo)} onOpenNews={onOpenNews} /></div>;
             }
             const p = item.post;
             return (
               <div key={p.id} className={hl === p.id ? 'is-hl-wrap' : ''}>
                 <HubPost
-                  post={p} viewer={viewer} dark={dark} isNew={isNew(p)} canReact={canReact} canPin={canPin} joy={joy}
+                  post={p} viewer={viewer} dark={dark} isNew={isNew(p)} canReact={canReact} canPin={canPin} joy={joy} onOpenEvent={onOpenEvent}
                   onReact={react} onPray={pray} onPhotos={(x, idx) => setLightbox({ post: x, i: idx })} onWho={(x) => setWho(x.id)}
                   onProfile={setProfile} onMessage={message} onPin={pin} onDelete={remove} onReport={report} onSaved={refresh}
                   onCommentCount={(id, n) => patchPost(id, (x) => (x.commentCount === n ? x : { ...x, commentCount: n }))}

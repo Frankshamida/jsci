@@ -150,7 +150,7 @@
        repeat reads on the board, reports the chip version so a wiring fault
        names itself, drives the door display, and does not spend a second
        dumping sectors nobody reads. (The dashboard also ignores a card
-       repeated within 2.5 seconds, so DumpInfo will not check one person in
+       repeated within 3 seconds, so DumpInfo will not check one person in
        thirty times either.)
 
    WHAT THE VERSION MEANS

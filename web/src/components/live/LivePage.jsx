@@ -42,10 +42,25 @@ const newestFirst = (a, b) => Number(b.live) - Number(a.live)
   || String(b.at).localeCompare(String(a.at));
 const SHELF_NAMES = { midweek: 'Midweek Services', sunday: 'Sunday Service videos', special: 'Special Services' };
 
-export default function LivePage({ viewer, active, showToast, openChat, onManage, isAdmin = false, onLiveChange, onMyGiving }) {
+// Arriving from a public page (lib/insidePaths): /live-services?view=midweek
+// opens on Midweek; /live-services#give on Tithes & Offering.
+const arrivedWith = () => {
+  if (typeof window === 'undefined' || window.location.pathname !== '/live-services') return {};
+  return {
+    midweek: new URLSearchParams(window.location.search).get('view') === 'midweek',
+    give: window.location.hash === '#give',
+  };
+};
+
+// giveFocus: counted up when somebody asks for Tithes & Offering (the
+// sidebar's Give > Tithes & Offerings, a Home card) - the Sunday Service is
+// shown and the page scrolls to the giving box under it.
+export default function LivePage({ viewer, active, showToast, openChat, onManage, isAdmin = false, onLiveChange, onMyGiving, giveFocus = 0 }) {
   const uid = viewer?.id || null;
   const [lib, setLib] = useState({ items: [], loaded: false, failed: false });
-  const [view, setView] = useState('sunday');
+  const [view, setView] = useState(() => (arrivedWith().midweek ? 'midweek' : 'sunday'));
+  const [wantGive, setWantGive] = useState(() => !!arrivedWith().give);
+  const giveRef = useRef(null);
   const [pick, setPick] = useState({ sunday: null, midweek: null }); // the key chosen in each
   const [shareNote, setShareNote] = useState('');
   const stageRef = useRef(null);
@@ -81,6 +96,27 @@ export default function LivePage({ viewer, active, showToast, openChat, onManage
   useEffect(() => {
     if (active && current?.plays && media?.src) markWatched(current.key);
   }, [active, current, media, markWatched]);
+
+  // ---- Tithes & Offering, asked for ----
+  useEffect(() => {
+    if (!giveFocus) return;
+    setView('sunday');
+    setWantGive(true);
+  }, [giveFocus]);
+  useEffect(() => {
+    if (!wantGive || !active || !lib.loaded || view !== 'sunday') return undefined;
+    const t = setTimeout(() => {
+      const el = giveRef.current;
+      if (!el) return;
+      const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+      el.classList.remove('is-asked');
+      void el.offsetWidth; // restart the glow
+      el.classList.add('is-asked');
+      setWantGive(false);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [wantGive, active, lib.loaded, view]);
 
   // ---- Choosing and sharing ----
   const open = (item) => {
@@ -196,7 +232,9 @@ export default function LivePage({ viewer, active, showToast, openChat, onManage
 
           <div className="lv-below">
             {view === 'sunday' && (
-              <TithesStrip signedIn giverName={[viewer?.firstname, viewer?.lastname].filter(Boolean).join(' ')} onMyGiving={onMyGiving} />
+              <div ref={giveRef} className="lv-give">
+                <TithesStrip signedIn giverName={[viewer?.firstname, viewer?.lastname].filter(Boolean).join(' ')} onMyGiving={onMyGiving} />
+              </div>
             )}
             {view === 'sunday' && (
               <Shelf title="Past Sundays" items={sundays} currentKey={sunday?.key} watched={watched} onPick={open} />

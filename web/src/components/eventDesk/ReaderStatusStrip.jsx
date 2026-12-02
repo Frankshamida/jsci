@@ -142,7 +142,7 @@ export default function ReaderStatusStrip({ reader, boxFocused = false }) {
                 {serialStatus === 'open' ? 'Connected'
                   : serialStatus === 'opening' ? 'Opening…'
                     : serialStatus === 'error' ? 'Failed'
-                      : !webSerialSupported ? 'No support'
+                      : !webSerialSupported ? 'Use Chrome or Edge'
                         : paired ? 'Unplugged'
                           : 'Not set up'}
               </b>

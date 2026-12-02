@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { actorIdOf, denied, requireRole } from '@/lib/actor';
 import { supabase } from '@/lib/supabase';
 import { uploadBufferToCloudinary, deleteFromCloudinary } from '@/lib/cloudinary';
 
@@ -68,6 +69,9 @@ export async function GET() {
 // PUT - Update ISOM text content (Super Admin only)
 export async function PUT(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { subtitle, aboutHtml, bullets, classStartDate, updatedBy } = await request.json();
 
     const existing = await getLatestRow();
@@ -110,6 +114,9 @@ export async function PUT(request) {
 // POST - Upload and add a new carousel slide image (Super Admin only)
 export async function POST(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const form = await request.formData();
     const file = form.get('image');
     if (!file || typeof file !== 'object' || file.size === 0) {
@@ -158,6 +165,9 @@ export async function POST(request) {
 // DELETE - Remove a carousel slide by index (Super Admin only)
 export async function DELETE(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
     const index = parseInt(searchParams.get('index'), 10);
 

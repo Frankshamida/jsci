@@ -8,8 +8,9 @@
    A Super Admin picks which one under System Configuration, and every public
    page follows.
 
-   Either way the church is still named. In platform mode SanctuaryHub is the
-   headline and the church is the line under it, because the services, the
+   Either way the church is still named. In platform mode the lockup is
+   SanctuaryHub over AI CHURCH PLATFORM, the same everywhere it is drawn, and
+   the home page hero names the church above it, because the services, the
    pastors and the address are still that church's.
 
    The setting lives in `system_settings` under the key below, as
@@ -30,7 +31,9 @@ export const CHURCH_SUFFIX = 'International';
 export const CHURCH_FULL_NAME = 'Joyful Sound Church – International';
 export const CHURCH_SHORT = 'JSCI';
 export const PLATFORM_NAME = 'SanctuaryHub';
-export const PLATFORM_TAGLINE = 'AI-Powered Church Management Platform';
+// The small line under SanctuaryHub in every lockup, drawn as wide as the
+// name (components/useBrandFit).
+export const PLATFORM_TAGLINE = 'AI Church Platform';
 
 // A site that has never saved the setting shows the church, as it always has.
 export const BRANDING_DEFAULT = Object.freeze({ mode: 'church' });
@@ -48,8 +51,8 @@ const PRESETS = {
   platform: {
     mode: 'platform',
     name: PLATFORM_NAME,
-    sub: CHURCH_FULL_NAME,
-    navSub: 'Church Platform',
+    sub: PLATFORM_TAGLINE,
+    navSub: PLATFORM_TAGLINE,
     full: PLATFORM_NAME,
     siteTitle: `${PLATFORM_NAME} · ${CHURCH_FULL_NAME}`,
     owner: PLATFORM_NAME,

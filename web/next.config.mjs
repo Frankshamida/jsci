@@ -56,7 +56,17 @@ const DASHBOARD_SECTIONS = [
   'live-services',
   // Dashboard > Joy AI (Admins, the Super Admin).
   'joy-ai',
+  // Dashboard > Church News: the website's news inside the dashboard. A story
+  // is /church-news/<slug> (rewritten below).
+  'church-news',
 ];
+
+// Maintenance: with MAINTENANCE_MODE=1 in the environment, every page shows
+// /maintenance ("We're fixing something") until it is taken out again. The
+// API, Next's own files and /assets are left alone, so the status checks on
+// that page still run. Rewrites are fixed at build time: on Vercel, change the
+// variable and redeploy to switch it on or off.
+const MAINTENANCE = ['1', 'on', 'true', 'yes'].includes(String(process.env.MAINTENANCE_MODE || '').trim().toLowerCase());
 
 const nextConfig = {
   reactStrictMode: true,
@@ -69,6 +79,19 @@ const nextConfig = {
   images: {
     domains: ['img.youtube.com', 'i.ytimg.com', 'res.cloudinary.com'],
   },
+  // Sent with every response.
+  //
+  // Permissions-Policy: serial=(self) - Web Serial, which the Arduino + RC522
+  // reader on the Events and RFID screens uses, is allowed for this site's own
+  // pages and for nothing they embed (YouTube, Google sign-in). Browsers
+  // already allow it for a top-level page when no policy is sent, so this
+  // changes nothing today. It is written down so that a policy added later
+  // cannot switch the reader off by leaving serial out - never send serial=().
+  async headers() {
+    return [
+      { source: '/:path*', headers: [{ key: 'Permissions-Policy', value: 'serial=(self)' }] },
+    ];
+  },
   // Addresses that moved. Old links - shared, bookmarked - keep working.
   async redirects() {
     return [
@@ -78,6 +101,12 @@ const nextConfig = {
   },
   async rewrites() {
     return {
+      beforeFiles: MAINTENANCE
+        ? [
+          { source: '/', destination: '/maintenance' },
+          { source: '/:path((?!maintenance|api/|_next/|assets/|favicon\\.ico|robots\\.txt).+)', destination: '/maintenance' },
+        ]
+        : [],
       // afterFiles: only apply when no real page/file matches the path,
       // so /login, /signup, /sunday-service, /dashboard, etc. keep working.
       afterFiles: [
@@ -85,6 +114,7 @@ const nextConfig = {
           source: `/${section}`,
           destination: '/dashboard',
         })),
+        { source: '/church-news/:slug', destination: '/dashboard' },
         // JSCI Ministry, the web app (built by ministry-app/scripts/build-web.mjs
         // into public/ministrysystem). Its files are served as they are; every
         // other /ministrysystem address (/ministrysystem/lineup/..., a reload,

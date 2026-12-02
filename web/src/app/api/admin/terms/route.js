@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { ADMIN_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
 import { supabase } from '@/lib/supabase';
 
 // Default Terms & Conditions content (used when table doesn't exist yet)
@@ -98,6 +99,9 @@ export async function GET() {
 // PUT - Update Terms & Conditions (Super Admin / Admin only)
 export async function PUT(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
     const { content, updatedBy } = await request.json();
 
     if (!content) {

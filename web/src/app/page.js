@@ -13,7 +13,11 @@ import { HERO_MEDIA_DEFAULT, heroVideoFor, normalizeHeroMedia } from '@/lib/hero
 import HeroVideo from '@/components/HeroVideo';
 import { useBranding } from '@/components/BrandingProvider';
 import { SiteNavbar } from '@/components/SiteChrome';
+import CheckRegistration from '@/components/events/CheckRegistration';
+import PassCard from '@/components/events/PassCard';
+import { cardFromRow } from '@/lib/eventPass';
 import { isGuestOnly, useViewer } from '@/lib/viewer';
+import { INSIDE, linkFor } from '@/lib/insidePaths';
 import HubInvite from '@/components/community/HubInvite';
 import { SERVICE_TIMES, nextGathering, phDayLabel, untilLabel } from '@/lib/serviceTimes';
 import GuestHome from '@/components/guest/GuestHome';
@@ -33,7 +37,9 @@ import { useHomeSections } from '@/components/HomeSectionsProvider';
 import PastorSheet from '@/components/home/PastorSheet';
 import PlanVisitInvite from '@/components/home/PlanVisitInvite';
 import WatchTogether from '@/components/home/WatchTogether';
+import HeroAskJoy from '@/components/home/HeroAskJoy';
 import useDeveloperWelcome from '@/components/developers/useDeveloperWelcome';
+import useBrandFit from '@/components/useBrandFit';
 import MeetDevelopersButton from '@/components/developers/MeetDevelopersButton';
 import {
   addonFeeFor, addonShortLabel, baseAmountFor, defaultTier, eventFeeLabel, eventTiers,
@@ -514,6 +520,9 @@ export default function HomePage() {
   // Whose name the page wears - the church's, or SanctuaryHub's. Chosen by a
   // Super Admin under System Configuration; see lib/branding.js.
   const brand = useBranding();
+  // The small line under the name, drawn exactly as wide as the name.
+  const heroLockup = useBrandFit(brand.name, brand.sub);
+  const footerLockup = useBrandFit(brand.name, brand.navSub);
   // The sections a Super Admin hid (System Configuration > Homepage Sections)
   // are left out, with the buttons and links that lead to them.
   const { shown: homeShown } = useHomeSections();
@@ -578,7 +587,6 @@ export default function HomePage() {
   const [liveStreams, setLiveStreams] = useState([]);
   const [activityFilter, setActivityFilter] = useState('all');
   const [mapView, setMapView] = useState('map');
-  const [heroAsk, setHeroAsk] = useState('');
 
 
   // ---- ISOM Inquire modal ----
@@ -1383,6 +1391,8 @@ export default function HomePage() {
     if (!guestRegForm.churchPastor.trim()) errs.churchPastor = 'Church pastor is required.';
     if (!guestRegForm.mobile.trim()) errs.mobile = 'Contact number is required.';
     else if (!isValidPhMobile(guestRegForm.mobile)) errs.mobile = 'Philippine mobile number: 11 digits starting with 09.';
+    const typedEmail = String(guestRegForm.email || '').trim();
+    if (typedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(typedEmail)) errs.email = 'Check the email address, or leave it empty.';
     // A representative whose own registration is still unverified cannot hold a
     // group booking - the name has to be changed before anything else matters.
     if (isBulk && repMatch && !repVerified) {
@@ -1650,7 +1660,7 @@ export default function HomePage() {
         // Extras the representative is availing on the slot they already hold.
         if (repLocked && repNewAddonIds.length > 0) fd.append('repAddonTopUp', JSON.stringify(repNewAddonIds));
       }
-      fd.append('attendeeEmail', guestRegForm.email || '');
+      fd.append('attendeeEmail', String(guestRegForm.email || '').trim());
       fd.append('attendeeMobile', guestRegForm.mobile || '');
       // Saved as the one word whichever spelling of "no church" was typed.
       fd.append('churchName', normalizeChurchName(guestRegForm.churchName) || '');
@@ -1669,7 +1679,15 @@ export default function HomePage() {
       }
       const res = await fetch('/api/events/registrations', { method: 'POST', body: fd });
       const data = await res.json();
-      setGuestRegResult({ ok: !!data.success, message: data.message || (data.success ? 'You are registered!' : 'Something went wrong. Please try again.') });
+      // The Event Pass for each person registered: their QR to save, made from
+      // the rows just returned (lib/eventPass cardFromRow) - no second request.
+      const rows = Array.isArray(data.data) ? data.data : (data.data ? [data.data] : []);
+      setGuestRegResult({
+        ok: !!data.success,
+        message: data.message || (data.success ? 'You are registered!' : 'Something went wrong. Please try again.'),
+        passes: data.success ? rows.filter((r) => r && r.pass_token).map((r) => cardFromRow(r, guestRegEvent)) : [],
+        passEmail: data.passEmail || null,
+      });
       // Slots left and the church counts both come off the registration rows, so
       // pull the events again - a group of five has just taken five seats.
       if (data.success) setEventsVersion((v) => v + 1);
@@ -2428,10 +2446,7 @@ ${eventsDigest}`;
   const askJoy = (question) => {
     const q = String(question || '').trim();
     setChatOpen(true);
-    if (q) {
-      setHeroAsk('');
-      sendChatMessage(q);
-    }
+    if (q) sendChatMessage(q);
   };
 
   // `preset` is what the starter chips send - the same path as typing it, so a
@@ -2649,46 +2664,37 @@ ${eventsDigest}`;
 
         <div className={`hp-hero-overlay ${brand.isPlatform ? 'is-platform' : ''}`}>
           <img src="/assets/LOGO.png" alt={`${brand.full} logo`} className="hp-hero-logo" />
-          {brand.isPlatform && <p className="hp-hero-eyebrow">{brand.platformTagline}</p>}
-          <h1 className="hp-hero-heading">{brand.name}</h1>
-          <p className="hp-hero-sub">{brand.sub}</p>
-          {verseText && (
-            <div className="hp-hero-verse">
-              <p className="hp-hero-verse-text">&ldquo;{verseText}&rdquo;</p>
-              <p className="hp-hero-verse-ref">{dailyVerse.reference}</p>
-            </div>
-          )}
+          {brand.isPlatform && <p className="hp-hero-eyebrow">{brand.church}</p>}
+          <h1 className="hp-hero-heading" ref={heroLockup.nameRef}>{brand.name}</h1>
+          <p className="hp-hero-sub" ref={heroLockup.subRef}>{brand.sub}</p>
           <div className="hp-hero-buttons">
             {viewer ? (
-              <a href="/sunday-service" className="hp-btn-primary">Watch Live</a>
+              <a href={INSIDE.live} className="hp-btn-primary">
+                <i className="fas fa-circle-play" aria-hidden="true"></i>Watch Live
+              </a>
             ) : (
-              <a href="/signup" className="hp-btn-primary">Join Our Family</a>
+              <a href="/signup" className="hp-btn-primary">
+                <i className="fas fa-user-plus" aria-hidden="true"></i>Join Our Family
+              </a>
             )}
             {homeShown('plan-visit') && (
               <a href="#plan-visit" className="hp-btn-outline" onClick={(e) => { e.preventDefault(); scrollToSection('plan-visit'); }}>
-                Plan Your Visit
+                <i className="fas fa-location-dot" aria-hidden="true"></i>Plan Your Visit
               </a>
             )}
           </div>
 
           {/* Joy, in the one place every visitor looks. A question typed here
               opens the chat with the answer already on its way. */}
-          {joyOn && (
-          <form
-            className="hp-hero-ask"
-            onSubmit={(e) => { e.preventDefault(); askJoy(heroAsk); }}
-            role="search"
-          >
-            <input
-              type="text"
-              value={heroAsk}
-              onChange={(e) => setHeroAsk(e.target.value)}
-              placeholder="Ask Joy: “When is Sunday worship?”"
-              aria-label="Ask Joy, our AI assistant, a question"
-              maxLength={300}
-            />
-            <button type="submit">Ask Joy</button>
-          </form>
+          {joyOn && <HeroAskJoy onAsk={askJoy} thinking={chatLoading} />}
+
+          {/* The verse of the day: one small line under Ask Joy. Too long for
+              the screen, it ends in "…" and the whole verse is its tooltip. */}
+          {verseText && (
+            <div className="hp-hero-verse" title={`“${verseText}” ${dailyVerse.reference || ''}`.trim()}>
+              <p className="hp-hero-verse-text">&ldquo;{verseText}&rdquo;</p>
+              <p className="hp-hero-verse-ref">{dailyVerse.reference}</p>
+            </div>
           )}
         </div>
 
@@ -2839,7 +2845,7 @@ ${eventsDigest}`;
                 <h2>Stories from our church family</h2>
                 <p>What God is doing among us: outreach, celebrations, testimonies and announcements.</p>
               </div>
-              <a href="/news" className="hp-newsfeat-all">See all news <i className="fas fa-arrow-right" aria-hidden="true"></i></a>
+              <a href={linkFor('/news', viewer)} className="hp-newsfeat-all">See all news <i className="fas fa-arrow-right" aria-hidden="true"></i></a>
             </div>
 
             <div className={`hp-newsfeat-grid ${latestNews.length === 1 ? 'solo' : ''}`}>
@@ -2847,7 +2853,7 @@ ${eventsDigest}`;
                 const [lead, ...others] = latestNews;
                 return (
                   <>
-                    <a href={`/news/${lead.slug}`} className="hp-newsfeat-lead">
+                    <a href={linkFor(`/news/${lead.slug}`, viewer)} className="hp-newsfeat-lead">
                       <span className="hp-newsfeat-img">
                         {lead.featured_image_url
                           ? <img src={newsImage(lead.featured_image_url, 1100)} srcSet={[640, 900, 1100, 1400].map((w) => `${newsImage(lead.featured_image_url, w)} ${w}w`).join(', ')} sizes="(max-width: 900px) 92vw, 720px" alt="" loading="lazy" decoding="async" />
@@ -2868,7 +2874,7 @@ ${eventsDigest}`;
                     {others.length > 0 && (
                       <div className="hp-newsfeat-side">
                         {others.map((a) => (
-                          <a key={a.id} href={`/news/${a.slug}`} className="hp-newsfeat-item">
+                          <a key={a.id} href={linkFor(`/news/${a.slug}`, viewer)} className="hp-newsfeat-item">
                             <span className="hp-newsfeat-thumb">
                               {a.featured_image_url
                                 ? <img src={newsImage(a.featured_image_url, 320)} alt="" loading="lazy" decoding="async" />
@@ -2911,6 +2917,7 @@ ${eventsDigest}`;
               <div className="hp-divider"></div>
               <h2>Upcoming Events</h2>
               <p>Conferences, gatherings and celebrations you can register for online</p>
+              <div className="epx-cta-row"><CheckRegistration /></div>
             </div>
 
             <div className={`hp-evx-grid hp-animate ${others.length ? '' : 'solo'}`}>
@@ -3374,17 +3381,33 @@ ${eventsDigest}`;
                   See you on {evtDate(guestRegEvent.event_date)?.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}
                 </p>
 
-                <div className="hp-reg-done-card">
-                  <span className="hp-reg-done-event">{guestRegEvent.title}</span>
-                  <span className="hp-reg-done-where">
-                    <i className="fas fa-location-dot"></i>
-                    {[guestRegEvent.location, guestRegEvent.loc_city].filter(Boolean).join(', ') || 'Venue to be announced'}
-                  </span>
-                </div>
+                {!(guestRegResult.passes?.length > 0) && (
+                  <div className="hp-reg-done-card">
+                    <span className="hp-reg-done-event">{guestRegEvent.title}</span>
+                    <span className="hp-reg-done-where">
+                      <i className="fas fa-location-dot"></i>
+                      {[guestRegEvent.location, guestRegEvent.loc_city].filter(Boolean).join(', ') || 'Venue to be announced'}
+                    </span>
+                  </div>
+                )}
 
                 <p className="hp-reg-done-note">
                   <i className="fas fa-circle-info"></i> {guestRegResult.message}
                 </p>
+
+                {/* The Event Pass: one per person, to save and show at the desk.
+                    Check my registration (the Events section) reads it back. */}
+                {guestRegResult.passes?.length > 0 && (
+                  <div className="epx-scope epx-passes">
+                    <p className="epx-passes-head">
+                      {guestRegResult.passes.length > 1 ? 'Save each person’s event pass' : 'Save your event pass'}
+                    </p>
+                    {guestRegResult.passes.map((p) => <PassCard key={p.token} pass={p} />)}
+                    {guestRegResult.passEmail?.sent && (
+                      <p className="epx-note ok">We also emailed {guestRegResult.passes.length > 1 ? 'the passes' : 'it'} to {guestRegResult.passEmail.to}.</p>
+                    )}
+                  </div>
+                )}
 
                 {/* Registering is not the end of it - a name is spelled wrong, an
                     extra needs changing, somebody can no longer come. A tel:
@@ -3638,6 +3661,25 @@ ${eventsDigest}`;
                             <small className="hp-field-error">{guestFieldErrors.mobile || 'Philippine mobile number: 11 digits starting with 09.'}</small>
                           )}
                         </div>
+                      </div>
+                      {/* Optional: where the Event Pass is emailed (lib/eventPassServer).
+                          Not having one never stops a registration - the pass is
+                          on screen to save either way. */}
+                      <div className="hp-form-group">
+                        <label>Email <span style={{ fontWeight: 400, opacity: 0.75 }}>(optional)</span></label>
+                        <input
+                          type="email"
+                          inputMode="email"
+                          autoComplete="email"
+                          className={`hp-form-control ${guestFieldErrors.email ? 'invalid' : ''}`}
+                          value={guestRegForm.email || ''}
+                          onChange={(e) => { setGuestRegForm({ ...guestRegForm, email: e.target.value }); clearGuestFieldError('email'); }}
+                          placeholder="you@email.com"
+                          maxLength={120}
+                        />
+                        {guestFieldErrors.email
+                          ? <small className="hp-field-error">{guestFieldErrors.email}</small>
+                          : <small className="hp-field-hint">We&apos;ll email your event pass here, so it is easy to find on the day.</small>}
                       </div>
                       </>
                       )}
@@ -4892,7 +4934,7 @@ ${eventsDigest}`;
             details up to date in your account.
           </p>
           <div className="hp-cta-buttons">
-            <a href="/sunday-service" className="hp-btn-primary">Watch Live</a>
+            <a href={INSIDE.live} className="hp-btn-primary">Watch Live</a>
             <a href="/dashboard" className="hp-btn-outline">My Account</a>
           </div>
         </section>
@@ -4915,11 +4957,11 @@ ${eventsDigest}`;
         <div className="hp-footer-grid">
           {/* About col */}
           <div className="hp-footer-about">
-            <div className="hp-footer-brand">
+            <div className={`hp-footer-brand ${brand.isPlatform ? 'is-platform' : ''}`}>
               <img src="/assets/LOGO.png" alt={`${brand.full} logo`} loading="lazy" decoding="async" />
-              <h3>
+              <h3 ref={footerLockup.nameRef}>
                 {brand.name}
-                <span>{brand.isPlatform ? brand.church : brand.sub}</span>
+                <span ref={footerLockup.subRef}>{brand.navSub}</span>
               </h3>
             </div>
             <p>
@@ -4942,8 +4984,8 @@ ${eventsDigest}`;
               {homeShown('ministries') && <li><a href="#ministries">Ministries</a></li>}
               {homeShown('this-week') && <li><a href="#this-week">Events</a></li>}
               {homeShown('isom') && <li><a href="#isom">ISOM</a></li>}
-              <li><a href="/donation">Donate</a></li>
-              <li><a href="/news">News</a></li>
+              <li><a href={linkFor('/donation', viewer)}>Donate</a></li>
+              <li><a href={linkFor('/news', viewer)}>News</a></li>
             </ul>
           </div>
 
@@ -4951,13 +4993,13 @@ ${eventsDigest}`;
           <div className="hp-footer-col">
             <h4>Online</h4>
             <ul>
-              <li><a href="/sunday-service">Watch Live</a></li>
-              <li><a href="/midweek">Midweek Service</a></li>
+              <li><a href={linkFor('/sunday-service', viewer)}>Watch Live</a></li>
+              <li><a href={linkFor('/midweek', viewer)}>Midweek Service</a></li>
               <li><a href="/ministrymobileapp">Ministry App</a></li>
               {joyOn && <li><a href="#" onClick={(e) => { e.preventDefault(); askJoy(''); }}>Ask Joy</a></li>}
               {viewer ? (
                 <>
-                  <li><a href="/giving/my">My Giving</a></li>
+                  <li><a href={INSIDE.myGiving}>My Giving</a></li>
                   <li><a href="/dashboard">My Account</a></li>
                 </>
               ) : (

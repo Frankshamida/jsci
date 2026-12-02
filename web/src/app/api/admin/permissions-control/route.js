@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { actorIdOf, denied, requireRole } from '@/lib/actor';
 import { supabaseAdmin } from '@/lib/supabase';
 
 // GET - Fetch all permission controls (optionally filter by role)
@@ -22,6 +23,9 @@ export async function GET(request) {
 // POST - Bulk upsert permission controls (SuperAdmin sets multiple toggles at once)
 export async function POST(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { controls, updatedBy } = await request.json();
     // controls = [{ role, feature_key, enabled }, ...]
     if (!controls || !Array.isArray(controls) || controls.length === 0) {
@@ -51,6 +55,9 @@ export async function POST(request) {
 // PUT - Toggle a single permission
 export async function PUT(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { role, featureKey, enabled, updatedBy } = await request.json();
     if (!role || !featureKey) {
       return NextResponse.json({ success: false, message: 'Role and featureKey required' }, { status: 400 });
@@ -78,6 +85,9 @@ export async function PUT(request) {
 // DELETE - Reset all permission overrides for a role (restore defaults)
 export async function DELETE(request) {
   try {
+    // Checked on the server, not only hidden on the screen (lib/actor.js).
+    const gate = await requireRole(actorIdOf(request), ['Super Admin']);
+    if (gate.error) return denied(gate);
     const { searchParams } = new URL(request.url);
     const role = searchParams.get('role');
     if (!role) {

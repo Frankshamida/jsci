@@ -93,7 +93,7 @@ export default function GuestOverview({ viewer, verified = false, go, openGive, 
           ) : (
             <><strong>Worship Service</strong><span>Every Sunday, 9:00 AM</span></>
           )}
-          <a className="go-more" href="/sunday-service">Watch online</a>
+          <a className="go-more" href="/live-services" onClick={(e) => { e.preventDefault(); go('live'); }}>Watch online</a>
         </article>
         <article className="go-kpi">
           <span className="go-label">My events</span>

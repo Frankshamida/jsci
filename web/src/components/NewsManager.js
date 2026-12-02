@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { articlePath, newsImage, timeAgo } from '@/lib/news';
+import { visitorView } from '@/lib/insidePaths';
 
 const FILTERS = [
   { key: 'all', label: 'All' },
@@ -105,7 +106,7 @@ export default function NewsManager({ actorId }) {
           <p>Write, publish and feature articles for the News page. Drafts are only seen here.</p>
         </div>
         <div className="nm-head-actions">
-          <a href="/news" target="_blank" rel="noopener noreferrer" className="nm-link">View News page</a>
+          <a href={visitorView('/news')} target="_blank" rel="noopener noreferrer" className="nm-link">View News page</a>
           <a href="/news-studio/new" className="nm-create"><i className="fas fa-plus"></i> Create New Article</a>
         </div>
       </div>

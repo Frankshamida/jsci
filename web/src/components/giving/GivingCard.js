@@ -17,13 +17,16 @@ import GivingJar from './GivingJar';
 import GivingFill from './GivingFill';
 import { campaignEnds, campaignPath, DONATION_PATH } from '@/lib/giving';
 import './givingCard.css';
+import { INSIDE, insideDrive } from '@/lib/insidePaths';
 
-export default function GivingCard({ campaign = null, variant = 'rail', preview = false }) {
+// inside: drawn in the dashboard - the card opens Give > Donations (and the
+// drive) there instead of the public pages (lib/insidePaths).
+export default function GivingCard({ campaign = null, variant = 'rail', preview = false, inside = false }) {
   // In the dashboard's window it is a picture of the card, not a link.
   const Tag = preview ? 'div' : 'a';
   if (!campaign) {
     return (
-      <Tag href={preview ? undefined : DONATION_PATH} className={`gvc gvc-${variant} is-general`}>
+      <Tag href={preview ? undefined : inside ? INSIDE.donations : DONATION_PATH} className={`gvc gvc-${variant} is-general`}>
         <div className="gvc-media gvc-jar" aria-hidden="true">
           <GivingJar amount={0} isStatic shape="square" backdrop lazy label="" />
         </div>
@@ -40,7 +43,7 @@ export default function GivingCard({ campaign = null, variant = 'rail', preview 
   const ends = campaignEnds(campaign);
   const image = campaign.image_url;
   return (
-    <Tag href={preview ? undefined : campaignPath(campaign.slug)} className={`gvc gvc-${variant} ${image ? '' : 'no-media'}`}>
+    <Tag href={preview ? undefined : inside ? insideDrive(campaign.slug) : campaignPath(campaign.slug)} className={`gvc gvc-${variant} ${image ? '' : 'no-media'}`}>
       {image && (
         <div className="gvc-media" aria-hidden="true">
           <img src={image} alt="" loading="lazy" decoding="async" />

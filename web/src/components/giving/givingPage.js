@@ -8,10 +8,14 @@ import { brandFor } from '@/lib/branding';
 import { readBranding } from '@/lib/brandingServer';
 import { DEFAULT_CARD_IMAGE, OG_HEIGHT, OG_WIDTH, absoluteUrl, siteOrigin } from '@/lib/socialCard';
 import { SiteFooter, SiteNavbar } from '@/components/SiteChrome';
+import StayInside from '@/components/StayInside';
 
 export function GivingShell({ path = '/donation', children }) {
   return (
     <div className="gv-page">
+      {/* Signed in: Donate, a drive and My giving open in Dashboard > Give
+          (a receipt, and a gift being confirmed, stay here). */}
+      <StayInside />
       <SiteNavbar current="giving" loginHref={`/login?next=${encodeURIComponent(path)}`} />
       {children}
       <SiteFooter />

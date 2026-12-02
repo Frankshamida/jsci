@@ -76,6 +76,10 @@ export const POLL_MS = {
   // reactions and counts, and the Today column (birthdays, live, coming up).
   hubFeed: 30000,
   hubToday: 120000,
+  // Dashboard > Attendance while today's service is open: the day's marks
+  // only (one small read), so taps at another door and the Ministry app's
+  // GPS check-ins show up. Past days are not polled.
+  attendanceDesk: 8000,
 };
 
 // Treat the user as idle after this long with no interaction; idle tabs stop polling.

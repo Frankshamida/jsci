@@ -8,7 +8,10 @@ import { ROLES, LEGACY_ROLES, ASSIGNABLE_ROLES, MODULES, hasPermission, hasAnyPe
 import { ROLE_DESCRIPTIONS, MINISTRY_ROLES, PASTOR_TITLES, getMinistryRole, parseMinistryCards, buildMinistryCards, ministryCardsError, ministriesOf, hasMinistryRole, parsePastorTitles, describeRoleDetails, getRoleChangeEffects, getRoleRemovalEffects, getAddableRoles, arrangeRoles, rolesNeedingSetup, canHoldEventPermissions, isLegacyRole, canOpenSection, getUserDashboards, MAIN_DASHBOARD, COMMITTEE_DASHBOARD } from '@/lib/userRoles';
 import { BED_TYPES, MAX_PAX, ROOM_OCCUPANCY, ROOM_QUEUE_STATUSES, bedsSleep, bedsToText, compareRoomNumbers, occupancyLabel, parseRoomNumbers, reservedLabel, roomEntitlement, roomHold, roomTypeName, accommodationAddons } from '@/lib/rooms';
 import { supabase } from '@/lib/supabase';
-import { normalizeUid, isPlausibleUid, formatUid, sameCard, wedgeCapture, WEDGE_IDLE_RESET_MS } from '@/lib/rfid';
+import {
+  normalizeUid, isPlausibleUid, formatUid, sameCard, wedgeCapture, WEDGE_IDLE_RESET_MS,
+  REPEAT_TAP_MS, serialLineUid, explainSerialError, isPortBusy,
+} from '@/lib/rfid';
 import { sameAddon } from '@/lib/addons';
 import { exemptCreditLeft, extraNetFee } from '@/lib/exemption';
 import { receiptOf } from '@/lib/receipt';
@@ -67,6 +70,8 @@ import { buildSidebar, sidebarLayoutKey, isItemActive } from '@/lib/sidebarLayou
 import { usePastors } from '@/lib/usePastors';
 import JoyfulCares from '@/components/cares/JoyfulCares';
 import DashboardGiving from '@/components/giving/DashboardGiving';
+import DashboardNews from '@/components/news/DashboardNews';
+import { insideStory } from '@/lib/insidePaths';
 import MinistryMeetings from '@/components/meetings/MinistryMeetings';
 import MyIdCard, { IdCardSide, buildIdFill } from '@/components/profile/MyIdCard';
 import Toast from '@/components/Toast';
@@ -82,11 +87,15 @@ import RoomListImport from '@/components/accommodation/RoomListImport';
 import RoomSheetPanel from '@/components/accommodation/RoomSheetPanel';
 import RoomBoard from '@/components/accommodation/RoomBoard';
 import MonthlyPlanner from '@/components/lineup/MonthlyPlanner';
+import LineupAttendance from '@/components/lineup/LineupAttendance';
+import AttendanceDesk from '@/components/attendance/AttendanceDesk';
 import { reviewPayments, recordSource } from '@/lib/paymentReview';
 import { publicEventSlugFor } from '@/lib/eventPublic';
 import { eventDayForToday, eventTodayKey, guessDoorCheckIn, localDateKey } from '@/lib/eventFormat';
 import { isImageProof, isPdfProof, proofFileName } from '@/lib/proofFile';
 import JoyAiPage from '@/components/joy/JoyAiPage';
+import NoAccessScreen from '@/components/errors/NoAccessScreen';
+import { WELCOME_COPY, takeArrival, takeWelcome } from '@/lib/returnPlan';
 import NewsManager from '@/components/NewsManager';
 import SocialMedia from '@/components/social/SocialMedia';
 import GivingAdmin from '@/components/giving/admin/GivingAdmin';
@@ -321,19 +330,52 @@ const VALID_SECTIONS = new Set([
   'my-profile', 'permissions-control', 'praise-worship', 'recordings', 'reports', 'roles-permissions',
   'spiritual-assistant', 'system-config', 'terms-conditions', 'user-events-oversight',
   'user-management', 'weekly-schedule', 'sermons', 'joyful-cares', 'give', 'visit-requests',
+  // Dashboard > Church News; a story is /church-news/<slug> (components/news/DashboardNews).
+  'church-news',
 ]);
 // A section whose clean URL is not its own name. /accommodation is the
 // attendees' own Find your room page (src/app/accommodation), so the
 // Accommodation section the desk works in lives at /accommodation-desk.
 // Live is /live-services: /live is the old address of /sunday-service.
+// Staff-only routes check on the server who is asking (lib/actor.js), so every
+// call to them names the signed-in account - read from the saved sign-in, the
+// same place this page reads it from when it opens.
+// What the Arduino's door display is told after an event check-in, as the
+// prefix and text hardware/rfid-rc522 reads back: OK lights green with the
+// name, DUP is green with two beeps, NO is red. Shared by the RFID Reader
+// page's event mode and the Events check-in dialog, so a board says the same
+// thing whichever screen the desk has open.
+const doorVerdict = (data) => [
+  data.result === 'checked_in' ? 'OK'
+    : data.result === 'already_in' ? 'DUP'
+      : 'NO',
+  data.result === 'checked_in' || data.result === 'already_in'
+    ? (data.registration?.attendee_name || 'Attendee')
+    : data.result === 'not_verified'
+      ? `${data.registration?.attendee_name || 'Attendee'}: unpaid`
+      : data.result === 'not_registered' ? 'Not on this list'
+        : 'Card not issued',
+];
+
+const asActor = (init = {}) => {
+  let id = '';
+  try { id = JSON.parse(sessionStorage.getItem('userData') || localStorage.getItem('userData') || '{}').id || ''; } catch { /* no storage */ }
+  return { ...init, headers: { ...(init.headers || {}), 'x-actor-id': id } };
+};
 const SECTION_PATHS = { accommodation: 'accommodation-desk', live: 'live-services' };
+// Not a real section: what activeSection holds while NoAccessScreen is up.
+const NO_ACCESS = 'no-access';
 const PATH_SECTIONS = Object.fromEntries(Object.entries(SECTION_PATHS).map(([section, path]) => [path, section]));
 // A section's earlier name, from an old link or bookmark: Live & Videos
 // (/live-stream-management) is Social Media (/social-media) now.
 const OLD_SECTIONS = { 'live-stream-management': 'social-media' };
+// Open before an account is verified: what the public pages give anyone.
+const OPEN_BEFORE_VERIFIED = new Set(['home', 'give', 'live', 'church-news']);
 const resolveSectionFromPath = () => {
   if (typeof window === 'undefined') return 'home';
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  // A story in Church News: /church-news/<slug>.
+  if (path.startsWith('church-news/')) return 'church-news';
   const slug = PATH_SECTIONS[path] || OLD_SECTIONS[path] || path;
   if (slug && slug !== 'dashboard' && VALID_SECTIONS.has(slug)) return slug;
   const raw = window.location.hash.replace('#', '');
@@ -1302,6 +1344,8 @@ export default function DashboardPage() {
   const [userData, setUserData] = useState(null);
   const [userRole, setUserRole] = useState('Guest');
   const [activeSection, setActiveSection] = useState(resolveSectionFromPath);
+  // The section a NoAccessScreen is turning away (see the guard below).
+  const [deniedSection, setDeniedSection] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // A tablet starts on the icon rail. 280px of sidebar is a fifth of a
   // 1280px screen and the events tables need every pixel of the rest - with
@@ -1348,7 +1392,7 @@ export default function DashboardPage() {
 
   // Create Lineup
   const [lineupForm, setLineupForm] = useState({
-    scheduleDate: '', practiceDate: '', practiceTime: '', songLeader: '',
+    scheduleDate: '', practiceDate: '', practiceTime: '', callTime: '', songLeader: '',
     backupSingers: [], slowSongs: [{ title: '', link: '', instructions: '' }],
     fastSongs: [{ title: '', link: '', instructions: '' }],
   });
@@ -1376,6 +1420,8 @@ export default function DashboardPage() {
   const [myLineups, setMyLineups] = useState([]);
   const [editingLineup, setEditingLineup] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  // My Lineups > Attendance: the lineup whose team attendance is open (components/lineup/LineupAttendance)
+  const [lineupAttendanceFor, setLineupAttendanceFor] = useState(null);
 
   // Backup Singers (fetched from DB)
   const [backupSingerOptions, setBackupSingerOptions] = useState([]);
@@ -2449,6 +2495,10 @@ export default function DashboardPage() {
   const [evtRfidResult, setEvtRfidResult] = useState(null);
   const [evtRfidInput, setEvtRfidInput] = useState('');
   const [evtRfidBusy, setEvtRfidBusy] = useState(false);
+  // The last few taps at this door, newest first - when, who, and how it
+  // went. The big name only ever shows the card just read, and the person on
+  // the door is asked "did my wife get in?" a minute later.
+  const [evtRfidRecent, setEvtRfidRecent] = useState([]);
   const evtRfidBoxRef = useRef(null);
   // A keyboard-wedge reader types into whatever has focus, so whether the
   // capture box HAS focus is the whole of "is the USB reader going to work".
@@ -2934,6 +2984,8 @@ export default function DashboardPage() {
   // Welcome Modal (for new users)
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [welcomeVerse, setWelcomeVerse] = useState({ verse: '', reference: '' });
+  // A brand-new account, just signed up: { kind } of where it arrived (lib/returnPlan), or null.
+  const [welcomeNew, setWelcomeNew] = useState(null);
 
   // Account Deleted Detection
   const [accountDeleted, setAccountDeleted] = useState(false);
@@ -2961,7 +3013,16 @@ export default function DashboardPage() {
   useEffect(() => {
     const stored = JSON.parse(sessionStorage.getItem('userData') || localStorage.getItem('userData') || '{}');
     if (!stored || !stored.firstname) {
-      router.replace('/login');
+      // Church News copied from the address bar: anyone can read the news,
+      // so a visitor gets the same story on the public site.
+      if (window.location.pathname === '/church-news' || window.location.pathname.startsWith('/church-news/')) {
+        router.replace(`${window.location.pathname.replace(/^\/church-news/, '/news')}${window.location.search}`);
+        return;
+      }
+      // Opened without an account (a shared /messages link, a bookmark): say
+      // so, and come back to the same page after signing in.
+      const here = `${window.location.pathname}${window.location.search}`;
+      router.replace(`/please-sign-in?next=${encodeURIComponent(here)}`);
       return;
     }
     // A Guest has a dashboard like every other role (their Home is
@@ -2999,9 +3060,12 @@ export default function DashboardPage() {
     } catch { /* silent */ }
     setChatMemoryLoaded(true);
 
-    // Welcome modal for new/first-time users
+    // Welcome modal for new/first-time users. A brand-new account (signed up a
+    // moment ago) is greeted with confetti and a button for what it came for.
+    const arrivedNew = takeWelcome();
+    if (arrivedNew) setWelcomeNew(arrivedNew);
     const welcomeKey = `welcomed_${stored.email || stored.id}`;
-    if (!localStorage.getItem(welcomeKey)) {
+    if (arrivedNew || !localStorage.getItem(welcomeKey)) {
       const WELCOME_VERSES = [
         { verse: 'For I know the plans I have for you, declares the Lord, plans to prosper you and not to harm you, plans to give you hope and a future.', reference: 'Jeremiah 29:11' },
         { verse: 'The Lord bless you and keep you; the Lord make his face shine on you and be gracious to you; the Lord turn his face toward you and give you peace.', reference: 'Numbers 6:24-26' },
@@ -3029,7 +3093,7 @@ export default function DashboardPage() {
     const restored = resolveSectionFromPath();
     if (restored && restored !== 'home') {
       // Defer to let state settle, then trigger data load for restored section
-      setTimeout(() => { showSection(restored); }, 300);
+      setTimeout(() => { showSection(restored, { keepPath: true }); }, 300);
     }
 
     // If the user came from the public site to register for an event, take them there
@@ -3052,7 +3116,9 @@ export default function DashboardPage() {
     // someone whose start dashboard IS the committee straight back to it.
     try {
       const startKey = `dashboardStarted:${stored.id}`;
-      if (!sessionStorage.getItem(startKey) && resolveSectionFromPath() === 'home' && !localStorage.getItem('pendingEventRegistration')) {
+      // Not when they arrived to open something in particular (lib/returnPlan).
+      const arrived = takeArrival();
+      if (!arrived && !sessionStorage.getItem(startKey) && resolveSectionFromPath() === 'home' && !localStorage.getItem('pendingEventRegistration')) {
         setStartDashboardPending(true);
       }
       sessionStorage.setItem(startKey, '1');
@@ -3061,7 +3127,7 @@ export default function DashboardPage() {
     // Refresh allowed_event_types, roles and ministry from the server (an
     // admin may have changed them since this session signed in)
     if (stored.id) {
-      fetch(`/api/admin/users?action=get-event-permissions&userId=${stored.id}`)
+      fetch(`/api/admin/users?action=get-event-permissions&userId=${stored.id}`, asActor())
         .then(r => r.json())
         .then(result => {
           if (result.success) {
@@ -3405,11 +3471,14 @@ export default function DashboardPage() {
   // ============================================
   // NAVIGATION
   // ============================================
-  const showSection = (sectionId) => {
+  // keepPath: the address is already this section's (a page opened from its
+  // link, such as /church-news/<story> or /give?tab=my) - leave it as it is.
+  const showSection = (sectionId, { keepPath = false } = {}) => {
     const isGuestRole = userRole === 'Guest';
     // Giving needs no verified account (the public pages never asked for one).
     // Neither does Live: the public service pages only ask for an account.
-    if (!isVerified && !isGuestRole && sectionId !== 'home' && sectionId !== 'give' && sectionId !== 'live') {
+    // Nor Church News: anyone can read it on the website.
+    if (!isVerified && !isGuestRole && !OPEN_BEFORE_VERIFIED.has(sectionId)) {
       showToast('🔒 Please wait for account verification to access this feature', 'warning');
       return;
     }
@@ -3446,17 +3515,18 @@ export default function DashboardPage() {
     // Reflect the section as a clean top-level URL (e.g. /bible-reader). Home = /dashboard.
     if (typeof window !== 'undefined') {
       const targetPath = sectionId === 'home' ? '/dashboard' : `/${SECTION_PATHS[sectionId] || sectionId}`;
-      if (window.location.pathname !== targetPath) {
+      if (!keepPath && window.location.pathname !== targetPath) {
         window.history.pushState(null, '', targetPath);
       }
     }
 
     // Load data on section visit
     if (sectionId === 'daily-quote') fetchDailyQuote();
+    if (sectionId === 'church-news') setNewsNav((n) => n + 1);
     if (sectionId === 'events' || sectionId === 'events-management') { loadEvents(); loadMyRegistrations(); }
     if (sectionId === 'announcements' || sectionId === 'announcements-management') loadAnnouncements();
     if (sectionId === 'recordings') { loadRecordings(); loadPracticeRecordingsListing(); }
-    if (sectionId === 'attendance-management') { loadAttendance(); loadAdminUsers(); }
+    // Attendance loads its own day (components/attendance/AttendanceDesk).
     if (sectionId === 'rfid-reader') { loadRfidEventCards(); loadRfidCards(); loadRfidScans(); loadAdminUsers(); loadEvents(); }
     if (sectionId === 'reports') loadReports();
     if (sectionId === 'user-management') loadAdminUsers();
@@ -3480,7 +3550,7 @@ export default function DashboardPage() {
       if (hasPermission(getUserRoles(userData), MODULES.PLAN_LINEUP, userData?.sub_role)) setLineupTab('planner');
     }
     if (sectionId === 'my-lineups') loadScheduleData();
-    if (sectionId === 'praise-worship') { loadPawSchedules(); loadPawMySchedules(); loadPawNotifications(); loadSubRequests(); loadLineupExcuses(); loadPracticeRecordings(); const subRole = userData?.sub_role || ''; const ministry = userData?.ministry || ''; let roleLabel = subRole || ministry || 'Worship Team Member'; fetchPawBibleVerse(roleLabel); if ((ministry === 'Media') || hasMinistryRole(userData, 'media') || (subRole || '').includes('Multimedia') || (subRole || '').includes('Lyrics')) { loadLyricsLibrary(); loadMultimediaLineupNotifs(); } }
+    if (sectionId === 'praise-worship') { loadPawSchedules(); loadPawMySchedules(); loadPawNotifications(); loadSubRequests(); loadLineupExcuses(); loadPracticeRecordings(); const subRole = userData?.sub_role || ''; const ministry = userData?.ministry || ''; let roleLabel = subRole || ministry || 'Worship Team Member'; fetchPawBibleVerse(roleLabel); if ((ministry === 'Media') || hasMinistryRole(userData, 'media') || (subRole || '').includes('Multimedia') || (subRole || '').includes('Lyrics') || userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN) { loadLyricsLibrary(); loadMultimediaLineupNotifs(); } }
     if (sectionId === 'my-created-events') { loadUserEvents(); loadBrowseUserEvents(); }
     if (sectionId === 'community-events') loadBrowseUserEvents();
     if (sectionId === 'user-events-oversight') loadAllUserEventsForPastor();
@@ -3500,9 +3570,43 @@ export default function DashboardPage() {
   // with the conversation it sees, and in this render's closure that is still
   // the old one (or none, which would pick the first in the list).
   const [chatOpenRequested, setChatOpenRequested] = useState(false);
-  // Dashboard > Give, on one of its tabs (from the sidebar's Give).
-  const [giveTab, setGiveTab] = useState('tithes');
-  const openGive = (tab) => { setGiveTab(tab); showSection('give'); };
+  // Dashboard > Give: Donations or My giving - ?tab=my when the address came
+  // from a public page (lib/insidePaths). Tithes & Offering is under the
+  // Sunday Service in Live, as it is on the public Sunday Service page.
+  const [giveTab, setGiveTab] = useState(() => {
+    if (typeof window === 'undefined') return 'donations';
+    return new URLSearchParams(window.location.search).get('tab') === 'my' ? 'my' : 'donations';
+  });
+  // A donation drive to open on Donations (?drive=<slug>), once.
+  const [giveDrive, setGiveDrive] = useState(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('drive')));
+  // Live, scrolled to Tithes & Offering: counted up each time it is asked for.
+  const [liveGive, setLiveGive] = useState(0);
+  const openTithes = () => { showSection('live'); setLiveGive((n) => n + 1); };
+  const openGive = (tab) => {
+    if (tab === 'tithes') { openTithes(); return; }
+    setGiveTab(tab);
+    showSection('give');
+    // The address says which page, so a reload stays on it.
+    if (window.location.pathname === '/give') window.history.replaceState(null, '', `/give?tab=${tab}`);
+  };
+  // Church News, on one story (the Community Hub's "Read the story") or the
+  // list. DashboardNews reads the address; `newsNav` tells it to look again.
+  const [newsNav, setNewsNav] = useState(0);
+  const openNews = (slug) => {
+    if (!canGoTo('church-news')) return;
+    showSection('church-news');
+    if (slug) window.history.replaceState(null, '', insideStory(slug));
+    setNewsNav((n) => n + 1);
+  };
+  // An event from the Community Hub: Events, with that event's details open.
+  // Found by id - the list may still be loading on a fresh visit.
+  const openEventLink = async (ev) => {
+    if (!ev?.id) return;
+    showSection('events');
+    const found = events.find((e) => e.id === ev.id) || (await loadEvents()).find((e) => e.id === ev.id);
+    if (found) setEventDetail(found);
+    else showToast('That event could not be found in the events list.', 'warning');
+  };
   // A Home card's link to a page on one of its tabs: the Lyrics library in
   // Praise & Worship, the Monthly Planner or Approvals in Assign Lineup. The tab
   // is set after showSection, which picks its own default tab.
@@ -4430,7 +4534,7 @@ export default function DashboardPage() {
 
   const loadAdminUsers = async () => {
     try {
-      const res = await fetch('/api/admin/users');
+      const res = await fetch('/api/admin/users', asActor());
       const data = await res.json();
       if (data.success) { setAdminUsers(data.data); }
     } catch { /* silent */ }
@@ -4438,7 +4542,7 @@ export default function DashboardPage() {
 
   const loadMinistries = async () => {
     try {
-      const res = await fetch('/api/admin/ministries');
+      const res = await fetch('/api/admin/ministries', asActor());
       if (!res.ok) {
         console.error('[Ministries] API error:', res.status);
         return;
@@ -4457,7 +4561,7 @@ export default function DashboardPage() {
 
   const loadRoles = async () => {
     try {
-      const res = await fetch('/api/admin/roles');
+      const res = await fetch('/api/admin/roles', asActor());
       const data = await res.json();
       if (data.success) setRolesList(data.data);
     } catch { /* silent */ }
@@ -4465,7 +4569,7 @@ export default function DashboardPage() {
 
   const loadAuditLogs = async () => {
     try {
-      const res = await fetch('/api/admin/audit-logs');
+      const res = await fetch('/api/admin/audit-logs', asActor());
       const data = await res.json();
       if (data.success) setAuditLogs(data.data);
     } catch { /* silent */ }
@@ -4473,7 +4577,7 @@ export default function DashboardPage() {
 
   const loadSystemSettings = async () => {
     try {
-      const res = await fetch('/api/admin/settings');
+      const res = await fetch('/api/admin/settings', asActor());
       const data = await res.json();
       if (data.success) setSystemSettings(data.data);
     } catch { /* silent */ }
@@ -4576,7 +4680,7 @@ export default function DashboardPage() {
   const loadTermsConditions = async () => {
     setTermsLoading(true);
     try {
-      const res = await fetch('/api/admin/terms');
+      const res = await fetch('/api/admin/terms', asActor());
       const data = await res.json();
       if (data.success) {
         setTermsContent(data.data.content || '');
@@ -4589,14 +4693,14 @@ export default function DashboardPage() {
   const saveTermsConditions = async () => {
     setTermsSaving(true);
     try {
-      const res = await fetch('/api/admin/terms', {
+      const res = await fetch('/api/admin/terms', asActor({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: termsContent,
           updatedBy: userData?.email || 'Admin',
         }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         showToast('✅ Terms & Conditions saved successfully!', 'success');
@@ -4613,7 +4717,7 @@ export default function DashboardPage() {
   const loadIsomContent = async () => {
     setIsomLoading(true);
     try {
-      const res = await fetch('/api/admin/isom');
+      const res = await fetch('/api/admin/isom', asActor());
       const data = await res.json();
       if (data.success) {
         setIsomSubtitle(data.data.subtitle || '');
@@ -4630,7 +4734,7 @@ export default function DashboardPage() {
   const saveIsomContent = async () => {
     setIsomSaving(true);
     try {
-      const res = await fetch('/api/admin/isom', {
+      const res = await fetch('/api/admin/isom', asActor({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -4640,7 +4744,7 @@ export default function DashboardPage() {
           classStartDate: isomClassStartDate,
           updatedBy: userData?.email || 'Admin',
         }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         showToast('✅ ISOM content saved successfully!', 'success');
@@ -4672,7 +4776,7 @@ export default function DashboardPage() {
     try {
       const fd = new FormData();
       fd.append('image', file);
-      const res = await fetch('/api/admin/isom', { method: 'POST', body: fd });
+      const res = await fetch('/api/admin/isom', asActor({ method: 'POST', body: fd }));
       const data = await res.json();
       if (data.success) {
         setIsomSlides(Array.isArray(data.data.slides) ? data.data.slides : []);
@@ -4691,7 +4795,7 @@ export default function DashboardPage() {
   const handleDeleteIsomSlide = async (index) => {
     askConfirm('Remove this slide image?', async () => {
       try {
-        const res = await fetch(`/api/admin/isom?index=${index}`, { method: 'DELETE' });
+        const res = await fetch(`/api/admin/isom?index=${index}`, asActor({ method: 'DELETE' }));
         const data = await res.json();
         if (data.success) {
           setIsomSlides(Array.isArray(data.data.slides) ? data.data.slides : []);
@@ -5146,7 +5250,7 @@ export default function DashboardPage() {
       // Abort the request if it hangs so the dashboard is never stuck loading
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch('/api/admin/permissions-control', { signal: controller.signal });
+      const res = await fetch('/api/admin/permissions-control', asActor({ signal: controller.signal }));
       clearTimeout(timeout);
       const data = await res.json();
       if (data.success) {
@@ -5165,11 +5269,11 @@ export default function DashboardPage() {
     const savingKey = `${role}::${featureKey}`;
     setPermCtrlSaving((prev) => ({ ...prev, [savingKey]: true }));
     try {
-      const res = await fetch('/api/admin/permissions-control', {
+      const res = await fetch('/api/admin/permissions-control', asActor({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role, featureKey, enabled: !currentEnabled, updatedBy: userData?.id }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         // Optimistic update (real-time will also fire)
@@ -5187,7 +5291,7 @@ export default function DashboardPage() {
 
   const resetRolePermissions = async (role) => {
     try {
-      const res = await fetch(`/api/admin/permissions-control?role=${encodeURIComponent(role)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/admin/permissions-control?role=${encodeURIComponent(role)}`, asActor({ method: 'DELETE' }));
       const data = await res.json();
       if (data.success) {
         showToast(`All overrides reset for ${role}`, 'success');
@@ -5202,11 +5306,11 @@ export default function DashboardPage() {
     setPermCtrlLoading(true);
     try {
       const controls = Object.keys(FEATURE_CONTROLS).map((key) => ({ role, feature_key: key, enabled }));
-      const res = await fetch('/api/admin/permissions-control', {
+      const res = await fetch('/api/admin/permissions-control', asActor({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ controls, updatedBy: userData?.id }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         showToast(`All features ${enabled ? 'enabled' : 'disabled'} for ${role}`, 'success');
@@ -5227,11 +5331,11 @@ export default function DashboardPage() {
     setPermCtrlVerifying(true);
     setPermCtrlPasswordError('');
     try {
-      const res = await fetch('/api/profile/admin-password', {
+      const res = await fetch('/api/profile/admin-password', asActor({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: userData?.id, password: permCtrlPasswordInput }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         setPermCtrlUnlocked(true);
@@ -5252,7 +5356,7 @@ export default function DashboardPage() {
   const checkAdminAccessPassword = async () => {
     if (!userData?.id) return;
     try {
-      const res = await fetch(`/api/profile/admin-password?userId=${userData.id}`);
+      const res = await fetch(`/api/profile/admin-password?userId=${userData.id}`, asActor());
       const data = await res.json();
       if (data.success) setHasAdminAccessPassword(data.hasPassword);
     } catch { /* silent */ }
@@ -5264,8 +5368,8 @@ export default function DashboardPage() {
       showToast('Please enter a password', 'warning');
       return;
     }
-    if (adminAccessPassword.length < 4) {
-      showToast('Password must be at least 4 characters', 'warning');
+    if (adminAccessPassword.length < 6) {
+      showToast('Use at least 6 characters for the access password', 'warning');
       return;
     }
     if (adminAccessPassword !== adminAccessPasswordConfirm) {
@@ -5274,11 +5378,11 @@ export default function DashboardPage() {
     }
     setAdminPasswordSaving(true);
     try {
-      const res = await fetch('/api/profile/admin-password', {
+      const res = await fetch('/api/profile/admin-password', asActor({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: userData?.id, password: adminAccessPassword }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         showToast('Admin access password saved!', 'success');
@@ -5623,7 +5727,10 @@ export default function DashboardPage() {
   // ============================================
   // hasMinistryRole: a Media card held alongside Praise & Worship, whose
   // ministry column then says 'Praise And Worship'.
-  const isMultimediaUser = (userData?.ministry === 'Media') || hasMinistryRole(userData, 'media') || (userData?.sub_role || '').includes('Multimedia') || (userData?.sub_role || '').includes('Lyrics');
+  // The Lyrics Library: the Media ministry, and the Admin / Super Admin who
+  // oversee Praise & Worship (List of Modules, Member Functions: Create lyrics).
+  const isMultimediaUser = (userData?.ministry === 'Media') || hasMinistryRole(userData, 'media') || (userData?.sub_role || '').includes('Multimedia') || (userData?.sub_role || '').includes('Lyrics')
+    || userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN;
 
   const loadLyricsLibrary = async () => {
     try {
@@ -10848,11 +10955,11 @@ export default function DashboardPage() {
 
   const handleUpdateEventPermissions = async (userId, allowedTypes) => {
     try {
-      const res = await fetch('/api/admin/users', {
+      const res = await fetch('/api/admin/users', asActor({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: userId, action: 'update-event-permissions', allowed_event_types: allowedTypes }),
-      });
+      }));
       const data = await res.json();
       if (data.success) {
         showToast('Event permissions updated!', 'success');
@@ -11381,12 +11488,6 @@ export default function DashboardPage() {
   const currentFact = bibleFacts[getRotatingIndex(bibleFacts, 7200000)];
   const currentTrivia = bibleTrivia[getRotatingIndex(bibleTrivia, 5400000)];
 
-  // -- Attendance (Admin) --
-  const handleMarkAttendance = async (userId, status) => {
-    const res = await fetch('/api/attendance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId, eventDate: attendanceDate, status, markedBy: userData?.id }) });
-    const data = await res.json();
-    if (data.success) { showToast('Attendance marked', 'success'); loadAttendance(); }
-  };
 
   // -- Admin: User Management --
   const closeUserForms = () => {
@@ -11447,7 +11548,7 @@ export default function DashboardPage() {
     if (error) { showToast(error, 'warning'); return; }
     setUserFormSaving(true);
     try {
-      const res = await fetch('/api/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firstname, lastname, email, password, role, ...details }) });
+      const res = await fetch('/api/admin/users', asActor({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firstname, lastname, email, password, role, ...details }) }));
       const data = await res.json();
       if (data.success) { showToast(data.message, 'success'); closeUserForms(); loadAdminUsers(); }
       else showToast(data.message, 'danger');
@@ -11477,7 +11578,7 @@ export default function DashboardPage() {
     setUserFormSaving(true);
     try {
       const updates = { id: editingUser.id, firstname, lastname, email, ...details };
-      const res = await fetch('/api/admin/users', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updates) });
+      const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updates) }));
       const data = await res.json();
       if (data.success) { showToast('User updated successfully!', 'success'); closeUserForms(); loadAdminUsers(); }
       else showToast(data.message, 'danger');
@@ -11543,7 +11644,7 @@ export default function DashboardPage() {
     if (error) { showToast(error, 'warning'); return; }
     setUserFormSaving(true);
     try {
-      const res = await fetch('/api/admin/users', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: user.id, action, role: newRole, ...details }) });
+      const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: user.id, action, role: newRole, ...details }) }));
       const data = await res.json();
       showToast(data.message, data.success ? 'success' : 'danger');
       if (data.success) { closeRoleSetup(); loadAdminUsers(); }
@@ -11563,7 +11664,7 @@ export default function DashboardPage() {
   // (the others go through saveRoleSetup).
   const saveRoleAction = async (user, action, role) => {
     try {
-      const res = await fetch('/api/admin/users', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: user.id, action, role }) });
+      const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: user.id, action, role }) }));
       const data = await res.json();
       showToast(data.message, data.success ? 'success' : 'danger');
       if (data.success) loadAdminUsers();
@@ -11840,7 +11941,7 @@ export default function DashboardPage() {
   };
 
   const handleUserAction = async (userId, action, extra = {}) => {
-    const res = await fetch('/api/admin/users', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: userId, action, ...extra }) });
+    const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: userId, action, ...extra }) }));
     const data = await res.json();
     showToast(data.message, data.success ? 'success' : 'danger');
     if (data.success) loadAdminUsers();
@@ -11848,7 +11949,7 @@ export default function DashboardPage() {
   };
 
   const handleDeleteUser = async (userId) => {
-    const res = await fetch(`/api/admin/users?id=${userId}`, { method: 'DELETE' });
+    const res = await fetch(`/api/admin/users?id=${userId}`, asActor({ method: 'DELETE' }));
     const data = await res.json();
     showToast(data.message, data.success ? 'success' : 'danger');
     if (data.success) loadAdminUsers();
@@ -11862,7 +11963,7 @@ export default function DashboardPage() {
     if (resetPwForm.newPassword !== resetPwForm.confirmPassword) {
       showToast('Passwords do not match', 'danger'); return;
     }
-    const res = await fetch('/api/admin/users', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: userId, action: 'reset-password', newPassword: resetPwForm.newPassword }) });
+    const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: userId, action: 'reset-password', newPassword: resetPwForm.newPassword }) }));
     const data = await res.json();
     showToast(data.message, data.success ? 'success' : 'danger');
     if (data.success) { setShowResetPwModal(null); setResetPwForm({ newPassword: '', confirmPassword: '' }); }
@@ -11890,7 +11991,7 @@ export default function DashboardPage() {
 
   // -- Admin: Ministry Management --
   const handleMinistrySubmit = async () => {
-    const res = await fetch('/api/admin/ministries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ministryForm) });
+    const res = await fetch('/api/admin/ministries', asActor({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ministryForm) }));
     const data = await res.json();
     if (data.success) { showToast(data.message, 'success'); setShowMinistryForm(false); setMinistryForm({ name: '', description: '' }); loadMinistries(); }
   };
@@ -12188,7 +12289,7 @@ Examples:
   };
 
   const resetLineupForm = () => {
-    setLineupForm({ scheduleDate: '', practiceDate: '', practiceTime: '', songLeader: '', backupSingers: [], slowSongs: [{ title: '', link: '', instructions: '' }], fastSongs: [{ title: '', link: '', instructions: '' }] });
+    setLineupForm({ scheduleDate: '', practiceDate: '', practiceTime: '', callTime: '', songLeader: '', backupSingers: [], slowSongs: [{ title: '', link: '', instructions: '' }], fastSongs: [{ title: '', link: '', instructions: '' }] });
     setLineupSelectedDate(null);
     setLineupView('calendar');
     setEditingLineup(null);
@@ -12252,6 +12353,7 @@ Examples:
         scheduleDate: existing.scheduleDate,
         practiceDate: autoPracticeDate,
         practiceTime: existing.practiceTime || '',
+        callTime: existing.callTime || '',
         songLeader: existing.songLeader,
         backupSingers: existing.backupSingers?.length ? [...existing.backupSingers] : [],
         slowSongs: existing.slowSongs?.length ? existing.slowSongs : [{ title: '', link: '', instructions: '' }],
@@ -12292,6 +12394,7 @@ Examples:
           ...(isEditing && { scheduleId: editingLineup.scheduleId }),
           songLeader: songLeaderName, scheduleDate: lineupForm.scheduleDate,
           practiceDate: lineupForm.practiceDate || null, practiceTime: lineupForm.practiceTime || null,
+          callTime: lineupForm.callTime || null,
           backupSingers: lineupForm.backupSingers.filter(Boolean),
           slowSongs: lineupForm.slowSongs.filter((s) => s.title), fastSongs: lineupForm.fastSongs.filter((s) => s.title),
           submittedBy: userData?.email,
@@ -12332,6 +12435,7 @@ Examples:
     setLineupForm({
       scheduleDate: lineup.scheduleDate, practiceDate: autoPracticeDate,
       practiceTime: lineup.practiceTime || '',
+      callTime: lineup.callTime || '',
       songLeader: lineup.songLeader || '', backupSingers: lineup.backupSingers?.length ? [...lineup.backupSingers] : [],
       slowSongs: lineup.slowSongs?.length ? lineup.slowSongs : [{ title: '', link: '', instructions: '' }],
       fastSongs: lineup.fastSongs?.length ? lineup.fastSongs : [{ title: '', link: '', instructions: '' }],
@@ -13261,7 +13365,7 @@ Examples:
       const verifyData = await verifyRes.json();
       if (!verifyData.success) { showToast('Current password is incorrect', 'danger'); setProfileLoading(false); return; }
 
-      const res = await fetch('/api/profile/update-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: userData.email, newPassword: passwordForm.newPassword }) });
+      const res = await fetch('/api/profile/update-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: userData.email, currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword }) });
       const data = await res.json();
       if (data.success) { showToast('Password updated!', 'success'); setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' }); setEditingPassword(false); }
       else showToast(data.message, 'danger');
@@ -13273,7 +13377,7 @@ Examples:
     if (setPasswordFormData.newPassword.length < 8) { showToast('Password must be at least 8 characters', 'warning'); return; }
     setProfileLoading(true);
     try {
-      const res = await fetch('/api/profile/set-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: userData.email, newPassword: setPasswordFormData.newPassword }) });
+      const res = await fetch('/api/profile/set-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: userData.id, email: userData.email, newPassword: setPasswordFormData.newPassword }) });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, 'success');
@@ -13365,9 +13469,16 @@ Examples:
   // URL, back / forward), an account only stays on sections its roles own.
   // Same for a page switched off with its homepage section: hiding ISOM while
   // someone is on ISOM Inquiries sends them Home.
+  // A section the roles do not own says so (NoAccessScreen) rather than
+  // sending them Home without a word; the address bar keeps what they tried.
   useEffect(() => {
-    if (!userData || !permissionsLoaded) return;
-    if (!canOpenSection(userData, activeSection) || !homeSectionOpen(activeSection)) setActiveSection('home');
+    if (!userData || !permissionsLoaded || activeSection === NO_ACCESS) return;
+    if (!canOpenSection(userData, activeSection)) {
+      setDeniedSection(activeSection);
+      setActiveSection(NO_ACCESS);
+      return;
+    }
+    if (!homeSectionOpen(activeSection)) setActiveSection('home');
   }, [userData, activeSection, permissionsLoaded, homeSectionOpen]);
 
   // Preferences > Start Dashboard, and the "always start here" box.
@@ -13812,17 +13923,7 @@ Examples:
       // tap and has no way to resolve it on its own - every branch below has
       // to answer, including the refusals, or the screen sticks until it
       // times out and the queue learns to ignore it.
-      sendToReader(
-        data.result === 'checked_in' ? 'OK'
-          : data.result === 'already_in' ? 'DUP'
-            : 'NO',
-        data.result === 'checked_in' || data.result === 'already_in'
-          ? (data.registration?.attendee_name || 'Attendee')
-          : data.result === 'not_verified'
-            ? `${data.registration?.attendee_name || 'Attendee'}: unpaid`
-            : data.result === 'not_registered' ? 'Not on this list'
-              : 'Card not issued',
-      );
+      sendToReader(...doorVerdict(data));
 
       setRfidLast({ ...data, mode: 'event' });
       showToast(
@@ -13857,7 +13958,9 @@ Examples:
       // and cannot resolve that on its own. INFO clears the screen without a
       // light or a decision - the answer to "did it arrive" is yes, and the
       // answer to "who is it" is being decided on the dialog, not at the door.
-      sendToReader('INFO', 'Sent to the desk');
+      // The Events check-in dialog is the exception: it IS a check-in, and
+      // sends the board its own OK / DUP / NO once the server has answered.
+      if (!rfidSinkRef.current.answersBoard) sendToReader('INFO', 'Sent to the desk');
       return rfidSinkRef.current(rawUid, source);
     }
     if (rfidPurpose === 'event') return handleRfidEventTap(rawUid, source);
@@ -14519,6 +14622,8 @@ Examples:
   // already been read still updates the table, but must not replace the name
   // of the person now standing at the desk.
   const evtScanSeqRef = useRef(0);
+  // Another event's taps are not this door's.
+  useEffect(() => { setEvtRfidRecent([]); }, [eventRegsModal?.id]);
   const scanEventRfid = useCallback(async (rawUid, source) => {
     const eventId = eventRegsModal?.id;
     if (!eventId) return;
@@ -14532,6 +14637,14 @@ Examples:
     // screen that is still showing the last one.
     const shownAs = Date.now();
     const screen = (result) => checkinScreenRef.current(checkinTapFrom(shownAs, result));
+    // Every answer goes on the Recent taps list, even one that came back after
+    // the next card was read - only the big name is kept for the latest.
+    const logTap = (answer) => setEvtRfidRecent((prev) => [{
+      id: shownAs,
+      uid,
+      name: answer?.registration?.attendee_name || '',
+      result: answer?.result || 'error',
+    }, ...prev].slice(0, 8));
 
     // The name goes up with the tap, off the event's cards already on this
     // screen, and the server's answer replaces it a moment later. The queue
@@ -14554,12 +14667,20 @@ Examples:
       });
       const data = await res.json();
       if (!data.success) {
+        logTap({ result: 'error' });
+        sendToReader('NO', data.message);
         if (latest()) {
           setEvtRfidResult({ result: 'error', message: data.message, uid });
           screen({ result: 'error' });
         }
         return;
       }
+      logTap(data);
+      // The board at the door has shown "Checking..." since the tap and only
+      // this answer clears it - WELCOME and the name, ALREADY IN, or a red
+      // NOT REGISTERED. Sent even when a newer card has been read: the board
+      // shows a late answer as the truth about its last card.
+      sendToReader(...doorVerdict(data));
       if (latest()) {
         setEvtRfidResult(data);
         screen(data);
@@ -14610,6 +14731,7 @@ Examples:
         }
       }
     } catch (err) {
+      logTap({ result: 'error' });
       if (latest()) {
         setEvtRfidResult({ result: 'error', message: err.message, uid });
         screen({ result: 'error' });
@@ -14623,7 +14745,7 @@ Examples:
       // cannot exist there anyway.
       if (!rfidIsPhoneRef.current) setTimeout(() => evtRfidBoxRef.current?.focus(), 50);
     }
-  }, [eventRegsModal?.id, userData?.id, evtCheckinDay]);
+  }, [eventRegsModal?.id, userData?.id, evtCheckinDay, sendToReader]);
 
   // ---- A card the door does not know: give it to a verified attendee ----
   // The tap shows its UID; the desk finds the attendee standing there, the
@@ -21256,7 +21378,13 @@ ${row('Change', rc.change, 'change')}
     else if (roomDesk) rfidSinkRef.current = (uid) => assignRoomCard(uid);
     else if (claimDesk === 'meals') rfidSinkRef.current = (uid) => enqueueMealTap(uid);
     else if (claimDesk) rfidSinkRef.current = (uid) => lookupClaimCard(uid);
-    else if (evtRfidScanOpen) rfidSinkRef.current = (uid, src) => scanEventRfid(uid, src);
+    else if (evtRfidScanOpen) {
+      // A check-in, not a registration: it sends the board its own verdict
+      // (doorVerdict), so routeRfidTap must not answer INFO for it first.
+      const sink = (uid, src) => scanEventRfid(uid, src);
+      sink.answersBoard = true;
+      rfidSinkRef.current = sink;
+    }
     else if (idsTabScan) rfidSinkRef.current = (uid) => lookupIdTap(uid);
     else if (verifyAttendeeScan) rfidSinkRef.current = (uid) => lookupVerifyTap(uid);
     else rfidSinkRef.current = null;
@@ -21497,7 +21625,7 @@ ${row('Change', rc.change, 'change')}
                 {rfidSerialStatus === 'open' ? 'Connected'
                   : rfidSerialStatus === 'opening' ? 'Opening\u2026'
                     : rfidSerialStatus === 'error' ? 'Failed'
-                      : !rfidWebSerialSupported ? 'No support'
+                      : !rfidWebSerialSupported ? 'Use Chrome or Edge'
                         : rfidPaired ? 'Unplugged'
                           : 'Not set up'}
               </b>
@@ -21654,7 +21782,7 @@ ${row('Change', rc.change, 'change')}
         // The phone fires repeatedly while the card is held against it, the
         // same as the library's Arduino sketch does. Same guard, same window.
         const prev = rfidLastSerialRef.current;
-        const held = prev.uid === uid && Date.now() - prev.at < 2500;
+        const held = prev.uid === uid && Date.now() - prev.at < REPEAT_TAP_MS;
         rfidLastSerialRef.current = { uid, at: Date.now() };
         if (!held) rfidScanRef.current?.(uid, 'nfc');
       };
@@ -21729,21 +21857,7 @@ ${row('Change', rc.change, 'change')}
   // one program at a time - and the something else is almost always the
   // Arduino IDE's Serial Monitor, left open after uploading the sketch.
   // Saying that is the difference between a fix and an afternoon.
-  const explainSerialError = (err) => {
-    const name = err?.name || '';
-    const msg = String(err?.message || err || '');
-
-    if (/failed to open|access.?denied|NetworkError/i.test(msg) || name === 'NetworkError') {
-      return 'Could not open the port - another program is holding it. Close the Arduino IDE Serial Monitor (and the Serial Plotter, and any other tab connected to this board), then press Connect again.';
-    }
-    if (name === 'InvalidStateError') {
-      return 'That port is already open in this tab. Press Disconnect, or refresh the page, then try again.';
-    }
-    if (name === 'SecurityError') {
-      return 'The browser blocked the port. This needs to be running on https:// or http://localhost.';
-    }
-    return msg || 'Could not open the reader';
-  };
+  // (explainSerialError lives in lib/rfid.js, shared with the desk hook.)
 
   // Opening a port that has already been chosen. Split out from the choosing
   // because the two have completely different rules: picking a port needs a
@@ -21804,18 +21918,20 @@ ${row('Change', rc.change, 'change')}
               // marks as a card are treated as one - but seeing the rest is
               // how you find out the board is fine and the card is the wrong
               // frequency, rather than guessing at both.
-              // Two sketches are in circulation on these boards and they say
+              // Three sketches are in circulation on these boards and they say
               // the same thing differently:
               //
-              //   ours, hardware/rfid-rc522   UID:C3C8D6E4
-              //   MFRC522 library DumpInfo    Card UID: C3 C8 D6 E4
+              //   ours, hardware/rfid-rc522      UID:C3C8D6E4
+              //   MFRC522 library DumpInfo       Card UID: C3 C8 D6 E4
+              //   hardware/rfid-rc522-uid-only   C3C8D6E4
               //
               // DumpInfo is what most boards arrive flashed with, because it
-              // is the example everybody uses to prove the wiring works. Both
-              // are read here, so a working board does not have to be
-              // reflashed before the desk can use it. The spacing is stripped
-              // by normalizeUid, so both spell the same card.
-              const hit = /^(?:card\s+)?uid\s*[:=]\s*([0-9a-f][0-9a-f\s:.\-]*)$/i.exec(line);
+              // is the example everybody uses to prove the wiring works. All
+              // are read here (serialLineUid in lib/rfid.js), so a working
+              // board does not have to be reflashed before the desk can use
+              // it. The spacing is stripped, so all spell the same card.
+              const hitUid = serialLineUid(line);
+              const hit = !!hitUid;
               const version = /^VERSION[:=]\s*(.+)$/i.exec(line);
               // DumpInfo calls it "PICC type: MIFARE 1KB"; ours says "TYPE:".
               const type = /^(?:TYPE|PICC\s+type)\s*[:=]\s*(.+)$/i.exec(line);
@@ -21848,22 +21964,20 @@ ${row('Change', rc.change, 'change')}
                 hit ? 'uid' : /^ERROR/i.test(line) ? 'err' : isDump ? 'dump' : 'in',
               );
 
-              if (hit) {
-                const uid = normalizeUid(hit[1]);
-                if (isPlausibleUid(uid)) {
-                  // A card read at all proves the chip is answering, which is
-                  // the one thing DumpInfo never says out loud.
-                  setRfidChip((c) => (c && c.version ? c : { version: '', ok: true }));
-                  setRfidLiveUid(uid);
+              if (hitUid) {
+                const uid = hitUid;
+                // A card read at all proves the chip is answering, which is
+                // the one thing DumpInfo never says out loud.
+                setRfidChip((c) => (c && c.version ? c : { version: '', ok: true }));
+                setRfidLiveUid(uid);
 
-                  const prev = rfidLastSerialRef.current;
-                  const held = prev.uid === uid && Date.now() - prev.at < 2500;
-                  // Held against the aerial: push the window out so the block
-                  // lasts until the card actually leaves, rather than
-                  // expiring underneath it.
-                  rfidLastSerialRef.current = { uid, at: Date.now() };
-                  if (!held) rfidScanRef.current?.(uid, 'serial');
-                }
+                const prev = rfidLastSerialRef.current;
+                const held = prev.uid === uid && Date.now() - prev.at < REPEAT_TAP_MS;
+                // Held against the aerial: push the window out so the block
+                // lasts until the card actually leaves, rather than
+                // expiring underneath it.
+                rfidLastSerialRef.current = { uid, at: Date.now() };
+                if (!held) rfidScanRef.current?.(uid, 'serial');
               }
             }
             // A reader that never sends a newline would grow this forever.
@@ -21887,10 +22001,15 @@ ${row('Change', rc.change, 'change')}
       rfidPortRef.current = null;
       rfidKeepReadingRef.current = false;
       // A silent attempt is one nobody asked for - the board is simply not
-      // there, or something else has it. Shouting about it would put a red
-      // banner on a screen the person opened to do something else entirely.
-      // The Connect button is still there if they actually want it.
-      if (silent) setRfidSerialStatus('idle');
+      // there. Shouting about it would put a red banner on a screen the
+      // person opened to do something else entirely. The Connect button is
+      // still there if they actually want it.
+      //
+      // Except when the board IS there and another program holds its port
+      // (the Arduino IDE's Serial Monitor). Staying quiet then showed
+      // "Unplugged" for a board plugged in and working, at a door where
+      // nobody could see why no card read - so that one is said out loud.
+      if (silent && !isPortBusy(err)) setRfidSerialStatus('idle');
       else {
         setRfidError(explainSerialError(err));
         setRfidSerialStatus('error');
@@ -21910,15 +22029,20 @@ ${row('Change', rc.change, 'change')}
       setRfidError('This browser cannot open a USB serial port. Use Chrome or Edge on a computer, or switch to USB Reader mode.');
       return;
     }
+    // Timed: a list closed by a person and a list the browser never showed
+    // (serial ports blocked for the site) fail with the same error, and only
+    // the time tells them apart - see explainSerialError in lib/rfid.js.
+    const asked = performance.now();
     try {
       const port = await navigator.serial.requestPort();
       setRfidPaired(true);
       await openRfidPort(port);
     } catch (err) {
+      const why = explainSerialError(err, performance.now() - asked);
       // Closing the port chooser without picking anything is a normal thing
       // to do, not an error worth shouting about.
-      if (err?.name === 'NotFoundError') { setRfidSerialStatus('idle'); return; }
-      setRfidError(explainSerialError(err));
+      if (!why) { setRfidSerialStatus('idle'); return; }
+      setRfidError(why);
       setRfidSerialStatus('error');
     }
   }, [rfidWebSerialSupported, openRfidPort]);
@@ -23011,6 +23135,14 @@ ${row('Change', rc.change, 'change')}
           setShowWelcomeModal(false);
         }}>
           <div className="welcome-modal" onClick={(e) => e.stopPropagation()}>
+            {/* A brand-new account: the confetti from the sign-up splash */}
+            {welcomeNew && (
+              <div className="wm-confetti" aria-hidden="true">
+                {[...Array(14)].map((_, i) => (
+                  <i key={i} style={{ left: `${4 + i * 7}%`, animationDelay: `${(i % 7) * 0.3}s`, background: ['#FFC300', '#C9980B', '#f472b6', '#4ade80', '#60a5fa'][i % 5] }} />
+                ))}
+              </div>
+            )}
             {/* Animated background orbs */}
             <div className="wm-orb wm-orb-1"></div>
             <div className="wm-orb wm-orb-2"></div>
@@ -23054,15 +23186,31 @@ ${row('Change', rc.change, 'change')}
               <span className="wm-verse-ref">{welcomeVerse.reference}</span>
             </div>
 
+            {/* Where a new account arrived, and the button for it (lib/returnPlan) */}
+            {welcomeNew?.kind && WELCOME_COPY[welcomeNew.kind] && (
+              <div className="wm-context">
+                <span className={`wm-context-dot ${WELCOME_COPY[welcomeNew.kind].dot}`} aria-hidden="true"></span>
+                <span>{WELCOME_COPY[welcomeNew.kind].line}</span>
+              </div>
+            )}
+
             {/* CTA */}
             <button className="wm-btn" onClick={() => {
               const welcomeKey = `welcomed_${userData?.email || userData?.id}`;
               localStorage.setItem(welcomeKey, 'true');
               setShowWelcomeModal(false);
+              const go = welcomeNew?.kind && WELCOME_COPY[welcomeNew.kind];
+              if (go?.href) window.open(go.href, '_blank', 'noopener,noreferrer');
             }}>
-              <span>Get Started</span>
+              <span>{(welcomeNew?.kind && WELCOME_COPY[welcomeNew.kind]?.cta) || 'Get Started'}</span>
               <i className="fas fa-arrow-right"></i>
             </button>
+            {welcomeNew?.kind && WELCOME_COPY[welcomeNew.kind] && (
+              <button type="button" className="wm-skip" onClick={() => {
+                localStorage.setItem(`welcomed_${userData?.email || userData?.id}`, 'true');
+                setShowWelcomeModal(false);
+              }}>Not now, let me look around</button>
+            )}
 
             {/* Footer tagline */}
             <p className="wm-footer">SanctuaryHub</p>
@@ -23198,7 +23346,7 @@ ${row('Change', rc.change, 'change')}
               <div className="logo">
                 <img src="/assets/LOGO.png" alt={`${siteBrand.full} logo`} />
               </div>
-              <BrandLockup name={siteBrand.name} sub={siteBrand.navSub} />
+              <BrandLockup name={siteBrand.name} sub={siteBrand.navSub} isPlatform={siteBrand.isPlatform} />
             </div>
             <button
               className="sidebar-collapse-arrow"
@@ -23216,7 +23364,7 @@ ${row('Change', rc.change, 'change')}
               const isGuestRole = userRole === 'Guest';
               const renderItem = (item) => {
                 // Give is open before verification, like Home (see showSection).
-                const isLocked = !isVerified && !isGuestRole && item.section !== 'home' && item.section !== 'give' && item.section !== 'live';
+                const isLocked = !isVerified && !isGuestRole && !OPEN_BEFORE_VERIFIED.has(item.section);
                 const active = isItemActive(item, activeSection, { give: giveTab, giving: givingTab });
                 // A Guest's extras: a page outside the dashboard (href), or
                 // the Community Hub, shown locked until they are a member.
@@ -23480,6 +23628,19 @@ ${row('Change', rc.change, 'change')}
 
         {/* ============ MAIN CONTENT ============ */}
         <main className="main-content">
+
+          {/* ========== NOT FOR THIS ACCOUNT (403) ========== */}
+          {activeSection === NO_ACCESS && (
+            <section className="content-section active">
+              <NoAccessScreen
+                section={deniedSection}
+                user={userData}
+                role={userRole}
+                onHome={() => showSection('home')}
+                onSwitchAccount={confirmLogout}
+              />
+            </section>
+          )}
 
           {/* ========== HOME SECTION ========== */}
           <section className={`content-section ${activeSection === 'home' ? 'active' : ''}`}>
@@ -27722,6 +27883,27 @@ ${row('Change', rc.change, 'change')}
                         if (isPlausibleUid(v)) scanEventRfid(v, 'keyboard');
                       }}
                     />
+
+                    {evtRfidRecent.length > 0 && (
+                      <div className="evt-rfid-recent">
+                        <div className="evt-rfid-recent-head">Recent taps</div>
+                        <ul>
+                          {evtRfidRecent.map((t) => (
+                            <li key={t.id} className={t.result}>
+                              <time dateTime={new Date(t.id).toISOString()}>
+                                {new Date(t.id).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+                              </time>
+                              <span>{t.name ? formatPersonName(t.name) : 'Not recognised'}</span>
+                              <em>
+                                {t.result === 'checked_in' ? 'Checked in'
+                                  : t.result === 'already_in' ? 'Already in' : 'Not checked in'}
+                              </em>
+                              <code>{formatUid(t.uid)}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                   <div className="evt-modal-foot">
                     {/* The screen the queue reads the names off - a second
@@ -33686,8 +33868,16 @@ ${row('Change', rc.change, 'change')}
                 go={showSection}
                 draft={hubDraft}
                 onDraftUsed={clearHubDraft}
+                onOpenNews={openNews}
+                onOpenEvent={openEventLink}
               />
             )}
+          </section>
+
+          {/* ========== CHURCH NEWS (components/news/DashboardNews): the website's news, inside the dashboard ========== */}
+          <section className={`content-section ${activeSection === 'church-news' ? 'active' : ''}`}>
+            <h2 className="section-title">Church News</h2>
+            {activeSection === 'church-news' && <DashboardNews active nav={newsNav} go={showSection} />}
           </section>
 
           {/* ========== SOCIAL MEDIA (Admin/SuperAdmin): the Sunday Service (Facebook Live, on /sunday-service) and the Midweek Service (Facebook videos, on /midweek) ========== */}
@@ -34147,6 +34337,7 @@ ${row('Change', rc.change, 'change')}
                 onManage={() => showSection('social-media')}
                 onLiveChange={setLiveNow}
                 onMyGiving={() => openGive('my')}
+                giveFocus={liveGive}
               />
             )}
           </section>
@@ -34171,53 +34362,13 @@ ${row('Change', rc.change, 'change')}
 
           {/* ========== ATTENDANCE MANAGEMENT ========== */}
           <section className={`content-section ${activeSection === 'attendance-management' ? 'active' : ''}`}>
-            <h2 className="section-title">Attendance Management</h2>
-
-            <div style={{ display: 'flex', gap: 15, marginBottom: 20, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-              <div className="form-group" style={{ margin: 0 }}>
-                <label>Date</label>
-                <input type="date" className="form-control" style={{ padding: '10px 15px' }} value={attendanceDate} onChange={(e) => setAttendanceDate(e.target.value)} />
-              </div>
-              <button className="btn-primary" onClick={loadAttendance}>Load</button>
-            </div>
-
-            {canManage(MODULES.MARK_ATTENDANCE) && featureOn('attendance.mark') && adminUsers.length > 0 && (
-              <div style={{ marginBottom: 20 }}>
-                <h3 style={{ marginBottom: 10 }}>Quick Mark</h3>
-                <div style={{ maxHeight: 400, overflowY: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                    <thead><tr><th style={{ padding: 8, borderBottom: '2px solid #dee2e6', textAlign: 'left' }}>Member</th><th style={{ padding: 8, borderBottom: '2px solid #dee2e6' }}>Ministry</th><th style={{ padding: 8, borderBottom: '2px solid #dee2e6' }}>Action</th></tr></thead>
-                    <tbody>
-                      {adminUsers
-                        .filter((u) => u.status !== 'Deactivated' && !attendanceRecords.some(r => r.user_id === u.id))
-                        .map((u) => (
-                        <tr key={u.id}>
-                          <td style={{ padding: 8, borderBottom: '1px solid #eee' }}>{u.firstname} {u.lastname}</td>
-                          <td style={{ padding: 8, borderBottom: '1px solid #eee' }}>{u.ministry}</td>
-                          <td style={{ padding: 8, borderBottom: '1px solid #eee' }}>
-                            <div style={{ display: 'flex', gap: 5 }}>
-                              <button className="btn-small btn-success" onClick={() => handleMarkAttendance(u.id, 'Present')}>P</button>
-                              <button className="btn-small btn-danger" onClick={() => handleMarkAttendance(u.id, 'Absent')}>A</button>
-                              <button className="btn-small btn-warning" onClick={() => handleMarkAttendance(u.id, 'Late')}>L</button>
-                              <button className="btn-small btn-secondary" onClick={() => handleMarkAttendance(u.id, 'Excused')}>E</button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            <h3 style={{ marginBottom: 10 }}>Records for {attendanceDate}</h3>
-            {attendanceRecords.map((rec) => (
-              <div key={rec.id} style={{ padding: 12, background: 'var(--bg-card)', borderRadius: 8, marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{rec.users?.firstname} {rec.users?.lastname} ({rec.users?.ministry})</span>
-                <span className={`badge badge-${rec.status === 'Present' ? 'success' : rec.status === 'Absent' ? 'danger' : rec.status === 'Late' ? 'warning' : 'secondary'}`} style={{ padding: '4px 12px', borderRadius: 12, fontWeight: 600 }}>{rec.status}</span>
-              </div>
-            ))}
-            {attendanceRecords.length === 0 && <p style={{ color: '#6c757d' }}>No attendance records for this date.</p>}
+            {/* The Sunday service desk: Pastors and Admins mark the congregation
+                and the serving team by hand, card or QR, with Joy beside them. */}
+            <AttendanceDesk
+              actorId={userData?.id}
+              active={activeSection === 'attendance-management'}
+              canMark={canManage(MODULES.MARK_ATTENDANCE) && featureOn('attendance.mark')}
+            />
           </section>
 
           {/* ========== RFID CARD READER ========== */}
@@ -35147,7 +35298,18 @@ ${row('Change', rc.change, 'change')}
           </section>
 
           <section className={`content-section ${activeSection === 'give' ? 'active' : ''}`}>
-            {activeSection === 'give' && <DashboardGiving tab={giveTab} onTab={setGiveTab} />}
+            {activeSection === 'give' && (
+              <DashboardGiving
+                tab={giveTab}
+                onTab={openGive}
+                drive={giveDrive}
+                onDriveShown={() => {
+                  setGiveDrive(null);
+                  // Shown once: a reload opens Donations, not the drive again.
+                  if (window.location.pathname === '/give') window.history.replaceState(null, '', '/give?tab=donations');
+                }}
+              />
+            )}
           </section>
 
           {/* First-time visitors from "Plan Your First Visit" (Admins, the Head Usher) */}
@@ -36237,7 +36399,7 @@ ${row('Change', rc.change, 'change')}
                         <small>
                           {mode === 'church'
                             ? 'Visitors see Joyful Sound Church – International. This is the default.'
-                            : 'SanctuaryHub is the headline, with the church named under it — for demos, the defense and partner churches.'}
+                            : 'SanctuaryHub, AI Church Platform, is the headline, and the home page still names the church — for demos, the defense and partner churches.'}
                         </small>
                       </button>
                     );
@@ -41105,6 +41267,12 @@ ${row('Change', rc.change, 'change')}
                             <label>Time</label>
                             <input type="time" className="form-control" value={lineupForm.practiceTime} onChange={(e) => handleLineupChange('practiceTime', e.target.value)} />
                           </div>
+                          {/* When the serving team is expected on the Sunday. After it (plus a few
+                              minutes) a card or QR check-in marks them Late on the Attendance page. */}
+                          <div className="lineup-practice-field">
+                            <label>Sunday call time</label>
+                            <input type="time" className="form-control" value={lineupForm.callTime || ''} placeholder="07:30" onChange={(e) => handleLineupChange('callTime', e.target.value)} />
+                          </div>
                         </div>
                         {lineupForm.practiceDate && (
                           <div className="lineup-practice-preview">
@@ -41204,6 +41372,15 @@ ${row('Change', rc.change, 'change')}
               {/* ===== ALL ASSIGNMENTS TAB ===== */}
               {canWriteSongs && lineupTab === 'all' && (
                 <div className="lu-all-container">
+                  {/* Attendance of the lineup's team (Song Leader of the lineup, or Admin) */}
+                  {lineupAttendanceFor && (
+                    <LineupAttendance
+                      lineup={lineupAttendanceFor}
+                      actorId={userData?.id}
+                      onClose={() => setLineupAttendanceFor(null)}
+                      onSaved={(message) => showToast(message, 'success')}
+                    />
+                  )}
                   {/* View Detail Modal */}
                   {lineupViewingAssignment && (
                     <div className="um-modal-overlay" onClick={() => setLineupViewingAssignment(null)}>
@@ -41272,6 +41449,7 @@ ${row('Change', rc.change, 'change')}
                             </div>
                             <div className="lu-assignment-actions">
                               <button className="lu-action-btn lu-action-view" onClick={() => setLineupViewingAssignment(lineup)} title="View"><i className="fas fa-eye"></i></button>
+                              <button className="lu-action-btn lu-action-attendance" onClick={() => setLineupAttendanceFor(lineup)} title="Attendance" aria-label="Attendance"><i className="fas fa-clipboard-check"></i></button>
                               {!isPast && (
                                 <button className="lu-action-btn lu-action-edit" onClick={() => startEditLineup(lineup)} title="Edit"><i className="fas fa-edit"></i></button>
                               )}

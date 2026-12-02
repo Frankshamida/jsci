@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import GivingCard from '@/components/giving/GivingCard';
 import { articlePath, newsImage } from '@/lib/news';
+import { insideStory } from '@/lib/insidePaths';
 import { ago, triviaNow, verseOfTheHour } from '@/lib/hub';
 import { Avatar } from './HubParts';
 
@@ -97,7 +98,8 @@ function PromoHead({ label, icon, onHide }) {
   );
 }
 
-export function Promo({ kind, isom, news, campaign, onHide }) {
+// onOpenNews: inside the dashboard, "Read the story" opens it in Church News.
+export function Promo({ kind, isom, news, campaign, onHide, onOpenNews = null }) {
   if (kind === 'isom' && isom) {
     const pic = isom.slides?.[0]?.url;
     return (
@@ -125,7 +127,7 @@ export function Promo({ kind, isom, news, campaign, onHide }) {
     return (
       <div className="hb-promo-g" id="hb-post-give">
         <PromoHead label="Church news · Giving" icon="fa-gift" onHide={onHide} />
-        <GivingCard campaign={campaign} variant="inline" />
+        <GivingCard campaign={campaign} variant="inline" inside />
       </div>
     );
   }
@@ -143,7 +145,11 @@ export function Promo({ kind, isom, news, campaign, onHide }) {
           <div className="hb-row">
             {news.published_at && <span className="hb-small hb-mut">{ago(news.published_at)}</span>}
             <span className="hb-sp" />
-            <a className="hb-btn" href={articlePath(news.slug)} target="_blank" rel="noopener">Read the story <i className="fas fa-chevron-right" aria-hidden="true" /></a>
+            {onOpenNews ? (
+              <a className="hb-btn" href={insideStory(news.slug)} onClick={(e) => { e.preventDefault(); onOpenNews(news.slug); }}>Read the story <i className="fas fa-chevron-right" aria-hidden="true" /></a>
+            ) : (
+              <a className="hb-btn" href={articlePath(news.slug)} target="_blank" rel="noopener">Read the story <i className="fas fa-chevron-right" aria-hidden="true" /></a>
+            )}
           </div>
         </div>
       </article>
@@ -188,7 +194,7 @@ export default function HubRail({ today, viewer, isom, campaign, onWish, onMessa
         </div>
       )}
       <IsomCard isom={isom} compact />
-      {campaign && <GivingCard campaign={campaign} variant="hub" />}
+      {campaign && <GivingCard campaign={campaign} variant="hub" inside />}
       {coming.length > 0 && (
         <div className="hb-card hb-pad">
           <h3 className="hb-rt">Coming up</h3>

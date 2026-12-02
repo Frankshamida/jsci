@@ -14,6 +14,7 @@ import { DEFAULT_CARD_IMAGE, OG_HEIGHT, OG_WIDTH, absoluteUrl, siteOrigin } from
 import { categoryLabel, midweekPath, serviceDate } from '@/lib/serviceVideos';
 import { SUNDAY_LABEL, sundayPath } from '@/lib/sundayService';
 import { SiteFooter, SiteNavbar } from '@/components/SiteChrome';
+import StayInside from '@/components/StayInside';
 
 export const SERVICE_KINDS = {
   sunday: { name: SUNDAY_LABEL, path: sundayPath },
@@ -51,6 +52,8 @@ export const sundayItem = (s) => ({
 export function ServiceShell({ path, children }) {
   return (
     <div className="wt-page">
+      {/* Signed in: /sunday-service and /midweek open in Dashboard > Live. */}
+      <StayInside />
       <SiteNavbar loginHref={`/login?next=${encodeURIComponent(path)}`} />
       {children}
       <SiteFooter />

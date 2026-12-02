@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { sessionUser } from '@/lib/authUser';
 import { supabase } from '@/lib/supabase';
 import bcrypt from 'bcryptjs';
 import { formatAccountName } from '@/lib/eventFormat';
@@ -65,10 +66,14 @@ export async function POST(request) {
       return NextResponse.json({ success: false, message: 'Error creating account: ' + error.message }, { status: 500 });
     }
 
+    // Signed in from here: the password was typed a moment ago, so asking for
+    // it again on the login page only lost people (and where they were going).
+    await supabase.from('users').update({ last_login: new Date().toISOString() }).eq('id', newUser.id);
     return NextResponse.json({
       success: true,
       message: 'Account created successfully!',
       data: { memberId: newUser.member_id },
+      user: sessionUser(newUser),
     });
   } catch (error) {
     console.error('Signup error:', error);

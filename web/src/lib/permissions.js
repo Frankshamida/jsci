@@ -487,6 +487,7 @@ export function getSidebarMenu(role) {
       { id: 'rfid', icon: 'fas fa-id-card', label: 'Events RFID', section: 'rfid-reader' },
       { id: 'accommodation', icon: 'fas fa-bed', label: 'Accommodation', section: 'accommodation' },
       { id: 'community', icon: 'fas fa-comments', label: 'Community Hub', section: 'community-hub' },
+      { id: 'church-news', icon: 'far fa-newspaper', label: 'Church News', section: 'church-news' },
       { id: 'live-stream-mgmt', icon: 'fas fa-share-nodes', label: 'Social Media', section: 'social-media' },
       { id: 'recordings', icon: 'fas fa-microphone-alt', label: 'Recordings', section: 'recordings' },
       { id: 'messages', icon: 'fas fa-envelope', label: 'Chat', section: 'messages' },
@@ -528,6 +529,8 @@ export function getSidebarMenu(role) {
     { id: 'news', icon: 'fas fa-newspaper', label: 'News', section: 'news-management' },
     { id: 'developers', icon: 'fas fa-code', label: 'Developers', section: 'developers' },
     { id: 'community', icon: 'fas fa-comments', label: 'Community Hub', section: 'community-hub' },
+    // The website's news, read inside the dashboard (components/news/DashboardNews).
+    { id: 'church-news', icon: 'far fa-newspaper', label: 'Church News', section: 'church-news' },
     { id: 'live-stream-mgmt', icon: 'fas fa-share-nodes', label: 'Social Media', section: 'social-media' },
     { id: 'recordings', icon: 'fas fa-microphone-alt', label: 'Recordings', section: 'recordings' },
     { id: 'messages', icon: 'fas fa-envelope', label: 'Chat', section: 'messages' },
@@ -578,6 +581,8 @@ export const SECTION_ACCESS = {
   'my-profile': { roles: EVERYONE },
   'events': { roles: EVERYONE },
   'announcements': { roles: EVERYONE },
+  // Dashboard > Church News: the website's news, for anyone signed in.
+  'church-news': { roles: EVERYONE },
   'community-events': { roles: MEMBERS_AND_UP },
   'community-hub': { roles: MEMBERS_AND_UP },
   'messages': { roles: MEMBERS_AND_UP },
@@ -616,8 +621,11 @@ export const SECTION_ACCESS = {
   // First-time visitors from "Plan Your First Visit" (components/visitors/
   // VisitRequests, /api/visit-requests) - the office and the Head Usher
   'visit-requests': { roles: [ROLES.ADMIN], positions: ['Head Usher'] },
+  // Dashboard > Attendance (components/attendance/AttendanceDesk): Pastors
+  // take the service's attendance too - by hand, card or QR. Song Leaders mark
+  // their own lineup from My Lineups instead.
+  'attendance-management': { roles: [ROLES.PASTOR, ROLES.ADMIN] },
   // People & Roles - Admin only
-  'attendance-management': { roles: [ROLES.ADMIN] },
   'user-management': { roles: [ROLES.ADMIN] },
   'ministry-management': { roles: [ROLES.ADMIN] },
   // Resources. The Bible Reader is for everyone, Guests too (Table 29, B3:

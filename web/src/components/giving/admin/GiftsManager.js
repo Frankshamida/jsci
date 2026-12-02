@@ -16,6 +16,7 @@ import {
 } from '@/lib/giving';
 import { Field, Modal, Notice, Switch } from '@/components/social/kit';
 import { DeskHead, Drawer, DriveThumb, Pager, Pill, Strip, Tabs, pageOf } from '@/components/giving/desk';
+import { visitorView } from '@/lib/insidePaths';
 
 const API = '/api/giving/manage/gifts';
 const FORM_ID = 'gvg';
@@ -310,7 +311,7 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
   return (
     <div className="gd gd-page">
       <DeskHead title="Gifts" sub="Confirm each gift once you find it in the church's account.">
-        <a className="gd-btn" href="/donation" target="_blank" rel="noopener noreferrer">View the giving page</a>
+        <a className="gd-btn" href={visitorView('/donation')} target="_blank" rel="noopener noreferrer">View the giving page</a>
         <button type="button" className="gd-btn is-primary" onClick={() => openForm()} disabled={!!setupNote || loading}>Record a gift</button>
       </DeskHead>
 

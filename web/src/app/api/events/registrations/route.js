@@ -23,6 +23,8 @@ import {
 } from '@/lib/eventPricing';
 import { extraNetFee, waiveAdded } from '@/lib/exemption';
 import { formatPersonName } from '@/lib/eventFormat';
+import { newPassToken } from '@/lib/eventPass';
+import { emailPasses } from '@/lib/eventPassServer';
 
 // An exempted registration's exemption (lib/exemption.js), read on its own so
 // a database that has not run registration_exemption.sql still adds extras.
@@ -137,6 +139,9 @@ const OPTIONAL_COLUMNS = [
   'church_name', 'church_pastor', 'base_amount', 'addons', 'price_tier',
   'guardian_registration_id', 'guardian_name',
   'registered_by_user_id',
+  // Event Pass (supabase/migrations/event_pass.sql). Until it is run, a
+  // registration saves without one.
+  'pass_token',
   'deleted_at', 'deleted_by', 'deleted_by_name', 'deleted_reason',
   // paid_pending_turnover.sql - who is holding the money. Without them the row
   // is still saved as paid - pending turnover, just without the holder's name.
@@ -1266,6 +1271,7 @@ export async function POST(request) {
           addons: a.addons,
           group_ref: groupRef,
           group_size: priced.length,
+          pass_token: newPassToken(),
         }))
       : [{
           ...shared,
@@ -1279,6 +1285,7 @@ export async function POST(request) {
           guardian_name: guardian ? guardian.attendee_name : null,
           amount,
           addons: chosenAddons,
+          pass_token: newPassToken(),
         }];
 
     // ---- Accommodation is not sold past the beds there are ----
@@ -1504,6 +1511,12 @@ export async function POST(request) {
 
     // A new registration must show on the admin bell immediately.
     cacheInvalidate(PENDING_ALERTS_KEY);
+    // The Event Pass goes to the email on the booking - one email, a pass for
+    // each person (lib/eventPassServer). Never holds the registration up: it
+    // gives up after a few seconds, and a failure is only reported.
+    const passMail = inserted.length > 0 && attendeeEmail
+      ? await emailPasses(inserted, PAID_STATUSES.includes(status) && inserted.some((r) => Number(r.amount) > 0) ? 'verified' : 'received')
+      : null;
     if (isBulk) {
       if (inserted.length > 0) {
         await logAudit(null, 'event_register', inserted[0].id, `${priced.length} attendees registered for "${event.title}" by ${attendeeName || 'a guest'} (${status})`);
@@ -1511,6 +1524,7 @@ export async function POST(request) {
       return NextResponse.json({
         success: true,
         data: inserted,
+        passEmail: passMail ? { sent: !!passMail.sent, to: passMail.to || null } : null,
         warning: columnWarning,
         count: inserted.length,
         message: inserted.length === 0
@@ -1557,6 +1571,7 @@ export async function POST(request) {
     await logAudit(null, 'event_register', data.id, `${attendeeName} registered for "${event.title}" (${status})`);
     return NextResponse.json({
       success: true, data, warning: columnWarning, bedWait,
+      passEmail: passMail ? { sent: !!passMail.sent, to: passMail.to || null } : null,
       message: amount > 0 ? 'Registration submitted' : 'You are registered!',
     });
   } catch (error) {
@@ -2666,6 +2681,12 @@ async function putRegistration(request) {
     else if (attended === false) { update.attended = false; update.attended_at = null; update.attended_by = null; }
 
     let warning = '';
+    // Was it already paid? Then verifying it again sends no second email.
+    let wasPaid = true;
+    if (status === 'payment_verified') {
+      const { data: prior } = await supabase.from('event_registrations').select('status').eq('id', id).maybeSingle();
+      wasPaid = !prior || PAID_STATUSES.includes(prior.status);
+    }
     let { data, error } = await supabase.from('event_registrations')
       .update({ ...update, ...turnoverFields }).eq('id', id).select().single();
     if (error && Object.keys(turnoverFields).length > 0 && /turnover|turned_over|column/i.test(error.message || '')) {
@@ -2709,6 +2730,18 @@ async function putRegistration(request) {
             + targets.map((m) => m.attendee_name).join(', '));
         }
       }
+    }
+
+    // Payment verified: the attendee gets their pass again, now marked Paid -
+    // one email for the booking. Capped at a few seconds so the desk never waits.
+    if (status === 'payment_verified' && !wasPaid && data?.attendee_email && data?.pass_token && !data.deleted_at) {
+      let rows = [data];
+      if (data.group_ref) {
+        const { data: mates } = await supabase.from('event_registrations').select('*')
+          .eq('event_id', data.event_id).eq('group_ref', data.group_ref).eq('status', 'payment_verified').is('deleted_at', null);
+        if (mates && mates.length) rows = mates;
+      }
+      await emailPasses(rows, 'verified', 3000);
     }
 
     // Verifying/cancelling changes the pending set — clear the bell's cached feed.

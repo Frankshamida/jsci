@@ -6,7 +6,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { articlePath, newsDate, newsImage } from '@/lib/news';
+import { useNewsPaths } from '@/lib/newsPaths';
+import { newsDate, newsImage } from '@/lib/news';
 
 // variant: 'icons' - a row of round buttons
 //          'rail'  - the same, standing up, beside the story on wide screens
@@ -78,8 +79,9 @@ export function ViewPing({ id }) {
 }
 
 export function StoryCard({ article, size = 'md' }) {
+  const paths = useNewsPaths();
   return (
-    <Link href={articlePath(article.slug)} className={`nw-card nw-card-${size}`}>
+    <Link href={paths.story(article.slug)} className={`nw-card nw-card-${size}`}>
       <span className="nw-card-img">
         {article.featured_image_url
           ? <img src={newsImage(article.featured_image_url, size === 'lg' ? 760 : 440)} alt="" loading="lazy" decoding="async" />
@@ -103,6 +105,7 @@ export function MoreNews({ currentId, suggested = [], latest = [], counts = {}, 
   const [lists, setLists] = useState(() => ({ 'for-you': suggested, latest }));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const paths = useNewsPaths();
 
   const pick = async (key) => {
     setTab(key);
@@ -125,7 +128,7 @@ export function MoreNews({ currentId, suggested = [], latest = [], counts = {}, 
 
   const items = lists[tab] || [];
   const isTopic = tab !== 'for-you' && tab !== 'latest';
-  const seeAll = isTopic ? `/news?category=${encodeURIComponent(tab)}` : '/news';
+  const seeAll = isTopic ? `${paths.list}?category=${encodeURIComponent(tab)}` : paths.list;
   const tabs = [
     { key: 'for-you', label: 'For you', icon: 'fa-wand-magic-sparkles' },
     { key: 'latest', label: 'Latest', icon: 'fa-clock' },
@@ -188,8 +191,8 @@ export function MoreNews({ currentId, suggested = [], latest = [], counts = {}, 
                   : 'This is our newest story. New ones are on the way, so check back soon.'}
               </p>
               <div className="nw-more-empty-actions">
-                <Link href="/news" className="nw-btn">See all news</Link>
-                <Link href="/#news" className="nw-btn-soft">Upcoming events</Link>
+                <Link href={paths.list} className="nw-btn">See all news</Link>
+                <Link href={paths.events} className="nw-btn-soft">Upcoming events</Link>
               </div>
             </div>
           )}

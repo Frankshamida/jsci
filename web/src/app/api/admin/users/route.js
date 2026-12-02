@@ -5,6 +5,24 @@ import { ROLES, ASSIGNABLE_ROLES, getUserRoles } from '@/lib/permissions';
 import { arrangeRoles, canHoldEventPermissions, getAddableRoles, getRoleChangeEffects, getRoleRemovalEffects, roleDetailsFor, roleSetupError } from '@/lib/userRoles';
 import { formatAccountName, formatPersonName } from '@/lib/eventFormat';
 import { accountWithName, fullNameKey, nameTakenForAdmin } from '@/lib/nameClash';
+import { ADMIN_ROLES, STAFF_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
+
+// ---- Who may do what here (checked on the server, not only by the screen) ----
+//   list accounts          Pastor, Admin, Super Admin
+//   add, edit, verify,
+//   switch off, reset      Admin, Super Admin
+//   give or take Pastor,
+//   Admin or Super Admin   Super Admin only (and never on their own account)
+//   delete an account      Super Admin only
+//   a Super Admin's account can only be changed by a Super Admin, and the last
+//   active Super Admin cannot be removed, demoted or switched off.
+const STAFF_ONLY = [ROLES.PASTOR, ROLES.ADMIN, ROLES.SUPER_ADMIN];
+const no = (message, status = 403) => NextResponse.json({ success: false, message }, { status });
+async function activeSuperAdmins() {
+  const { count } = await supabase.from('users').select('id', { count: 'exact', head: true })
+    .eq('role', ROLES.SUPER_ADMIN).neq('is_active', false);
+  return count || 0;
+}
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -65,6 +83,10 @@ export async function GET(request) {
       return NextResponse.json({ success: true, allowed_event_types: allowedEventTypes || [], account });
     }
 
+    // The whole list (names and emails) is for staff only.
+    const gate = await requireRole(actorIdOf(request), STAFF_ROLES);
+    if (gate.error) return denied(gate);
+
     const role = searchParams.get('role');
     const ministry = searchParams.get('ministry');
     const status = searchParams.get('status');
@@ -94,6 +116,13 @@ export async function POST(request) {
     const body = await request.json();
     const { firstname, lastname, email, password, ministry, sub_role } = body;
     const role = body.role || ROLES.GUEST;
+
+    const gate = await requireRole(actorIdOf(request, body), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
+    if (STAFF_ONLY.includes(role) && !getUserRoles(gate.user).includes(ROLES.SUPER_ADMIN)) {
+      return no('Only a Super Admin can add a Pastor, Admin or Super Admin account.');
+    }
+    if (String(password || '').length < 8) return no('The password needs at least 8 characters.', 400);
 
     if (!firstname || !lastname || !email || !password) {
       return NextResponse.json({ success: false, message: 'Required fields missing' }, { status: 400 });
@@ -138,6 +167,34 @@ export async function PUT(request) {
 
     if (!id) return NextResponse.json({ success: false, message: 'User ID required' }, { status: 400 });
 
+    const gate = await requireRole(actorIdOf(request, body), ADMIN_ROLES);
+    if (gate.error) return denied(gate);
+    const actorIsSuper = getUserRoles(gate.user).includes(ROLES.SUPER_ADMIN);
+    const { data: target } = await supabase.from('users').select('id, role, additional_roles, is_active').eq('id', id).maybeSingle();
+    if (!target) return no('User not found', 404);
+    const targetRoles = getUserRoles(target);
+    const isSelf = String(gate.user.id) === String(id);
+    if (targetRoles.includes(ROLES.SUPER_ADMIN) && !actorIsSuper) {
+      return no("Only a Super Admin can change a Super Admin's account.");
+    }
+    const asked = updates.role;
+    const changesRole = ['assign-role', 'add-role', 'remove-role'].includes(action)
+      || (!action && asked && asked !== target.role);
+    if (changesRole) {
+      if (isSelf) return no('You cannot change your own role. Ask another Super Admin.');
+      const touchesStaff = STAFF_ONLY.includes(asked)
+        || ((action === 'assign-role' || !action) && STAFF_ONLY.includes(target.role));
+      if (touchesStaff && !actorIsSuper) return no('Only a Super Admin can give or take the Pastor, Admin and Super Admin roles.');
+    }
+    if (isSelf && action === 'deactivate') return no('You cannot switch off your own account.', 400);
+    const losesSuper = targetRoles.includes(ROLES.SUPER_ADMIN) && (
+      action === 'deactivate'
+      || (action === 'remove-role' && asked === ROLES.SUPER_ADMIN)
+      || ((action === 'assign-role' || (!action && asked)) && asked && asked !== ROLES.SUPER_ADMIN));
+    if (losesSuper && target.is_active !== false && await activeSuperAdmins() <= 1) {
+      return no('This is the last Super Admin. Make someone else a Super Admin first.', 409);
+    }
+
     // Handle specific actions
     if (action === 'deactivate') {
       const { error } = await supabase.from('users').update({ is_active: false, status: 'Deactivated' }).eq('id', id);
@@ -168,7 +225,8 @@ export async function PUT(request) {
     }
 
     if (action === 'reset-password') {
-      const newPassword = updates.newPassword || 'Password123!';
+      const newPassword = String(updates.newPassword || '');
+      if (newPassword.length < 8) return no('The new password needs at least 8 characters.', 400);
       const hashed = await bcrypt.hash(newPassword, 12);
       const { error } = await supabase.from('users').update({ password: hashed }).eq('id', id);
       if (error) throw error;
@@ -315,6 +373,14 @@ export async function DELETE(request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ success: false, message: 'User ID required' }, { status: 400 });
+
+    const gate = await requireRole(actorIdOf(request), [ROLES.SUPER_ADMIN]);
+    if (gate.error) return denied(gate);
+    if (String(gate.user.id) === String(id)) return no('You cannot delete your own account.', 400);
+    const { data: target } = await supabase.from('users').select('role, is_active').eq('id', id).maybeSingle();
+    if (target?.role === ROLES.SUPER_ADMIN && target.is_active !== false && await activeSuperAdmins() <= 1) {
+      return no('This is the last Super Admin. Make someone else a Super Admin first.', 409);
+    }
 
     const { error } = await supabase.from('users').delete().eq('id', id);
     if (error) throw error;

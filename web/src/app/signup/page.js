@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import './signup.css';
 import { useBranding } from '@/components/BrandingProvider';
+import useBrandFit from '@/components/useBrandFit';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
-import { rememberReturn } from '@/lib/viewer';
+import { clearReturn, peekReturn, rememberReturn, saveViewer, takeReturn } from '@/lib/viewer';
+import { markArrival, markWelcome, returnPlan } from '@/lib/returnPlan';
 
 const WELCOME_VERSES = [
   { verse: 'Therefore, if anyone is in Christ, the new creation has come: The old has gone, the new is here!', reference: '2 Corinthians 5:17' },
@@ -21,6 +23,7 @@ const WELCOME_VERSES = [
 export default function SignupPage() {
   const router = useRouter();
   const brand = useBranding();
+  const lockup = useBrandFit(brand.name, brand.navSub);
   const [darkMode, setDarkMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [alert, setAlert] = useState({ message: '', type: '' });
@@ -41,9 +44,13 @@ export default function SignupPage() {
 
   // Sent here from a page that needs an account (?next=/sunday-service): after the
   // account is made and signed in, the login page goes back there.
+  const [returnTo, setReturnTo] = useState(null);
   useEffect(() => {
     rememberReturn(new URLSearchParams(window.location.search).get('next'));
-  }, []);
+    setReturnTo(returnPlan(peekReturn(), null));
+    // The account opens straight onto the dashboard: have it ready.
+    router.prefetch('/dashboard');
+  }, [router]);
 
   // Restore form data from sessionStorage (when returning from T&C page)
   useEffect(() => {
@@ -189,6 +196,21 @@ export default function SignupPage() {
       });
       const result = await response.json();
 
+      if (result.success && result.user) {
+        // Signed in already: straight to where they were going, inside the
+        // dashboard, where the welcome window greets them (lib/returnPlan).
+        sessionStorage.removeItem('signupFormData');
+        if (localStorage.getItem('pendingEventRegistration')) {
+          sessionStorage.setItem('justSignedUp', '1');
+        }
+        saveViewer(result.user);
+        const back = takeReturn(null);
+        const plan = back ? returnPlan(back, result.user) : null;
+        if (plan) markArrival(plan);
+        markWelcome(plan);
+        router.replace(plan?.href || '/dashboard');
+        return;
+      }
       if (result.success) {
         sessionStorage.removeItem('signupFormData');
         if (localStorage.getItem('pendingEventRegistration')) {
@@ -290,9 +312,9 @@ export default function SignupPage() {
           <div className="signup-panel-left">
             <div className="signup-panel-brand">
               <img src="/assets/LOGO.png" alt={`${brand.full} logo`} />
-              <div className={`signup-panel-brand-text ${brand.isPlatform ? 'is-platform' : ''}`}>
+              <div className={`signup-panel-brand-text ${brand.isPlatform ? 'is-platform' : ''}`} ref={lockup.nameRef}>
                 {brand.name}
-                <span>{brand.navSub}</span>
+                <span ref={lockup.subRef}>{brand.navSub}</span>
               </div>
             </div>
 
@@ -311,6 +333,22 @@ export default function SignupPage() {
           {/* ---- RIGHT PANEL (Form) ---- */}
           <div className="signup-panel-right">
             <h1>Create Account</h1>
+
+            {returnTo && (
+              <div className="login-return">
+                <span className="login-return-icon"><i className="fas fa-ticket" aria-hidden="true"></i></span>
+                <div className="login-return-text"><small>Your account opens on</small><b>{returnTo.chip}</b></div>
+                <button
+                  type="button"
+                  className="login-return-x"
+                  onClick={() => { clearReturn(); setReturnTo(null); }}
+                  aria-label="Open my dashboard instead"
+                  title="Open my dashboard instead"
+                >
+                  <i className="fas fa-xmark" aria-hidden="true"></i>
+                </button>
+              </div>
+            )}
 
             {alert.message && (
               <div className={`signup-alert signup-alert-${alert.type}`}>{alert.message}</div>

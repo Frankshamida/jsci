@@ -4,8 +4,11 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import './login.css';
 import { useBranding } from '@/components/BrandingProvider';
+import useBrandFit from '@/components/useBrandFit';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
-import { homeFor, peekReturn, readViewer, rememberReturn, takeReturn } from '@/lib/viewer';
+import TooManyTries from '@/components/errors/TooManyTries';
+import { clearReturn, homeFor, peekReturn, readViewer, rememberReturn, takeReturn } from '@/lib/viewer';
+import { markArrival, returnPlan } from '@/lib/returnPlan';
 
 const LOGIN_VERSES = [
   { verse: 'The Lord bless you and keep you; the Lord make his face shine on you and be gracious to you.', reference: 'Numbers 6:24-25' },
@@ -29,6 +32,7 @@ export default function LoginPage() {
 function LoginContent() {
   const router = useRouter();
   const brand = useBranding();
+  const lockup = useBrandFit(brand.name, brand.navSub);
   const [darkMode, setDarkMode] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,11 +41,14 @@ function LoginContent() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [alert, setAlert] = useState({ message: '', type: '' });
+  // Too many tries (the API answered 429): { until, total } of the wait.
+  const [lock, setLock] = useState(null);
   const [showLoginSplash, setShowLoginSplash] = useState(false);
   const [splashVerse, setSplashVerse] = useState(LOGIN_VERSES[0]);
   const [splashName, setSplashName] = useState('');
   // Going back to the page that asked for a sign-in (see viewer.js).
-  const [returning, setReturning] = useState(false);
+  // Where the sign-in will take them (lib/returnPlan), shown above the form.
+  const [returnTo, setReturnTo] = useState(null);
 
   const searchParams = useSearchParams();
 
@@ -65,7 +72,7 @@ function LoginContent() {
     // ?next=/live): go back there after signing in, not to the dashboard.
     const next = searchParams.get('next');
     if (next) rememberReturn(next);
-    setReturning(!!peekReturn());
+    setReturnTo(returnPlan(peekReturn(), null));
 
     // Redirect if already logged in
     const userData = JSON.parse(sessionStorage.getItem('userData') || localStorage.getItem('userData') || '{}');
@@ -74,14 +81,13 @@ function LoginContent() {
       router.replace(takeReturn(homeFor(userData)));
       return;
     }
-    // Load saved credentials (Remember me) — survives logout so the fields
-    // are pre-filled with the last account. Wrapped for private-browsing safety.
+    // Remember me fills in the EMAIL only. The password is never kept in the
+    // browser - one saved by an older version is removed here.
     try {
+      localStorage.removeItem('savedPassword');
       if (localStorage.getItem('rememberMe') === 'true') {
         const savedEmail = localStorage.getItem('savedEmail') || '';
-        const savedPassword = localStorage.getItem('savedPassword') || '';
         if (savedEmail) setEmail(savedEmail);
-        if (savedPassword) setPassword(savedPassword);
         setRememberMe(true);
       }
     } catch { /* storage unavailable — skip pre-fill */ }
@@ -145,7 +151,12 @@ function LoginContent() {
     if (leavingRef.current) return;
     leavingRef.current = true;
     if (splashTimer.current) clearTimeout(splashTimer.current);
-    router.push(takeReturn(homeFor(readViewer())));
+    // Back to what they were opening - inside the dashboard, with the sidebar.
+    const user = readViewer();
+    const back = takeReturn(null);
+    const plan = back ? returnPlan(back, user) : null;
+    if (plan) markArrival(plan);
+    router.push(plan?.href || back || homeFor(user));
   }, [router]);
 
   // A timer that outlives the page would push a route onto a component that is
@@ -158,7 +169,6 @@ function LoginContent() {
       if (rememberMe) {
         localStorage.setItem('rememberMe', 'true');
         localStorage.setItem('savedEmail', email.trim());
-        localStorage.setItem('savedPassword', password);
       } else {
         localStorage.removeItem('rememberMe');
         localStorage.removeItem('savedEmail');
@@ -175,7 +185,15 @@ function LoginContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
+
+      if (response.status === 429) {
+        // The wait the server asked for, shown as a countdown (TooManyTries).
+        const wait = Math.max(5, Number(result.retryAfter) || Number(response.headers.get('Retry-After')) || 60);
+        setLock({ until: Date.now() + wait * 1000, total: wait });
+        setLoading(false);
+        return;
+      }
 
       if (result.success) {
         sessionStorage.setItem('userData', JSON.stringify(result.data));
@@ -242,7 +260,7 @@ function LoginContent() {
             <div className="login-splash-loader">
               <div className="login-splash-loader-bar" />
             </div>
-            <p className="login-splash-redirect">{returning ? 'Taking you back...' : 'Entering your dashboard...'}</p>
+            <p className="login-splash-redirect">{returnTo ? `Taking you to ${returnTo.phrase}…` : 'Entering your dashboard...'}</p>
           </div>
         </div>
       )}
@@ -261,9 +279,9 @@ function LoginContent() {
           <div className="login-panel-left">
             <div className="login-panel-brand">
               <img src="/assets/LOGO.png" alt={`${brand.full} logo`} />
-              <div className={`login-panel-brand-text ${brand.isPlatform ? 'is-platform' : ''}`}>
+              <div className={`login-panel-brand-text ${brand.isPlatform ? 'is-platform' : ''}`} ref={lockup.nameRef}>
                 {brand.name}
-                <span>{brand.navSub}</span>
+                <span ref={lockup.subRef}>{brand.navSub}</span>
               </div>
             </div>
 
@@ -281,82 +299,104 @@ function LoginContent() {
 
           {/* Right Panel - Login Form */}
           <div className="login-panel-right">
-            <h1>Login</h1>
+            {lock ? (
+              <TooManyTries until={lock.until} total={lock.total} onDone={() => setLock(null)} />
+            ) : (
+              <>
+                <h1>Login</h1>
 
-            {alert.message && (
-              <div className={`login-alert login-alert-${alert.type}`}>{alert.message}</div>
-            )}
-
-            <form onSubmit={handleSubmit}>
-              <div className="login-field">
-                <label className="login-field-label">Email Address</label>
-                <div className="login-field-input-wrap">
-                  <input
-                    type="email"
-                    className="login-field-input"
-                    placeholder="name@example.com"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="login-field">
-                <label className="login-field-label">Password</label>
-                <div className="login-field-input-wrap">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    className="login-field-input"
-                    placeholder="••••••••"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                  <button type="button" className="login-field-toggle" onClick={() => setShowPassword(!showPassword)}>
-                    <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                  </button>
-                </div>
-              </div>
-
-              <div className="login-options-row">
-                <label className="login-remember">
-                  <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} />
-                  <span>Remember me</span>
-                </label>
-                <a href="/forgot-password" className="login-forgot">Forgot Password?</a>
-              </div>
-
-              <button type="submit" className="btn-login" disabled={loading}>
-                {loading ? <div className="spinner" style={{ display: 'block' }}></div> : 'Sign In'}
-              </button>
-            </form>
-
-            <div className="login-divider">
-              <span>or</span>
-            </div>
-
-            <GoogleSignInButton mode="login" dark={darkMode} onProblem={(message) => showAlert(message, 'danger')}>
-              <button className="btn-google" onClick={handleGoogleLogin} disabled={googleLoading}>
-                {googleLoading ? (
-                  <div className="spinner" style={{ display: 'block' }}></div>
-                ) : (
-                  <>
-                    <svg className="google-icon" viewBox="0 0 24 24" width="22" height="22">
-                      <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>
-                      <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-                      <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
-                      <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
-                    </svg>
-                    <span>Continue with Google</span>
-                  </>
+                {returnTo && (
+                  <div className="login-return">
+                    <span className="login-return-icon"><i className="fas fa-ticket" aria-hidden="true"></i></span>
+                    <div className="login-return-text"><small>After you sign in</small><b>{returnTo.chip}</b></div>
+                    <button
+                      type="button"
+                      className="login-return-x"
+                      onClick={() => { clearReturn(); setReturnTo(null); }}
+                      aria-label="Go to my dashboard instead"
+                      title="Go to my dashboard instead"
+                    >
+                      <i className="fas fa-xmark" aria-hidden="true"></i>
+                    </button>
+                  </div>
                 )}
-              </button>
-            </GoogleSignInButton>
 
-            <div className="login-footer">
-              <p>Don&apos;t have an account? <a href="/signup">Sign up</a></p>
-            </div>
+                {alert.message && (
+                  <div className={`login-alert login-alert-${alert.type}`}>{alert.message}</div>
+                )}
+
+                <form onSubmit={handleSubmit}>
+                  <div className="login-field">
+                    <label className="login-field-label">Email Address</label>
+                    <div className="login-field-input-wrap">
+                      <input
+                        type="email"
+                        className="login-field-input"
+                        placeholder="name@example.com"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="login-field">
+                    <label className="login-field-label">Password</label>
+                    <div className="login-field-input-wrap">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        className="login-field-input"
+                        placeholder="••••••••"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                      />
+                      <button type="button" className="login-field-toggle" onClick={() => setShowPassword(!showPassword)}>
+                        <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="login-options-row">
+                    <label className="login-remember">
+                      <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} />
+                      <span>Remember me</span>
+                    </label>
+                    <a href="/forgot-password" className="login-forgot">Forgot Password?</a>
+                  </div>
+
+                  <button type="submit" className="btn-login" disabled={loading}>
+                    {loading ? <div className="spinner" style={{ display: 'block' }}></div> : 'Sign In'}
+                  </button>
+                </form>
+
+                <div className="login-divider">
+                  <span>or</span>
+                </div>
+
+                <GoogleSignInButton mode="login" dark={darkMode} onProblem={(message) => showAlert(message, 'danger')}>
+                  <button className="btn-google" onClick={handleGoogleLogin} disabled={googleLoading}>
+                    {googleLoading ? (
+                      <div className="spinner" style={{ display: 'block' }}></div>
+                    ) : (
+                      <>
+                        <svg className="google-icon" viewBox="0 0 24 24" width="22" height="22">
+                          <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>
+                          <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
+                          <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
+                          <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
+                        </svg>
+                        <span>Continue with Google</span>
+                      </>
+                    )}
+                  </button>
+                </GoogleSignInButton>
+
+                <div className="login-footer">
+                  <p>Don&apos;t have an account? <a href="/signup">Sign up</a></p>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>

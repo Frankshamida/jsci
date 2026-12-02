@@ -10,6 +10,7 @@ import { SiteFooter, SiteNavbar } from '@/components/SiteChrome';
 import { FeaturedRow, NewsBrowser } from '@/components/news/NewsBrowser';
 import GivingCard from '@/components/giving/GivingCard';
 import { featuredCampaigns } from '@/lib/givingServer';
+import StayInside from '@/components/StayInside';
 
 // /news - the church's news.
 //
@@ -79,6 +80,8 @@ export default async function NewsPage({ searchParams }) {
 
   return (
     <div className="nw-page">
+      {/* Signed in: the news opens in Dashboard > Church News. */}
+      <StayInside />
       <SiteNavbar current="news" />
       <NewsHero count={allCount} />
 

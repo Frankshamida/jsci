@@ -114,6 +114,7 @@ body.dark-mode .hp-navbar {
      transparent fill would make this line invisible. */
   -webkit-text-fill-color: var(--accent);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 body.dark-mode .hp-navbar-title {
@@ -1003,13 +1004,19 @@ body.dark-mode .hp-footer {
   line-height: 1.2;
 }
 
+/* The small line under the name, gold like every other lockup, spaced to
+   the name's width by useBrandFit (the 3px here is the look before that). */
 .hp-footer-brand h3 span {
   display: block;
   font-size: 0.6rem;
   font-weight: 500;
   letter-spacing: 3px;
-  color: #999;
+  white-space: nowrap;
+  text-transform: uppercase;
+  color: var(--accent);
 }
+.hp-footer-brand.is-platform h3 { font-size: 1.3rem; font-weight: 800; letter-spacing: -0.01em; }
+.hp-footer-brand.is-platform h3 span { font-size: 0.56rem; font-weight: 600; }
 
 .hp-footer-about p {
   font-size: 0.9rem;
@@ -4610,10 +4617,11 @@ body.dark-mode .hp-btn-soft:hover { background: rgba(255, 195, 0, 0.08); }
   letter-spacing: -0.01em;
 }
 
-/* ---- Platform branding: SanctuaryHub on top, the church under it ----
-   The church lockup's sizes are tuned to "JOYFUL SOUND CHURCH /
-   INTERNATIONAL" (see .hp-hero-overlay). The platform name is shorter and
-   the line under it far longer, so it gets its own proportions. */
+/* ---- Platform branding: SanctuaryHub over AI CHURCH PLATFORM ----
+   The same lockup as the navbar, footer, sign-in pages and sidebar: the
+   small line is spaced to the name's exact width by useBrandFit (the
+   letter-spacing here is only the look before it runs). The church is
+   named in the line above, .hp-hero-eyebrow. */
 .hp-hero-eyebrow {
   margin: 0 0 12px;
   font-family: var(--font-body);
@@ -4630,13 +4638,14 @@ body.dark-mode .hp-btn-soft:hover { background: rgba(255, 195, 0, 0.08); }
   letter-spacing: -0.01em;
   text-transform: none;
 }
+/* Sized against the name (0.36 of it), as in the navbar, so the spacing
+   that stretches it to the name's width stays about a third of a letter. */
 .hp-hero-overlay.is-platform .hp-hero-sub {
-  max-width: 92vw;
-  font-size: clamp(0.62rem, 2.4vw, 1.1rem);
+  font-size: calc(var(--brand-unit) * 0.45);
   font-weight: 600;
-  letter-spacing: 0.24em;
-  margin-right: -0.24em;
-  text-wrap: balance;
+  letter-spacing: 0.36em;
+  margin-right: -0.36em;
+  white-space: nowrap;
 }
 .hp-navbar.is-platform .hp-navbar-title {
   font-size: calc(var(--brand-unit) * 1.3);
@@ -4645,8 +4654,8 @@ body.dark-mode .hp-btn-soft:hover { background: rgba(255, 195, 0, 0.08); }
   letter-spacing: -0.01em;
 }
 .hp-navbar.is-platform .hp-navbar-title span {
-  letter-spacing: 0.38em;
-  margin-right: -0.38em;
+  letter-spacing: 0.36em;
+  margin-right: -0.36em;
 }
 
 /* ---- Hero: room for "This Week" overlapping its bottom edge ---- */
@@ -4668,50 +4677,206 @@ body.dark-mode .hp-btn-soft:hover { background: rgba(255, 195, 0, 0.08); }
   transform: translateY(-50%);
 }
 
-/* ---- Ask Joy, in the hero ----
-   No backdrop-filter: this sits over the hero video, and a blur behind it
-   would be recomputed on every frame the clip paints. */
+/* ---- Ask Joy, in the hero (components/home/HeroAskJoy.jsx) ----
+   An AI search bar: a gold light circles the rim, Joy's orb spins, and the
+   placeholder types out questions. Everything that moves is a transform or
+   opacity on its own layer, so nothing repaints the hero video behind it; no
+   backdrop-filter for the same reason. Light mode is a white field, dark mode
+   a night one; the gold stays the same in both. */
 .hp-hero-ask {
+  position: relative;
+  width: min(760px, 100%);
+  margin-top: 28px;
+  animation: fadeInDown 1s ease 1s both;
+}
+.hp-joy-glow {
+  position: absolute;
+  inset: -20px -12px;
+  border-radius: 999px;
+  background: radial-gradient(closest-side, rgba(255, 195, 0, 0.38), transparent);
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+  animation: hpJoyBreathe 4s ease-in-out infinite;
+}
+.hp-hero-ask:focus-within .hp-joy-glow { opacity: 1; }
+.hp-joy {
+  position: relative;
+  display: block;
+  padding: 2px;
+  border-radius: 999px;
+  background: #eadcb4;
+  overflow: hidden;
+  clip-path: inset(0 round 999px);
+  isolation: isolate;
+  transition: background 0.3s ease;
+}
+.hp-joy:focus-within { background: #e2c25e; }
+/* The light: a conic gradient far wider than the bar, turning behind the
+   field so only a 2px rim of it shows. ::after is the faster one for
+   "thinking", faded in so the slow one never jumps. */
+.hp-joy::before,
+.hp-joy::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(160%, 520px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  z-index: -1;
+  pointer-events: none;
+  animation: hpJoySpin 4.5s linear infinite;
+}
+.hp-joy::before {
+  background: conic-gradient(transparent 0deg 190deg, var(--secondary) 250deg, var(--accent) 315deg, #fff3c4 342deg, transparent 360deg);
+}
+.hp-joy::after {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  animation-duration: 1.1s;
+  background: conic-gradient(transparent 0deg 20deg, var(--accent) 80deg, transparent 120deg 200deg, var(--light-yellow) 260deg, transparent 300deg);
+}
+.hp-joy[data-state="thinking"]::after { opacity: 1; }
+.hp-joy-in {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: min(540px, 100%);
-  margin-top: 22px;
-  padding: 5px 5px 5px 16px;
-  border-radius: 10px;
-  background: rgba(12, 12, 18, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  animation: fadeInDown 1s ease 1s both;
-  transition: border-color 0.2s ease;
+  gap: 12px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 999px;
+  background: #fff;
+  color: #1a1a2e;
 }
-.hp-hero-ask:focus-within { border-color: var(--accent); }
-.hp-hero-ask input {
+.hp-joy input {
   flex: 1;
   min-width: 0;
-  padding: 10px 2px;
+  padding: 14px 2px;
   border: none;
   outline: none;
   background: transparent;
-  color: #fff;
+  color: inherit;
   font-family: var(--font-body);
-  font-size: 0.93rem;
+  font-size: 1.1rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
 }
-.hp-hero-ask input::placeholder { color: rgba(255, 255, 255, 0.7); }
-.hp-hero-ask button {
+.hp-joy input::placeholder { color: #6b6658; opacity: 1; }
+/* The button: an AI sparkle and "Ask Joy", no arrow. A soft light sweeps
+   across the gold every few seconds and the sparkle turns a quarter as it
+   passes; hover lifts the button and quickens both. Transforms only, so the
+   hero video behind it is never repainted for it. */
+.hp-joy button {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   flex-shrink: 0;
-  padding: 10px 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 132px;
+  height: 54px;
+  padding: 0 30px;
   border: none;
-  border-radius: 7px;
+  border-radius: 999px;
   cursor: pointer;
-  background: var(--accent);
+  background: linear-gradient(180deg, var(--light-yellow), var(--accent));
   color: #1a1a2e;
   font-family: var(--font-body);
-  font-size: 0.88rem;
+  font-size: 1.05rem;
   font-weight: 700;
-  transition: background 0.2s ease;
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -2px 0 rgba(146, 108, 21, 0.25);
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.3, 1.2);
 }
-.hp-hero-ask button:hover { background: var(--light-yellow); }
-.hp-hero-ask button:focus-visible,
+.hp-joy button::after {
+  content: "";
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  width: 38%;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.85) 50%, transparent);
+  transform: translateX(-160%) skewX(-18deg);
+  animation: hpJoySweep 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.hp-joy button:hover { transform: translateY(-1px) scale(1.03); }
+.hp-joy button:hover::after,
+.hp-joy button:hover .hp-joy-spark { animation-duration: 1.4s; }
+.hp-joy button:active { transform: scale(0.97); }
+/* Inside the ring, so the rounded clip cannot cut it off. */
+.hp-joy button:focus-visible { outline: 2px solid #1a1a2e; outline-offset: -5px; }
+.hp-joy-lbl { display: inline-flex; align-items: center; gap: 9px; }
+.hp-joy-spark {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  fill: #1a1a2e;
+  transform-origin: 50% 50%;
+  animation: hpJoySparkle 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.hp-joy-spark-2 { transform-box: fill-box; transform-origin: center; animation: hpJoyTwinkle2 1.8s ease-in-out infinite; }
+.hp-joy-dots { display: none; gap: 4px; }
+.hp-joy-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #1a1a2e;
+  animation: hpJoyHop 1s ease-in-out infinite;
+}
+.hp-joy-dots i:nth-child(2) { animation-delay: 0.15s; }
+.hp-joy-dots i:nth-child(3) { animation-delay: 0.3s; }
+.hp-joy[data-state="thinking"] .hp-joy-lbl { display: none; }
+.hp-joy[data-state="thinking"] .hp-joy-dots { display: inline-flex; }
+
+/* Joy's circle: the church logo, a faint track, a gold light with a fading
+   tail turning round it, and a soft ripple spreading out now and then. */
+.hp-joy-orb { position: relative; flex-shrink: 0; display: block; width: 44px; height: 44px; }
+.hp-joy-orb i { position: absolute; inset: 0; border-radius: 50%; }
+.hp-joy-orb .hp-joy-track { border: 1.5px solid rgba(201, 152, 11, 0.2); }
+.hp-joy-orb .hp-joy-ring {
+  background: conic-gradient(from 0deg, rgba(201, 152, 11, 0) 0deg 160deg, rgba(201, 152, 11, 0.55) 290deg, var(--accent) 345deg, #ffe169 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: hpJoySpin 2.2s linear infinite;
+}
+.hp-joy-orb .hp-joy-pulse { inset: 6px; border: 1.5px solid rgba(255, 195, 0, 0.7); animation: hpJoyRipple 2.8s ease-out infinite; }
+.hp-joy-orb img {
+  position: absolute;
+  inset: 8px;
+  width: calc(100% - 16px);
+  height: calc(100% - 16px);
+  object-fit: contain;
+  animation: hpJoyPulse 3s ease-in-out infinite;
+}
+.hp-joy[data-state="thinking"] .hp-joy-ring { animation-duration: 0.7s; }
+
+body.dark-mode .hp-joy { background: rgba(255, 255, 255, 0.16); }
+body.dark-mode .hp-joy:focus-within { background: rgba(255, 195, 0, 0.5); }
+body.dark-mode .hp-joy-in { background: #15151f; color: #fff; }
+body.dark-mode .hp-joy input::placeholder { color: #b8b3a6; }
+body.dark-mode .hp-joy-glow { background: radial-gradient(closest-side, rgba(255, 195, 0, 0.26), transparent); }
+
+@keyframes hpJoySpin { to { rotate: 360deg; } }
+@keyframes hpJoyBreathe { 50% { scale: 1.03; } }
+@keyframes hpJoyHop { 0%, 60%, 100% { translate: 0 0; opacity: 0.45; } 30% { translate: 0 -4px; opacity: 1; } }
+@keyframes hpJoyPulse { 50% { scale: 0.9; } }
+@keyframes hpJoyRipple { 0% { scale: 0.9; opacity: 0.85; } 70%, 100% { scale: 1.45; opacity: 0; } }
+@keyframes hpJoySweep { 0%, 52% { transform: translateX(-160%) skewX(-18deg); } 80%, 100% { transform: translateX(330%) skewX(-18deg); } }
+@keyframes hpJoySparkle { 0%, 50% { transform: rotate(0deg) scale(1); } 66% { transform: rotate(90deg) scale(1.18); } 80%, 100% { transform: rotate(90deg) scale(1); } }
+@keyframes hpJoyTwinkle2 { 50% { opacity: 0.3; transform: scale(0.55); } }
+@media (prefers-reduced-motion: reduce) {
+  .hp-joy::before,
+  .hp-joy::after,
+  .hp-joy-glow,
+  .hp-joy-orb i,
+  .hp-joy-orb img,
+  .hp-joy button::after,
+  .hp-joy-spark,
+  .hp-joy-spark-2,
+  .hp-joy-dots i { animation: none; }
+}
 .hp-week-link:focus-visible,
 .hp-filter-chip:focus-visible,
 .hp-ministry-card:focus-visible,
@@ -5739,9 +5904,13 @@ body.dark-mode .hp-map-btn.primary { background: var(--accent); border-color: va
   .hp-hero-overlay { padding: 76px 16px 70px; }
   .hp-hero-eyebrow { max-width: 100%; letter-spacing: 0.12em; }
   .hp-hero-dots { bottom: 54px; }
-  .hp-hero-ask { margin-top: 18px; padding-left: 12px; }
-  .hp-hero-ask input { font-size: 0.86rem; }
-  .hp-hero-ask button { padding: 10px 14px; }
+  .hp-hero-ask { margin-top: 18px; }
+  .hp-joy-in { gap: 8px; padding-left: 8px; }
+  .hp-joy-orb { width: 36px; height: 36px; }
+  .hp-joy-orb img { inset: 7px; width: calc(100% - 14px); height: calc(100% - 14px); }
+  .hp-joy input { font-size: 1rem; padding: 12px 2px; }
+  .hp-joy button { min-width: 104px; height: 46px; padding: 0 18px; font-size: 0.95rem; }
+  .hp-joy-spark { width: 17px; height: 17px; }
   .hp-hero-buttons .hp-btn-primary,
   .hp-hero-buttons .hp-btn-outline { padding: 11px 18px; font-size: 0.85rem; }
 
@@ -6547,220 +6716,356 @@ body.dark-mode .hp-ribbons { opacity: 0.7; }
 }
 
 /* ---- COMMUNITY HUB: the invitation (components/community/HubInvite) ----
-   "A peek inside": what members do in the hub on the left, a soft view of it
-   on the right - placeholder lines and gold shapes, never anyone's posts -
-   locked at the bottom. The band runs from Welcome Home's white into Find
-   Your Place's cream (#f8f5ef), so it has no edge of its own. */
+   Laid out like an advertisement: the pitch on the left, and on the right a
+   gold panel of abstract shapes with the hub on a laptop and a phone. The
+   gold runs to the right edge of the screen and the full height of the band.
+   The laptop and phone are one drawing (716 x 770 units) sized in em: the
+   font-size of .hp-hub-devices is the stage's width / 71.6, so 1em is ten
+   units and the whole drawing shrinks as one piece. The drawing is the hub's
+   light theme in both site themes; the gold panel stays gold in both too. */
 .hp-hub {
   position: relative;
   overflow: clip;
-  padding: 96px 40px;
-  background:
-    radial-gradient(55% 70% at 84% 48%, rgba(255, 195, 0, 0.14), transparent 70%),
-    linear-gradient(180deg, #ffffff 0%, #fdf9ef 60%, #f8f5ef 100%);
-}
-body.dark-mode .hp-hub {
-  background:
-    radial-gradient(55% 70% at 84% 48%, rgba(255, 195, 0, 0.08), transparent 70%),
-    linear-gradient(180deg, #1a1a2e 0%, #1b1a28 55%, #1a1a1a 100%);
-}
-.hp-hub-inner {
-  max-width: 1180px;
-  margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 56px;
-  align-items: center;
+  grid-template-columns: minmax(0, min(584px, 46%)) minmax(0, 1fr);
+  padding-left: max(40px, calc((100% - 1240px) / 2));
+  background: #ffffff;
+  color: #1a1a2e;
 }
-.hp-hub-eye {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 0.74rem;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--primary);
-}
-.hp-hub-eye::before { content: ''; width: 28px; height: 2px; background: var(--primary); }
-.hp-hub-lock {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(255, 195, 0, 0.16);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.hp-hub-lock i { font-size: 0.66rem; }
+body.dark-mode .hp-hub { background: #1a1a2e; color: #f3f3f7; }
+.hp-hub-copy { align-self: center; padding: 104px 56px 104px 0; }
+.hp-hub-eye { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 1rem; font-weight: 700; color: var(--primary); }
+.hp-hub-lock { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: #fff3c4; color: #6e510f; font-size: 0.8rem; font-weight: 600; }
+.hp-hub-lock i { font-size: 0.7rem; }
 .hp-hub h2 {
-  margin: 14px 0 12px;
+  margin: 22px 0 0;
   font-family: var(--font-body);
-  font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+  font-size: clamp(2.4rem, 4.4vw, 4rem);
   font-weight: 800;
-  line-height: 1.1;
-  letter-spacing: -0.015em;
-  color: #1f1f2b;
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+  color: inherit;
 }
-.hp-hub h2 em { font-style: normal; color: var(--primary); }
-.hp-hub-sub { margin: 0; max-width: 52ch; font-size: 1.02rem; line-height: 1.65; color: #6b6b76; }
-.hp-hub-feats { list-style: none; margin: 26px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
-.hp-hub-feats li { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; align-items: start; }
-.hp-hub-ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: #fbf3dc; color: var(--primary); font-size: 1rem; }
-.hp-hub-feats strong { display: block; font-size: 0.98rem; font-weight: 700; color: #1f1f2b; }
-.hp-hub-feats li > span:last-child > span { display: block; margin-top: 2px; font-size: 0.86rem; line-height: 1.45; color: #6b6b76; }
-.hp-hub-ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 30px; }
+.hp-hub-sub { margin: 22px 0 0; max-width: 500px; font-size: 1.15rem; line-height: 1.55; color: #55525f; }
+.hp-hub-feats { list-style: none; margin: 30px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 32px; }
+.hp-hub-feats li { padding-top: 14px; border-top: 1px solid #e9e2d0; }
+.hp-hub-feats strong { display: block; font-size: 1.05rem; font-weight: 700; }
+.hp-hub-feats span { display: block; margin-top: 2px; font-size: 0.94rem; line-height: 1.5; color: #55525f; }
+/* Both buttons the same width: two equal columns. */
+.hp-hub-ctas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 540px; margin-top: 32px; }
 .hp-hub-btn {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
-  padding: 13px 26px;
+  min-height: 56px;
+  padding: 0 18px;
+  box-sizing: border-box;
   border: 1.5px solid transparent;
   border-radius: 999px;
   font-family: var(--font-body);
-  font-size: 0.95rem;
+  font-size: 1.02rem;
   font-weight: 700;
+  text-align: center;
   text-decoration: none;
   background: var(--accent);
   color: #1a1a2e;
-  box-shadow: 0 8px 20px rgba(201, 152, 11, 0.28);
+  box-shadow: 0 10px 24px -12px rgba(146, 108, 21, 0.8);
   transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 .hp-hub-btn:hover { transform: translateY(-2px); background: var(--light-yellow); color: #1a1a2e; }
-.hp-hub-btn.is-ghost { background: transparent; box-shadow: none; border-color: rgba(26, 26, 46, 0.18); color: #1f1f2b; }
+.hp-hub-btn.is-ghost { background: transparent; box-shadow: none; border-color: #d9d2c0; color: #1a1a2e; font-weight: 600; }
 .hp-hub-btn.is-ghost:hover { background: transparent; border-color: var(--primary); color: var(--primary); }
 .hp-hub-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-.hp-hub-note { flex-basis: 100%; font-size: 0.84rem; line-height: 1.5; color: #6b6b76; }
-.hp-hub-note b { font-weight: 600; color: #1f1f2b; }
+.hp-hub-note { grid-column: 1 / -1; margin-top: 2px; font-size: 0.88rem; line-height: 1.5; color: #6a6676; }
+.hp-hub-note b { font-weight: 600; color: #1a1a2e; }
 
-/* The view of the hub. */
-.hp-hub-window {
-  position: relative;
-  overflow: hidden;
-  border-radius: 26px;
-  padding: 16px;
-  background: linear-gradient(160deg, #fff3c8 0%, #ffffff 42%);
-  border: 1px solid rgba(26, 26, 46, 0.08);
-  box-shadow: 0 30px 70px rgba(60, 44, 6, 0.16);
-}
-.hp-hub-bar { display: flex; align-items: center; gap: 8px; padding: 2px 4px 12px; font-size: 0.82rem; font-weight: 700; color: #1f1f2b; }
-.hp-hub-bar i { width: 9px; height: 9px; border-radius: 50%; background: rgba(26, 26, 46, 0.12); }
-.hp-hub-bar b { margin-left: 6px; }
-.hp-hub-card { margin-top: 10px; padding: 12px 14px; border-radius: 16px; background: #fff; border: 1px solid rgba(26, 26, 46, 0.08); }
-.hp-hub-compose { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: #6b6b76; }
-.hp-hub-ph { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hp-hub-tools { display: flex; gap: 6px; flex: none; }
-.hp-hub-tools b, .hp-hub-pin { font-size: 0.7rem; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: #fbf3dc; color: var(--primary); }
-.hp-hub-av { display: block; flex: none; width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #e9d8a6, #c9980b); }
-.hp-hub-av.b { background: linear-gradient(135deg, #cfd8e8, #7d8fb3); }
-.hp-hub-av.c { background: linear-gradient(135deg, #f2c6c2, #c97b6e); }
-.hp-hub-av.is-church { display: grid; place-items: center; overflow: hidden; background: #1f1f2b; }
-.hp-hub-av.is-church img { width: 24px; height: 24px; object-fit: contain; }
-.hp-hub-head { display: flex; align-items: center; gap: 10px; }
-.hp-hub-who { min-width: 0; }
-.hp-hub-who strong { display: block; font-size: 0.86rem; color: #1f1f2b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hp-hub-who small { display: block; font-size: 0.74rem; color: #6b6b76; }
-.hp-hub-pin { margin-left: auto; flex: none; }
-.hp-hub-gl { display: block; height: 9px; margin-top: 9px; border-radius: 6px; background: rgba(26, 26, 46, 0.08); }
-.hp-hub-gl.w1 { width: 92%; }
-.hp-hub-gl.w2 { width: 74%; }
-.hp-hub-gl.w3 { width: 56%; }
-.hp-hub-head .hp-hub-gl { width: 120px; margin-top: 0; }
-.hp-hub-coll { display: grid; grid-template-columns: 1.4fr 1fr; grid-template-rows: 58px 58px; gap: 5px; margin-top: 11px; }
-.hp-hub-coll i { border-radius: 10px; background: linear-gradient(135deg, #f3d27a, #b98612); }
-.hp-hub-coll i:first-child { grid-row: span 2; background: linear-gradient(135deg, #f6e2a8, #c9980b 70%, #7a5608); }
-.hp-hub-coll i:last-child { background: linear-gradient(135deg, #e8c56a, #8a6410); }
-.hp-hub-react { display: flex; align-items: center; gap: 10px; margin-top: 11px; padding-top: 9px; border-top: 1px solid rgba(26, 26, 46, 0.08); font-size: 0.8rem; color: #6b6b76; }
-/* The three reactions: the hub's own 3D icons, animating in turn. */
-.hp-hub-rx { display: inline-flex; }
-.hp-hub-rx-i {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-left: -8px;
-  border-radius: 50%;
-  background: #fff;
-  border: 1px solid rgba(26, 26, 46, 0.08);
-  box-shadow: 0 2px 6px rgba(60, 44, 6, 0.08);
-}
-.hp-hub-rx-i:first-child { margin-left: 0; }
-.hp-hub-rx .rx-ico { display: block; width: 24px; height: 24px; pointer-events: none; user-select: none; }
-.hp-hub-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-.hp-hub-bday { display: flex; flex-direction: column; gap: 8px; border: 0; background: linear-gradient(140deg, #fff3cf, #ffe39a); color: #3a2a05; }
-.hp-hub-bday strong { font-size: 0.84rem; }
-.hp-hub-bday strong i { margin-right: 4px; }
-.hp-hub-bday small { font-size: 0.74rem; }
-.hp-hub-avs { display: flex; }
-.hp-hub-avs .hp-hub-av { width: 26px; height: 26px; margin-left: -7px; border: 2px solid #fff3cf; }
-.hp-hub-avs .hp-hub-av:first-child { margin-left: 0; }
-.hp-hub-verse small { font-size: 0.64rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--primary); }
-.hp-hub-verse q { display: block; margin-top: 5px; font-size: 0.78rem; line-height: 1.45; color: #1f1f2b; }
-.hp-hub-verse cite { display: block; margin-top: 4px; font-size: 0.72rem; font-style: normal; color: #6b6b76; }
-.hp-hub-lockbar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 30%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 18px;
-  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.94) 55%);
-  pointer-events: none;
-}
-.hp-hub-lockbar span { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; font-size: 0.84rem; font-weight: 700; background: #1f1f2b; color: var(--accent); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2); }
-
-body.dark-mode .hp-hub h2,
-body.dark-mode .hp-hub-feats strong,
-body.dark-mode .hp-hub-note b,
-body.dark-mode .hp-hub-bar,
-body.dark-mode .hp-hub-who strong,
-body.dark-mode .hp-hub-verse q { color: #f3f3f7; }
+body.dark-mode .hp-hub-eye { color: var(--accent); }
+body.dark-mode .hp-hub-lock { background: #2b2616; color: var(--accent); }
 body.dark-mode .hp-hub-sub,
-body.dark-mode .hp-hub-feats li > span:last-child > span,
-body.dark-mode .hp-hub-note,
-body.dark-mode .hp-hub-compose,
-body.dark-mode .hp-hub-who small,
-body.dark-mode .hp-hub-react,
-body.dark-mode .hp-hub-verse cite { color: #a9a9b8; }
-body.dark-mode .hp-hub-eye,
-body.dark-mode .hp-hub h2 em,
-body.dark-mode .hp-hub-verse small { color: var(--accent); }
-body.dark-mode .hp-hub-eye::before { background: var(--accent); }
-body.dark-mode .hp-hub-lock { background: rgba(255, 195, 0, 0.14); }
-body.dark-mode .hp-hub-ic,
-body.dark-mode .hp-hub-tools b,
-body.dark-mode .hp-hub-pin { background: #2b2616; color: var(--accent); }
-body.dark-mode .hp-hub-btn.is-ghost { border-color: rgba(255, 255, 255, 0.22); color: #f3f3f7; }
+body.dark-mode .hp-hub-feats span,
+body.dark-mode .hp-hub-note { color: #b4b1c0; }
+body.dark-mode .hp-hub-note b { color: #f3f3f7; }
+body.dark-mode .hp-hub-feats li { border-top-color: rgba(255, 255, 255, 0.12); }
+body.dark-mode .hp-hub-btn.is-ghost { border-color: rgba(255, 255, 255, 0.25); color: #f3f3f7; }
 body.dark-mode .hp-hub-btn.is-ghost:hover { border-color: var(--accent); color: var(--accent); }
-body.dark-mode .hp-hub-window { background: linear-gradient(160deg, #3a3014 0%, #1f1e2c 42%); border-color: rgba(255, 255, 255, 0.08); box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45); }
-body.dark-mode .hp-hub-bar i { background: rgba(255, 255, 255, 0.14); }
-body.dark-mode .hp-hub-card { background: #1f1e2c; border-color: rgba(255, 255, 255, 0.08); }
-body.dark-mode .hp-hub-gl { background: rgba(255, 255, 255, 0.1); }
-body.dark-mode .hp-hub-react { border-top-color: rgba(255, 255, 255, 0.08); }
-body.dark-mode .hp-hub-rx-i { background: #1f1e2c; border-color: rgba(255, 255, 255, 0.1); }
-body.dark-mode .hp-hub-bday { background: linear-gradient(140deg, #3a3014, #2a2310); color: #ffe7a6; }
-body.dark-mode .hp-hub-avs .hp-hub-av { border-color: #3a3014; }
-body.dark-mode .hp-hub-lockbar { background: linear-gradient(to bottom, rgba(31, 30, 44, 0), rgba(31, 30, 44, 0.94) 55%); }
-body.dark-mode .hp-hub-lockbar span { background: var(--accent); color: #1a1a2e; }
 
-@media (max-width: 960px) {
-  .hp-hub-inner { grid-template-columns: minmax(0, 1fr); gap: 40px; }
-  .hp-hub-window { width: 100%; max-width: 560px; margin: 0 auto; }
+/* The gold side. --hub-pr keeps the drawing inside the page's 1240px. */
+.hp-hub-art {
+  --hub-pr: max(32px, calc((100vw - 1240px) / 2 + 32px));
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 72px var(--hub-pr) 72px 0;
+}
+.hp-hub-gold { position: absolute; top: 0; bottom: 0; right: 0; left: calc((100% - var(--hub-pr)) * 0.195); overflow: hidden; background: var(--accent); }
+.hp-hub-goldart { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hp-hub-spark { transform-box: fill-box; transform-origin: center; animation: hpHubTwinkle 3.2s ease-in-out infinite; }
+.hp-hub-spark.s2 { animation-delay: 1.1s; }
+.hp-hub-spark.s3 { animation-delay: 2.2s; }
+@keyframes hpHubTwinkle { 50% { transform: scale(0.55) rotate(45deg); opacity: 0.6; } }
+.hp-hub-stage { position: relative; width: 100%; aspect-ratio: 716 / 770; container-type: inline-size; }
+.hp-hub-devices { position: absolute; inset: 0; font-size: 10px; font-size: calc(100cqw / 71.6); line-height: 1.3; color: #1a1a2e; }
+.hp-hub-cap { position: absolute; left: 24%; top: 64.2%; width: 35%; font-size: 10px; font-size: calc(100cqw / 71.6); color: #1a1a2e; }
+.hp-hub-cap strong { display: block; font-size: 2.6em; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; }
+.hp-hub-cap span { display: block; margin-top: 0.67em; font-size: 1.5em; line-height: 1.5; color: #3a3320; }
+@container (max-width: 460px) { .hp-hub-cap { display: none; } }
+
+/* The laptop. */
+.hp-lap { position: absolute; left: 0; top: 0; width: 70em; height: 43em; }
+.hp-lap-lid { position: absolute; left: 4em; top: 0; width: 62em; height: 40em; box-sizing: border-box; padding: 1.2em 1.2em 1.4em; border-radius: 1.8em 1.8em 0.6em 0.6em; background: #1a1a2e; box-shadow: inset 0 0 0 0.15em #2e2e46; }
+.hp-lap-screen { width: 100%; height: 100%; overflow: hidden; border-radius: 0.6em; background: #f6f4ee; display: flex; flex-direction: column; }
+.hp-lap-top { flex: none; height: 3.4em; box-sizing: border-box; display: flex; align-items: center; gap: 1.6em; padding: 0 1.4em; background: #fff; border-bottom: 0.1em solid #ece6d8; }
+.hp-lap-top b { font-size: 1.25em; font-weight: 800; }
+.hp-lap-top span { font-size: 1.05em; color: #6a6676; }
+.hp-lap-top span.on { font-weight: 700; color: #926c15; }
+.hp-lap-top .hp-hub-chip { margin-left: auto; }
+.hp-hub-chip { flex: none; padding: 0.3em 0.8em; border-radius: 999px; background: #fff3c4; color: #6e510f; font-size: 0.92em; font-style: normal; font-weight: 700; }
+.hp-lap-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1em; padding: 1em; }
+.hp-lap-col { min-width: 0; display: flex; flex-direction: column; gap: 0.8em; }
+.hp-lap-card { padding: 1em; border-radius: 1.1em; background: #fff; }
+.hp-lap-compose { display: flex; align-items: center; gap: 0.6em; padding: 0.7em 0.8em; }
+.hp-lap-av { flex: none; width: 2em; height: 2em; border-radius: 50%; background: var(--accent); }
+.hp-lap-ph { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1.05em; color: #6a6676; }
+.hp-lap-post { display: flex; flex-direction: column; gap: 0.7em; }
+.hp-lap-head { display: flex; align-items: center; gap: 0.8em; }
+.hp-lap-church { flex: none; width: 2.6em; height: 2.6em; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: #1a1a2e; }
+.hp-lap-church img { width: 1.9em; height: 1.9em; object-fit: contain; }
+.hp-lap-who { flex: 1; min-width: 0; }
+.hp-lap-who b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1.1em; font-weight: 700; }
+.hp-lap-who small { display: block; font-size: 0.95em; color: #6a6676; }
+.hp-lap-post p { margin: 0; font-size: 1.05em; line-height: 1.45; }
+.hp-lap-coll { display: grid; grid-template-columns: 1.5fr 1fr; grid-template-rows: 7em 7em; gap: 0.3em; overflow: hidden; border-radius: 0.8em; }
+.hp-lap-coll img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.hp-lap-coll img:first-child { grid-row: span 2; }
+.hp-lap-react { display: flex; align-items: center; gap: 0.5em; }
+.hp-lap-react small { margin-left: auto; font-size: 0.95em; color: #6a6676; }
+.hp-hub-rx { display: inline-flex; gap: 0.5em; }
+.hp-hub-rx-i { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.3em 0.8em 0.3em 0.5em; border-radius: 999px; background: #f6f4ee; font-size: 0.95em; font-weight: 600; }
+.hp-hub-rx .rx-ico { display: block; width: 1.45em; height: 1.45em; pointer-events: none; user-select: none; }
+.hp-lap-bday { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6em 0.7em; background: #fff6d6; }
+.hp-lap-bday b { flex-basis: 100%; font-size: 1.1em; font-weight: 700; }
+.hp-lap-avs { display: flex; }
+.hp-lap-avs span { width: 2em; height: 2em; margin-left: -0.7em; border: 0.2em solid #fff6d6; border-radius: 50%; background: #e9c46a; }
+.hp-lap-avs span:first-child { margin-left: 0; }
+.hp-lap-avs span:nth-child(2) { background: #b9c3d9; }
+.hp-lap-avs span:nth-child(3) { background: #e8a6a6; }
+.hp-lap-bday small { font-size: 0.95em; color: #6a6676; }
+.hp-lap-bday em { margin-left: auto; font-size: 0.95em; font-style: normal; font-weight: 700; color: #6e510f; }
+.hp-lap-note b { display: block; font-size: 0.95em; font-weight: 700; color: #926c15; }
+.hp-lap-note p { margin: 0.5em 0 0.4em; font-size: 1.05em; line-height: 1.4; }
+.hp-lap-note small { display: block; font-size: 0.95em; color: #6a6676; }
+.hp-lap-base { position: absolute; left: 0; top: 40em; width: 70em; height: 2em; border-radius: 0.2em 0.2em 1.6em 1.6em; background: linear-gradient(180deg, #e6e3dc, #b8b3a8); box-shadow: 0 1.8em 3em -1.4em rgba(26, 26, 46, 0.55); }
+.hp-lap-base::before { content: ""; display: block; width: 12em; height: 0.7em; margin: 0 auto; border-radius: 0 0 0.8em 0.8em; background: #a29d92; }
+
+/* The phone, in front: the Sunday service, live, with its chat. */
+.hp-ph { position: absolute; left: 45em; top: 24em; width: 26.6em; height: 53em; box-sizing: border-box; padding: 0.8em; border-radius: 4.2em; background: #1a1a2e; box-shadow: 0 3em 5em -2.4em rgba(26, 26, 46, 0.65); }
+.hp-ph-screen { height: 100%; box-sizing: border-box; overflow: hidden; border-radius: 3.4em; background: #f6f4ee; padding: 2em 1em 1em; display: flex; flex-direction: column; gap: 0.8em; }
+.hp-ph-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0.4em; }
+.hp-ph-head b { font-size: 1.4em; font-weight: 800; }
+.hp-ph-live { display: inline-flex; align-items: center; gap: 0.4em; padding: 0.3em 0.8em; border-radius: 999px; background: #e5383b; color: #fff; font-size: 0.95em; font-weight: 700; }
+.hp-ph-live i { width: 0.5em; height: 0.5em; border-radius: 50%; background: #fff; }
+.hp-ph-video { flex: none; display: block; width: 100%; height: 13em; object-fit: cover; border-radius: 1.2em; }
+.hp-ph-info { padding: 0 0.4em; }
+.hp-ph-info b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 1.15em; font-weight: 700; }
+.hp-ph-info small { display: block; font-size: 1em; color: #6a6676; }
+.hp-ph-chat { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0.9em; padding: 1em; border-radius: 1.4em; background: #fff; }
+.hp-ph-chat > b { font-size: 1.1em; font-weight: 700; }
+.hp-ph-msg { display: flex; gap: 0.7em; }
+.hp-ph-msg > span { flex: none; width: 2em; height: 2em; border-radius: 50%; }
+.hp-ph-msg b { display: block; font-size: 1em; font-weight: 700; }
+.hp-ph-msg p { margin: 0; font-size: 1.05em; line-height: 1.35; }
+.hp-ph-input { flex: none; display: flex; align-items: center; gap: 0.6em; padding: 0.5em 0.5em 0.5em 1.2em; border-radius: 999px; background: #fff; }
+.hp-ph-input span { flex: 1; font-size: 1.05em; color: #6a6676; }
+.hp-ph-input i { padding: 0.6em 1.2em; border-radius: 999px; background: var(--accent); font-size: 1em; font-style: normal; font-weight: 700; }
+
+/* Tablets and phones: the gold band with the drawing on top, the pitch under it. */
+@media (max-width: 1080px) {
+  .hp-hub { grid-template-columns: minmax(0, 1fr); padding-left: 0; }
+  .hp-hub-art { --hub-pr: 0px; order: -1; justify-content: center; padding: 40px max(16px, 5vw) 48px; }
+  .hp-hub-gold { left: 0; }
+  .hp-hub-stage { max-width: 620px; }
+  .hp-hub-copy { width: 100%; max-width: 680px; margin: 0 auto; box-sizing: border-box; padding: 48px max(20px, 5vw) 72px; }
 }
 @media (max-width: 640px) {
-  .hp-hub { padding: 64px 16px; }
-  .hp-hub-feats, .hp-hub-two { grid-template-columns: minmax(0, 1fr); }
-  .hp-hub-tools { display: none; }
-  .hp-hub-btn { flex: 1 1 auto; }
+  .hp-hub-feats, .hp-hub-ctas { grid-template-columns: minmax(0, 1fr); }
+  .hp-hub-sub { font-size: 1.05rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hp-hub-btn { transition: none; }
+  .hp-hub-btn, .hp-hub-spark { transition: none; animation: none; }
   .hp-hub-btn:hover { transform: none; }
+}
+
+/* ============================================================
+   HERO + NAVBAR, December 2026
+   The hero's words lead: the photo (or clip) sits on black at 42%, the
+   lockup, buttons and Ask Joy are larger, the verse is one small line under
+   Ask Joy, and the bottom 150px stay clear for the This Week card that rises
+   into it. The navbar is clear over the hero at the top of the home page and
+   floats once the page scrolls: SiteChrome adds .is-clear / .is-floating.
+   Kept last in the file so it wins over the older hero and navbar rules.
+   ============================================================ */
+
+/* ---- The navbar ----
+   Its glass is on its own layer (::before) so it can open and close. Home
+   page, top: clear (.is-clear) - the glass closed in to the middle and faded.
+   Scrolled, any page: floating (.is-floating) - pulled in from the edges with
+   round corners, the glass opened out to both sides. Other pages at the top
+   keep the full-width bar they always had. One easing and one duration for
+   all of it, both ways. The logo and the name keep one size throughout. */
+.hp-navbar {
+  --nav-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --nav-dur: 0.6s;
+  isolation: isolate;
+  padding: 12px 40px;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+  box-shadow: none;
+  transition: top var(--nav-dur) var(--nav-ease), left var(--nav-dur) var(--nav-ease), right var(--nav-dur) var(--nav-ease), padding var(--nav-dur) var(--nav-ease);
+}
+body.dark-mode .hp-navbar { background: transparent; border-bottom-color: transparent; box-shadow: none; }
+.hp-navbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 0;
+  background: rgba(16, 16, 20, 0.72);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.28);
+  clip-path: inset(0 0 0 0 round 0);
+  transition: clip-path var(--nav-dur) var(--nav-ease), opacity calc(var(--nav-dur) * 0.7) var(--nav-ease), border-radius var(--nav-dur) var(--nav-ease), background-color var(--nav-dur) var(--nav-ease);
+}
+body.dark-mode .hp-navbar::before { background: rgba(12, 12, 15, 0.8); border-bottom-color: rgba(255, 255, 255, 0.1); box-shadow: 0 4px 30px rgba(0, 0, 0, 0.45); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .hp-navbar,
+  body.dark-mode .hp-navbar { background: transparent; }
+  .hp-navbar::before { background: rgba(16, 16, 20, 0.96); }
+  body.dark-mode .hp-navbar::before { background: rgba(12, 12, 15, 0.97); }
+}
+.hp-navbar.is-clear { padding-top: 20px; padding-bottom: 20px; }
+.hp-navbar.is-clear::before { opacity: 0; clip-path: inset(0 42% 0 42% round 18px); }
+.hp-navbar.is-clear .hp-navbar-links > a,
+.hp-navbar.is-clear .hp-navbar-links > div > button { text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); }
+.hp-navbar.is-floating { top: 10px; left: 16px; right: 16px; padding: 12px 26px; }
+.hp-navbar.is-floating::before {
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(20, 20, 28, 0.86);
+  box-shadow: 0 16px 36px -16px rgba(0, 0, 0, 0.75);
+  clip-path: inset(0 0 0 0 round 18px);
+}
+body.dark-mode .hp-navbar.is-floating::before { background: rgba(12, 12, 15, 0.88); }
+.hp-navbar-logo { width: 48px; height: 48px; }
+@media (prefers-reduced-motion: reduce) {
+  .hp-navbar,
+  .hp-navbar::before { transition: none; }
+}
+
+/* ---- The hero ---- */
+.hp-hero { background: #000; }
+.hp-hero-slide-img,
+.hp-hero-video.ready { opacity: 0.42; }
+.hp-hero-videoslide { --hp-hero-scrim: 0; }
+.hp-hero-overlay {
+  --brand-unit: clamp(1.1rem, 6.5vw, 5rem);
+  padding: 108px 20px 150px;
+  background:
+    radial-gradient(75% 65% at 50% 46%, rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.55) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, 0.55));
+}
+.hp-hero-logo { width: clamp(100px, 10vw, 150px); height: auto; margin-bottom: 16px; }
+.hp-hero-eyebrow { margin-bottom: 10px; font-size: clamp(0.8rem, 1.15vw, 1rem); letter-spacing: 0.28em; color: rgba(255, 255, 255, 0.9); }
+.hp-hero-overlay.is-platform .hp-hero-heading { font-size: calc(var(--brand-unit) * 1.4); }
+.hp-hero-overlay.is-platform .hp-hero-sub { font-size: calc(var(--brand-unit) * 0.5); }
+
+/* Two buttons that read as buttons: an icon each, solid gold and a bright
+   outline, a lift on hover, a press on click, a clear focus ring. */
+.hp-hero-buttons { flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 30px; }
+.hp-hero-buttons .hp-btn-primary,
+.hp-hero-buttons .hp-btn-outline {
+  gap: 10px;
+  min-height: 60px;
+  padding: 0 32px;
+  border-radius: 14px;
+  font-size: 1.1rem;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+.hp-hero-buttons i { font-size: 1.05rem; }
+.hp-hero-buttons .hp-btn-primary {
+  border: 0;
+  background: linear-gradient(180deg, var(--light-yellow), var(--accent));
+  color: #1a1a2e;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 14px 30px -12px rgba(255, 195, 0, 0.75);
+}
+.hp-hero-buttons .hp-btn-primary:hover {
+  transform: translateY(-2px);
+  color: #1a1a2e;
+  background: linear-gradient(180deg, var(--light-yellow), var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 20px 36px -12px rgba(255, 195, 0, 0.95);
+}
+.hp-hero-buttons .hp-btn-outline {
+  background: rgba(255, 255, 255, 0.14);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  color: #fff;
+  box-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.8);
+}
+.hp-hero-buttons .hp-btn-outline:hover { transform: translateY(-2px); background: #fff; border-color: #fff; color: #1a1a2e; }
+.hp-hero-buttons .hp-btn-primary:active,
+.hp-hero-buttons .hp-btn-outline:active { transform: translateY(0) scale(0.98); }
+.hp-hero-buttons a:focus-visible { outline: 3px solid var(--light-yellow); outline-offset: 3px; }
+
+/* The verse of the day: one small line under Ask Joy, the reference beside
+   it. Too long for the screen, the verse ends in "…" (its tooltip has it
+   whole) and the reference stays. */
+.hp-hero-verse {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  max-width: min(1100px, 100%);
+  margin: 18px auto 0;
+  white-space: nowrap;
+}
+.hp-hero-verse-text { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: clamp(0.78rem, 0.9vw, 0.88rem); color: rgba(255, 255, 255, 0.8); }
+.hp-hero-verse-ref { flex: none; margin: 0; font-size: clamp(0.66rem, 0.78vw, 0.74rem); }
+
+.hp-hero-dots { bottom: 92px; }
+
+/* A laptop screen that is short for its width (1366x768): a smaller logo
+   and tighter gaps, so everything still fits above This Week. */
+@media (max-height: 820px) and (min-width: 769px) {
+  .hp-hero-overlay { padding-top: 96px; padding-bottom: 124px; }
+  .hp-hero-logo { width: 80px; margin-bottom: 10px; }
+  .hp-hero-buttons { margin-top: 18px; }
+  .hp-hero-buttons .hp-btn-primary,
+  .hp-hero-buttons .hp-btn-outline { min-height: 54px; }
+  .hp-hero-ask { margin-top: 16px; }
+  .hp-hero-verse { margin-top: 12px; }
+  .hp-hero-dots { bottom: 80px; }
+}
+@media (max-width: 768px) {
+  .hp-navbar { padding: 10px 20px; }
+  .hp-navbar.is-clear { padding-top: 14px; padding-bottom: 14px; }
+  .hp-navbar.is-floating { top: 8px; left: 10px; right: 10px; padding: 10px 16px; }
+  .hp-navbar.is-floating .hp-navbar-links { top: calc(100% + 6px); border-radius: 16px; }
+  .hp-navbar-logo { width: 42px; height: 42px; }
+  .hp-hero-overlay { padding: 96px 16px 112px; }
+  .hp-hero-dots { bottom: 58px; }
+  .hp-hero-buttons .hp-btn-primary,
+  .hp-hero-buttons .hp-btn-outline { min-height: 52px; padding: 0 22px; font-size: 1rem; }
+}
+@media (max-width: 380px) {
+  .hp-hero-buttons { gap: 8px; }
+  .hp-hero-buttons .hp-btn-primary,
+  .hp-hero-buttons .hp-btn-outline { padding: 0 16px; font-size: 0.9rem; }
+}
+/* A short phone held upright cannot fit everything; the verse is the one that can go. */
+@media (max-width: 768px) and (max-height: 640px) {
+  .hp-hero-verse { display: none; }
 }

@@ -20,15 +20,21 @@
 // is always clear who is signed in. A Guest has no dashboard: their home is the
 // landing page, and My profile opens over the page they are on.
 //
+// Signed in, the church pages open inside the dashboard, with its sidebar:
+// Events, Sunday Service, Midweek Service, News, Tithes & Offering, Donate and
+// My giving all point there (lib/insidePaths). Visitors get the public pages.
+//
 // Dark mode lives with the account: in its menu when signed in, and as a
 // quiet moon beside "Log In" when not (a row of its own in a phone's menu) -
 // never a gold disc competing with the links.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBranding } from '@/components/BrandingProvider';
+import useBrandFit from '@/components/useBrandFit';
 import MeetDevelopersButton from '@/components/developers/MeetDevelopersButton';
 import { useHomeSections } from '@/components/HomeSectionsProvider';
 import { initialsOf, signOutViewer, useViewer } from '@/lib/viewer';
+import { INSIDE, insideHref, linkFor } from '@/lib/insidePaths';
 
 const FACEBOOK_URL = 'https://www.facebook.com/CebuCityJoyfulSound';
 const MESSENGER_URL = 'https://m.me/CebuCityJoyfulSound';
@@ -144,7 +150,7 @@ function AccountMenu({ viewer, live, onOpen, dark, onToggleDark }) {
         </div>
         <p className="hp-acct-status"><i className="fas fa-circle-check" aria-hidden="true"></i> You are signed in</p>
 
-        <a href="/sunday-service" role="menuitem" className={live ? 'is-live' : undefined}>
+        <a href={INSIDE.live} role="menuitem" className={live ? 'is-live' : undefined}>
           <i className="fas fa-tower-broadcast" aria-hidden="true"></i>
           <span>
             <strong>Sunday Service</strong>
@@ -152,11 +158,11 @@ function AccountMenu({ viewer, live, onOpen, dark, onToggleDark }) {
           </span>
           {live && <span className="hp-live-dot" aria-hidden="true"></span>}
         </a>
-        <a href="/midweek" role="menuitem">
+        <a href={INSIDE.midweek} role="menuitem">
           <i className="fas fa-circle-play" aria-hidden="true"></i>
           <span><strong>Midweek Service</strong><small>Our online midweek services</small></span>
         </a>
-        <a href="/giving/my" role="menuitem">
+        <a href={INSIDE.myGiving} role="menuitem">
           <i className="fas fa-hand-holding-heart" aria-hidden="true"></i>
           <span><strong>My giving</strong><small>Your gifts and their receipts</small></span>
         </a>
@@ -188,6 +194,7 @@ function AccountMenu({ viewer, live, onOpen, dark, onToggleDark }) {
 // `loginHref`: where "Log In" goes - with ?next= on a page worth coming back to.
 export function SiteNavbar({ current = null, onSection = null, live: liveProp, loginHref = '/login' }) {
   const brand = useBranding();
+  const lockup = useBrandFit(brand.name, brand.navSub);
   // A homepage section a Super Admin hid takes its menu link with it.
   const { linkShown } = useHomeSections();
   const nav = NAV
@@ -201,6 +208,28 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
   const live = liveProp ?? liveFetched;
   const navRef = useRef(null);
   const closeTimer = useRef(null);
+
+  // Once the page has scrolled the bar floats (pulled in from the edges,
+  // round corners); on the home page it is clear over the hero until then.
+  // Two points with a gap between them, so it never flickers near the top.
+  // Styles: .is-floating / .is-clear in home.css.
+  const [floating, setFloating] = useState(false);
+  useEffect(() => {
+    let queued = false;
+    const check = () => {
+      queued = false;
+      setFloating((on) => (on ? window.scrollY > 12 : window.scrollY > 40));
+    };
+    const onScroll = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(check);
+    };
+    check();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  const clear = current === 'home' && !floating && !open;
 
   // "Live" appears in the bar while a service is streaming. The home page
   // already knows and says so through `live`; other pages ask.
@@ -233,7 +262,7 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
   const go = (e, item) => {
     setOpen(false);
     setGroup(null);
-    if (onSection && item.section) {
+    if (onSection && item.section && !(viewer && insideHref(item.href))) {
       e.preventDefault();
       onSection(item.section);
     }
@@ -254,7 +283,11 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
   const isCurrent = (item) => item.page && item.page === current;
 
   return (
-    <nav ref={navRef} className={`hp-navbar ${brand.isPlatform ? 'is-platform' : ''}`} aria-label="Main">
+    <nav
+      ref={navRef}
+      className={`hp-navbar ${brand.isPlatform ? 'is-platform' : ''} ${floating ? 'is-floating' : ''} ${clear ? 'is-clear' : ''}`}
+      aria-label="Main"
+    >
       <a className="hp-navbar-brand" href="/">
         <img
           src="/assets/LOGO.png"
@@ -263,9 +296,9 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
           fetchPriority={current === 'home' ? 'high' : undefined}
           decoding="async"
         />
-        <div className="hp-navbar-title">
+        <div className="hp-navbar-title" ref={lockup.nameRef}>
           {brand.name}
-          <span>{brand.navSub}</span>
+          <span ref={lockup.subRef}>{brand.navSub}</span>
         </div>
       </a>
 
@@ -290,7 +323,7 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
             <div className="hp-nav-drop" role="menu">
               <span className="hp-nav-drop-title">{n.label}</span>
               {n.items.map((item) => (
-                <a key={item.href} href={item.href} role="menuitem" onClick={(e) => go(e, item)}>
+                <a key={item.href} href={linkFor(item.href, viewer)} role="menuitem" onClick={(e) => go(e, item)}>
                   <strong>{item.label}</strong>
                   <small>{item.hint}</small>
                 </a>
@@ -300,7 +333,7 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
         ) : (
           <a
             key={n.href}
-            href={n.href}
+            href={linkFor(n.href, viewer)}
             className={isCurrent(n) ? 'is-current' : undefined}
             aria-current={isCurrent(n) ? 'page' : undefined}
             onClick={(e) => go(e, n)}
@@ -309,7 +342,7 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
           </a>
         )))}
         {live && (
-          <a href="/sunday-service" className="hp-btn-live"><span className="hp-live-dot" aria-hidden="true"></span> Live</a>
+          <a href={linkFor('/sunday-service', viewer)} className="hp-btn-live"><span className="hp-live-dot" aria-hidden="true"></span> Live</a>
         )}
         {/* Held invisible until the browser says nobody is signed in, so a
             signed-in visitor never sees "Log In" (or the moon) flash. Signed
@@ -342,17 +375,18 @@ export function SiteNavbar({ current = null, onSection = null, live: liveProp, l
 
 export function SiteFooter() {
   const brand = useBranding();
+  const lockup = useBrandFit(brand.name, brand.navSub);
   const { linkShown } = useHomeSections();
   const { viewer } = useViewer();
   return (
     <footer className="hp-footer">
       <div className="hp-footer-grid">
         <div className="hp-footer-about">
-          <div className="hp-footer-brand">
+          <div className={`hp-footer-brand ${brand.isPlatform ? 'is-platform' : ''}`}>
             <img src="/assets/LOGO.png" alt={`${brand.full} logo`} loading="lazy" decoding="async" />
-            <h3>
+            <h3 ref={lockup.nameRef}>
               {brand.name}
-              <span>{brand.isPlatform ? brand.church : brand.sub}</span>
+              <span ref={lockup.subRef}>{brand.navSub}</span>
             </h3>
           </div>
           <p>
@@ -372,24 +406,24 @@ export function SiteFooter() {
             {linkShown('/#about') && <li><a href="/#about">About Us</a></li>}
             {linkShown('/#plan-visit') && <li><a href="/#plan-visit">Plan a Visit</a></li>}
             {linkShown('/#ministries') && <li><a href="/#ministries">Ministries</a></li>}
-            {linkShown('/#news') && <li><a href="/#news">Events</a></li>}
+            {linkShown('/#news') && <li><a href={linkFor('/#news', viewer)}>Events</a></li>}
             {linkShown('/#isom') && <li><a href="/#isom">ISOM</a></li>}
-            <li><a href="/donation">Donate</a></li>
-            <li><a href="/news">News</a></li>
+            <li><a href={linkFor('/donation', viewer)}>Donate</a></li>
+            <li><a href={linkFor('/news', viewer)}>News</a></li>
           </ul>
         </div>
 
         <div className="hp-footer-col">
           <h4>Online</h4>
           <ul>
-            <li><a href="/sunday-service">Sunday Service</a></li>
-            <li><a href="/sunday-service#give">Tithes &amp; Offering</a></li>
-            <li><a href="/midweek">Midweek Service</a></li>
+            <li><a href={linkFor('/sunday-service', viewer)}>Sunday Service</a></li>
+            <li><a href={linkFor('/sunday-service#give', viewer)}>Tithes &amp; Offering</a></li>
+            <li><a href={linkFor('/midweek', viewer)}>Midweek Service</a></li>
             <li><a href="/ministrymobileapp">Ministry App</a></li>
             <li><a href="/">Ask Joy</a></li>
             {viewer ? (
               <>
-                <li><a href="/giving/my">My Giving</a></li>
+                <li><a href={INSIDE.myGiving}>My Giving</a></li>
                 <li><a href="/dashboard">My Account</a></li>
               </>
             ) : (

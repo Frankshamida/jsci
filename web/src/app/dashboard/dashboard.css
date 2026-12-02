@@ -283,6 +283,20 @@ body.dark-mode .dashboard-loading-text {
   max-height: 80px;
 }
 
+/* SanctuaryHub branding (System Configuration): "SanctuaryHub" over
+   "AI CHURCH PLATFORM", written as in the navbar, footer and hero. The small
+   line is spaced to the name's width by useBrandFit (BrandLockup). */
+.brand-text.is-platform .brand-name {
+  font-size: calc(var(--brand-unit) * 1.45);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.brand-text.is-platform .brand-sub {
+  letter-spacing: 0.3em;
+  margin-right: -0.3em;
+}
+
 .sidebar.collapsed .brand-text {
   opacity: 0;
   max-height: 0;
@@ -9889,7 +9903,7 @@ input:checked + .slider:before { transform: translateX(24px); }
 }
 .lineup-practice-section-label i { color: var(--primary); }
 .lineup-practice-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;
 }
 .lineup-practice-field label {
   display: block; font-size: 0.72rem; font-weight: 600; color: #999;
@@ -31157,6 +31171,11 @@ body.dark-mode .rfid-cancel-hand { border-color: rgba(255,255,255,0.14); color: 
 
 /* ---- RFID from inside the event screen ---- */
 .evt-rfid-modal .evt-modal-body { display: flex; flex-direction: column; gap: 14px; }
+/* Nothing in here shrinks: the body scrolls instead. The reader box and the
+   Recent taps list clip their own corners (overflow: hidden), and a flex
+   item that clips may be squeezed to nothing once the dialog is taller than
+   the screen - a card read with the Give card panel open did exactly that. */
+.evt-rfid-modal .evt-modal-body > * { flex-shrink: 0; }
 
 /* The pad, in a dialog. Same idea as the one on the RFID Reader page but
    sized for a dialog rather than a whole section. */
@@ -31187,6 +31206,47 @@ body.dark-mode .evt-rfid-pad h4 { color: #f1f1f1; }
 .evt-rfid-hint b { color: var(--text-primary, #333); }
 body.dark-mode .evt-rfid-hint { background: rgba(255,255,255,0.04); }
 body.dark-mode .evt-rfid-hint b { color: #f1f1f1; }
+
+/* ---- Recent taps, newest first ----
+   Small on purpose: the name above is what the door reads. This is for
+   "did the last few go through?", answered at a glance by the dot. */
+.evt-rfid-recent { border: 1px solid var(--border-color, #e5e5e5); border-radius: 12px; overflow: hidden; }
+.evt-rfid-recent-head {
+  padding: 8px 12px;
+  font-size: 0.7rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  color: #926C15; background: rgba(201,152,11,0.08);
+}
+.evt-rfid-recent ul { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
+.evt-rfid-recent li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+  padding: 7px 12px; border-top: 1px solid var(--border-color, #eee);
+  font-size: 0.8rem;
+}
+.evt-rfid-recent li:first-child { border-top: 0; }
+.evt-rfid-recent time { font-variant-numeric: tabular-nums; font-size: 0.74rem; color: var(--text-secondary, #6c757d); }
+.evt-rfid-recent span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 700; color: var(--text-primary, #333);
+}
+.evt-rfid-recent span::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
+  vertical-align: 1px; background: var(--danger, #dc3545);
+}
+.evt-rfid-recent li.checked_in span::before { background: #16a34a; }
+.evt-rfid-recent li.already_in span::before { background: #FFC300; }
+.evt-rfid-recent em { font-style: normal; font-size: 0.72rem; color: var(--text-secondary, #6c757d); white-space: nowrap; }
+.evt-rfid-recent code {
+  font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em;
+  color: var(--text-secondary, #6c757d);
+}
+body.dark-mode .evt-rfid-recent { border-color: rgba(255,255,255,0.12); }
+body.dark-mode .evt-rfid-recent-head { color: #FFC300; background: rgba(255,195,0,0.07); }
+body.dark-mode .evt-rfid-recent li { border-color: rgba(255,255,255,0.08); }
+body.dark-mode .evt-rfid-recent span { color: #f1f1f1; }
+@media (max-width: 520px) {
+  .evt-rfid-recent li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .evt-rfid-recent code { display: none; }
+}
 
 /* ---- The name, after a tap ----
    Deliberately loud. Whoever is on the door is holding a queue, not reading a
@@ -37529,3 +37589,47 @@ body.dark-mode .rx-burst i:nth-child(even) { background: #FFE169; }
 }
 body.dark-mode .menu-members { background: rgba(255, 195, 0, 0.14); color: #FFC300; }
 .sidebar.collapsed .menu-members { display: none; }
+
+/* ---- Welcome window: a brand-new account (lib/returnPlan) ---- */
+.wm-confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 0; }
+.wm-confetti i { position: absolute; top: -14px; width: 7px; height: 12px; border-radius: 2px; opacity: 0.9; animation: wmConfetti 3s linear 2 both; }
+@keyframes wmConfetti { to { transform: translateY(560px) rotate(340deg); opacity: 0.2; } }
+.wm-context {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 18px 0 18px;
+  padding: 11px 14px;
+  border: 1px solid rgba(255, 200, 55, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e9e2d2;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  text-align: left;
+}
+.wm-context-dot { width: 9px; height: 9px; margin-top: 6px; flex: none; border-radius: 50%; background: #c9980b; box-shadow: 0 0 0 4px rgba(201, 152, 11, 0.18); }
+.wm-context-dot.live { background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.2); }
+.wm-skip {
+  position: relative;
+  z-index: 1;
+  margin-top: 12px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: rgba(255, 255, 255, 0.6);
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.wm-skip:hover { color: #fff; }
+.wm-skip:focus-visible { outline: 2px solid #ffc300; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .wm-confetti { display: none; } }
+/* The welcome window is white in light mode (body:not(.dark-mode) .welcome-modal). */
+body:not(.dark-mode) .wm-context { background: #fbf6e8; border-color: #ecdcae; color: #4a4757; }
+body:not(.dark-mode) .wm-skip { color: #6b6878; }
+body:not(.dark-mode) .wm-skip:hover { color: #1a1a2e; }

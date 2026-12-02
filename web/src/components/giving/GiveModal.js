@@ -19,6 +19,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useViewer } from '@/lib/viewer';
+// Signed in (both places below), My giving is the dashboard's page.
+import { INSIDE } from '@/lib/insidePaths';
 import { PROOF_MAX_BYTES, PROOF_MAX_LABEL, shrinkProofImage } from '@/lib/proofFile';
 import {
   EMAIL_RE, MAX_AMOUNT, MIN_AMOUNT, MY_GIVING_PATH, PRESET_AMOUNTS, STATUSES, TITHE_FUNDS,
@@ -131,7 +133,7 @@ function ThankYou({ gift, hasAccount, signedIn, giverName, onClose }) {
 
       {signedIn ? (
         <div className="gv-actions is-center">
-          <a href={MY_GIVING_PATH} className="gv-btn">My giving</a>
+          <a href={INSIDE.myGiving} className="gv-btn">My giving</a>
           <button type="button" className="gv-btn is-primary" onClick={onClose}>Done</button>
         </div>
       ) : (
@@ -179,7 +181,7 @@ function ThankYou({ gift, hasAccount, signedIn, giverName, onClose }) {
               <h3>Your account is ready{names.firstname ? `, ${names.firstname.trim().split(/\s+/)[0]}` : ''}</h3>
               <p>You are signed in, and this gift is in My giving.</p>
               <div className="gv-actions">
-                <a href={MY_GIVING_PATH} className="gv-btn">My giving</a>
+                <a href={INSIDE.myGiving} className="gv-btn">My giving</a>
                 <button type="button" className="gv-btn is-primary" onClick={onClose}>Done</button>
               </div>
             </>

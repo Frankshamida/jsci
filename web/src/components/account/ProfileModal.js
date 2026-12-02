@@ -81,10 +81,10 @@ export default function ProfileModal({ viewer, onClose }) {
       if (hasPassword) {
         const ok = await post('/api/profile/verify-password', { email: viewer.email, currentPassword: pw.current });
         if (!ok.success) throw new Error('Your current password is not right.');
-        const json = await post('/api/profile/update-password', { email: viewer.email, newPassword: pw.next });
+        const json = await post('/api/profile/update-password', { email: viewer.email, currentPassword: pw.current, newPassword: pw.next });
         if (!json.success) throw new Error(json.message || 'Your password could not be changed.');
       } else {
-        const json = await post('/api/profile/set-password', { email: viewer.email, newPassword: pw.next });
+        const json = await post('/api/profile/set-password', { userId: viewer.id, email: viewer.email, newPassword: pw.next });
         if (!json.success) throw new Error(json.message || 'Your password could not be set.');
         saveViewer({ ...viewer, hasPassword: true });
       }

@@ -1,7 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { normalizeUid, isPlausibleUid, formatUid, wedgeCapture, WEDGE_IDLE_RESET_MS } from '@/lib/rfid';
+import {
+  normalizeUid, isPlausibleUid, formatUid, wedgeCapture, WEDGE_IDLE_RESET_MS,
+  REPEAT_TAP_MS, serialLineUid, explainSerialError, isPortBusy,
+} from '@/lib/rfid';
 
 /* ============================================================
    Every reader a desk can have, in one hook.
@@ -179,7 +182,7 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
   /* One card, however it arrived, with the repeat guard every reader needs. */
   const deliverTap = useCallback((uid, source) => {
     const prev = lastTapRef.current;
-    const held = prev.uid === uid && Date.now() - prev.at < 2500;
+    const held = prev.uid === uid && Date.now() - prev.at < REPEAT_TAP_MS;
     // Held against the aerial: push the window out so the block lasts until
     // the card actually leaves, rather than expiring underneath it.
     lastTapRef.current = { uid, at: Date.now() };
@@ -320,21 +323,6 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
     }
   }, []);
 
-  const explainSerialError = (err) => {
-    const name = err?.name || '';
-    const msg = String(err?.message || err || '');
-    if (/Failed to open serial port/i.test(msg) || name === 'NetworkError') {
-      return 'Could not open the port - another program is holding it. Close the Arduino IDE Serial Monitor (and the Serial Plotter, and any other tab connected to this board), then press Connect again.';
-    }
-    if (name === 'InvalidStateError') {
-      return 'That port is already open in this tab. Press Disconnect, or refresh the page, then try again.';
-    }
-    if (name === 'SecurityError') {
-      return 'The browser blocked the port. This needs to be running on https:// or http://localhost.';
-    }
-    return msg || 'Could not open the reader';
-  };
-
   // Opening a port that has already been chosen. Split out from the choosing
   // because the two have completely different rules: picking a port needs a
   // click and shows the browser's chooser, opening one the browser already
@@ -393,17 +381,19 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
               // marks as a card are treated as one - but seeing the rest is
               // how you find out the board is fine and the card is the wrong
               // frequency, rather than guessing at both.
-              // Two sketches are in circulation on these boards and they say
+              // Three sketches are in circulation on these boards and they say
               // the same thing differently:
               //
-              //   ours, hardware/rfid-rc522   UID:C3C8D6E4
-              //   MFRC522 library DumpInfo    Card UID: C3 C8 D6 E4
+              //   ours, hardware/rfid-rc522      UID:C3C8D6E4
+              //   MFRC522 library DumpInfo       Card UID: C3 C8 D6 E4
+              //   hardware/rfid-rc522-uid-only   C3C8D6E4
               //
               // DumpInfo is what most boards arrive flashed with, because it
-              // is the example everybody uses to prove the wiring works. Both
-              // are read here, so a working board does not have to be
-              // reflashed before the desk can use it.
-              const hit = /^(?:card\s+)?uid\s*[:=]\s*([0-9a-f][0-9a-f\s:.\-]*)$/i.exec(line);
+              // is the example everybody uses to prove the wiring works. All
+              // are read here (serialLineUid in lib/rfid.js), so a working
+              // board does not have to be reflashed before the desk can use it.
+              const hitUid = serialLineUid(line);
+              const hit = !!hitUid;
               const version = /^VERSION[:=]\s*(.+)$/i.exec(line);
               // DumpInfo calls it "PICC type: MIFARE 1KB"; ours says "TYPE:".
               const type = /^(?:TYPE|PICC\s+type)\s*[:=]\s*(.+)$/i.exec(line);
@@ -436,15 +426,12 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
                 hit ? 'uid' : /^ERROR/i.test(line) ? 'err' : isDump ? 'dump' : 'in',
               );
 
-              if (hit) {
-                const uid = normalizeUid(hit[1]);
-                if (isPlausibleUid(uid)) {
-                  // A card read at all proves the chip is answering, which is
-                  // the one thing DumpInfo never says out loud.
-                  setChip((c) => (c && c.version ? c : { version: '', ok: true }));
-                  setLiveUid(uid);
-                  deliverTap(uid, 'serial');
-                }
+              if (hitUid) {
+                // A card read at all proves the chip is answering, which is
+                // the one thing DumpInfo never says out loud.
+                setChip((c) => (c && c.version ? c : { version: '', ok: true }));
+                setLiveUid(hitUid);
+                deliverTap(hitUid, 'serial');
               }
             }
             // A reader that never sends a newline would grow this forever.
@@ -468,9 +455,11 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
       portRef.current = null;
       keepReadingRef.current = false;
       // A silent attempt is one nobody asked for - the board is simply not
-      // there, or something else has it. Shouting about it would put a red
-      // banner on a screen the person opened to do something else entirely.
-      if (silent) setSerialStatus('idle');
+      // there. Shouting about it would put a red banner on a screen the
+      // person opened to do something else entirely. Except when the board
+      // IS there and another program (the Arduino IDE's Serial Monitor) holds
+      // its port: quiet, that read as "Unplugged" for a working board.
+      if (silent && !isPortBusy(err)) setSerialStatus('idle');
       else {
         setError(explainSerialError(err));
         setSerialStatus('error');
@@ -490,15 +479,19 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
       setError('This browser cannot open a USB serial port. Use Chrome or Edge on a computer, or switch to USB Reader mode.');
       return;
     }
+    // Timed: a list closed by a person and a list the browser never showed
+    // fail the same way, and only the time tells them apart (lib/rfid.js).
+    const asked = performance.now();
     try {
       const port = await navigator.serial.requestPort();
       setPaired(true);
       await openPort(port);
     } catch (err) {
+      const why = explainSerialError(err, performance.now() - asked);
       // Closing the port chooser without picking anything is a normal thing
       // to do, not an error worth shouting about.
-      if (err?.name === 'NotFoundError') { setSerialStatus('idle'); return; }
-      setError(explainSerialError(err));
+      if (!why) { setSerialStatus('idle'); return; }
+      setError(why);
       setSerialStatus('error');
     }
   }, [webSerialSupported, openPort]);

@@ -1,0 +1,572 @@
+/* ==========================================================================
+   ERROR PAGES - one look for every "something went wrong" screen:
+   the 404 (app/not-found.js), the 500 (app/error.js, app/global-error.js),
+   Please sign in (/please-sign-in), Status (/maintenance), a Pastors-only
+   dashboard page (NoAccessScreen), too many sign-in tries (TooManyTries on
+   /login) and You're offline (OfflineNotice, every page).
+
+   Layout: the words on the left and a drawing on the right; stacked, drawing
+   first, when the box is narrow. It measures its own box (container query),
+   not the window, so it lays out the same inside the dashboard, the login
+   panel and the offline window as it does on a page of its own.
+
+   Every class here starts with ep- so nothing else on a page (the dashboard's
+   .soft, .sm, ...) can restyle it, and nothing here reaches outside it.
+   ========================================================================== */
+
+.ep-page,
+.ep,
+.ep-panel,
+.ep-offline {
+  --ep-bg: #ffffff;
+  --ep-card: #ffffff;
+  --ep-ink: #1f1f2b;
+  --ep-mut: #5f5f6b;
+  --ep-line: rgba(26, 26, 46, 0.12);
+  --ep-tint: #fbf3df;
+  --ep-gold: #926c15;
+  --ep-btn: #926c15;
+  --ep-btn-ink: #ffffff;
+  --ep-btn-hover: #7a5a11;
+  --ep-focus: rgba(201, 152, 11, 0.45);
+  --ep-ok: #15803d;
+  --ep-bad: #b91c1c;
+  /* the drawings */
+  --ep-sun: #ffe7a0;
+  --ep-ground: #efe0b6;
+  --ep-cloud: #ffffff;
+  --ep-face: #ffffff;
+  --ep-glass: #f3f6f8;
+  --ep-faint: #ead9a6;
+  --ep-art-ink: #1a1a2e;
+  --ep-gold-art: #c9980b;
+  --ep-deep: #926c15;
+  --ep-shadow: #6a4d0c;
+}
+
+body.dark-mode .ep-page,
+body.dark-mode .ep,
+body.dark-mode .ep-panel,
+body.dark-mode .ep-offline {
+  --ep-bg: #16161e;
+  --ep-card: #1f1f2b;
+  --ep-ink: #ececf2;
+  --ep-mut: #a9a9b6;
+  --ep-line: rgba(255, 255, 255, 0.12);
+  --ep-tint: #26221a;
+  --ep-gold: #e8bd4a;
+  --ep-btn: #e0b23a;
+  --ep-btn-ink: #1a1a2e;
+  --ep-btn-hover: #f0c450;
+  --ep-ok: #4ade80;
+  --ep-bad: #f87171;
+  --ep-sun: #3b3220;
+  --ep-ground: #2d2920;
+  --ep-cloud: #2b2934;
+  --ep-face: #2a2935;
+  --ep-glass: #2a2f37;
+  --ep-faint: #3e3727;
+  --ep-art-ink: #f3f3f7;
+}
+
+/* ---- A page of its own: the site's navbar, the screen, the footer ---- */
+.ep-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ep-bg);
+  color: var(--ep-ink);
+  font-family: var(--font-body, 'Outfit', 'Segoe UI', system-ui, sans-serif);
+}
+.ep-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  /* the navbar is fixed over the top of the page */
+  padding: 120px 0 72px;
+}
+.ep-wrap {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 32px;
+  box-sizing: border-box;
+}
+
+/* global-error.js has no navbar to sit under: just the logo */
+.ep-bare-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 32px;
+  border-bottom: 1px solid var(--ep-line);
+}
+.ep-bare-head img { width: 40px; height: 40px; display: block; }
+.ep-page.ep-bare .ep-main { padding: 48px 0 64px; }
+
+/* ---- The screen ---- */
+.ep {
+  container-type: inline-size;
+  color: var(--ep-ink);
+  font-family: var(--font-body, 'Outfit', 'Segoe UI', system-ui, sans-serif);
+}
+.ep *,
+.ep *::before,
+.ep *::after { box-sizing: border-box; }
+
+.ep .ep-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "art" "text";
+  gap: 24px;
+  align-items: center;
+}
+.ep .ep-text { grid-area: text; min-width: 0; }
+.ep .ep-art {
+  grid-area: art;
+  min-width: 0;
+  height: clamp(190px, 54cqi, 300px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 24px;
+  background: var(--ep-tint);
+  animation: ep-rise 0.5s ease both;
+}
+.ep .ep-svg { display: block; width: 100%; height: 100%; }
+
+@container (min-width: 760px) {
+  .ep .ep-grid {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    grid-template-areas: "text art";
+    gap: 56px;
+  }
+  .ep .ep-art { height: auto; aspect-ratio: 9 / 7; }
+}
+
+/* the login panel: always stacked, a smaller drawing */
+.ep.ep-compact .ep-art { height: 168px; }
+.ep.ep-compact .ep-title { font-size: 28px; }
+
+.ep .ep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--ep-line);
+  background: var(--ep-tint);
+  color: var(--ep-gold);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+.ep .ep-chip i { font-size: 12px; }
+
+.ep .ep-title {
+  margin: 14px 0 12px;
+  font-family: inherit;
+  font-size: clamp(30px, 5.4cqi, 46px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: var(--ep-ink);
+  text-wrap: balance;
+}
+
+.ep .ep-lead {
+  margin: 0;
+  max-width: 54ch;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ep-mut);
+}
+.ep .ep-lead b { color: var(--ep-ink); font-weight: 700; }
+.ep .ep-path {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ep-tint);
+  color: var(--ep-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ep .ep-label {
+  margin: 24px 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ep-ink);
+}
+
+/* ---- Rows: closest pages, upcoming events, what is working ---- */
+.ep .ep-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ep-line);
+  border-radius: 14px;
+  background: var(--ep-card);
+}
+.ep .ep-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 54px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--ep-line);
+  color: var(--ep-ink);
+  text-decoration: none;
+  transition: background-color 0.2s ease;
+}
+.ep .ep-row:first-child { border-top: 0; }
+.ep a.ep-row:hover { background: var(--ep-tint); }
+.ep .ep-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ep .ep-row-meta {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--ep-mut);
+}
+.ep .ep-row-go {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ep-gold);
+}
+.ep .ep-row-cta {
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ep-gold);
+  white-space: nowrap;
+}
+
+.ep .ep-date {
+  flex: none;
+  width: 50px;
+  padding: 5px 0;
+  border-radius: 10px;
+  background: var(--ep-tint);
+  text-align: center;
+  line-height: 1.1;
+}
+.ep .ep-date small { display: block; font-size: 12px; font-weight: 700; color: var(--ep-gold); }
+.ep .ep-date b { display: block; font-size: 20px; font-weight: 800; }
+.ep .ep-ev { flex: 1; min-width: 0; }
+.ep .ep-ev b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.ep .ep-ev span { display: block; font-size: 14px; color: var(--ep-mut); }
+
+.ep .ep-skel {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--ep-tint), var(--ep-line), var(--ep-tint));
+  background-size: 200% 100%;
+  animation: ep-shimmer 1.4s linear infinite;
+}
+
+.ep .ep-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ep .ep-status::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ep .ep-status.ep-ok { color: var(--ep-ok); }
+.ep .ep-status.ep-bad { color: var(--ep-bad); }
+.ep .ep-status.ep-wait { color: var(--ep-mut); }
+
+/* ---- Buttons ---- */
+.ep .ep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.ep .ep-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 48px;
+  margin: 0;
+  padding: 0 20px;
+  border: 1.5px solid var(--ep-btn);
+  border-radius: 12px;
+  background: var(--ep-btn);
+  color: var(--ep-btn-ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+.ep .ep-btn:hover { background: var(--ep-btn-hover); border-color: var(--ep-btn-hover); color: var(--ep-btn-ink); }
+.ep .ep-btn:active { transform: translateY(1px); }
+.ep .ep-btn i { font-size: 14px; }
+.ep .ep-btn.ep-soft { background: transparent; border-color: var(--ep-line); color: var(--ep-ink); }
+.ep .ep-btn.ep-soft:hover { background: var(--ep-tint); }
+.ep .ep-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+.ep .ep-btn:disabled:hover { background: var(--ep-btn); border-color: var(--ep-btn); }
+.ep .ep-btn:focus-visible,
+.ep .ep-row:focus-visible,
+.ep .ep-link-btn:focus-visible,
+.ep .ep-input:focus-visible {
+  outline: 3px solid var(--ep-focus);
+  outline-offset: 2px;
+}
+@container (max-width: 440px) {
+  .ep .ep-actions .ep-btn { flex: 1 1 100%; }
+}
+
+.ep .ep-link-btn {
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--ep-gold);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ep .ep-link { color: var(--ep-gold); font-weight: 700; text-decoration: none; }
+.ep .ep-link:hover { text-decoration: underline; }
+
+.ep .ep-note {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ep-mut);
+}
+.ep .ep-note.ep-good { color: var(--ep-ok); font-weight: 600; }
+/* kept in the page for screen readers, but takes no room while empty */
+.ep .ep-note:empty { margin: 0; }
+
+/* ---- The 500's code to quote ---- */
+.ep .ep-ref {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 22px;
+  font-size: 15px;
+  color: var(--ep-mut);
+}
+.ep .ep-ref code {
+  padding: 4px 10px;
+  border: 1px dashed var(--ep-gold);
+  border-radius: 8px;
+  background: var(--ep-tint);
+  color: var(--ep-ink);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Who is signed in (the 403) ---- */
+.ep .ep-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 380px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--ep-line);
+  border-radius: 14px;
+  background: var(--ep-card);
+}
+.ep .ep-who-text { min-width: 0; }
+.ep .ep-who-text b { display: block; font-weight: 700; }
+.ep .ep-who-text span { display: block; font-size: 14px; color: var(--ep-mut); }
+.ep .ep-avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--ep-gold-art);
+  color: #1a1a2e;
+  font-weight: 800;
+}
+.ep .ep-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ---- Ask Joy (the 404) ---- */
+.ep .ep-joy {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 28px;
+  padding: 14px 16px;
+  border: 1px solid var(--ep-line);
+  border-radius: 16px;
+  background: var(--ep-tint);
+}
+.ep .ep-joy-face {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #fff;
+  object-fit: cover;
+}
+.ep .ep-joy-body { flex: 1; min-width: 0; }
+.ep .ep-joy-say { margin: 2px 0 10px; font-size: 15px; line-height: 1.45; color: var(--ep-ink); }
+.ep .ep-joy-form { display: flex; gap: 8px; }
+.ep .ep-input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--ep-line);
+  border-radius: 12px;
+  background: var(--ep-card);
+  color: var(--ep-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.ep .ep-input::placeholder { color: var(--ep-mut); opacity: 0.8; }
+.ep .ep-joy-form .ep-btn { height: 46px; padding: 0 18px; }
+.ep .ep-joy-reply { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: var(--ep-ink); }
+.ep .ep-joy-reply:empty { display: none; }
+
+/* ---- Inside the dashboard: a card in the content area ---- */
+.ep-panel {
+  padding: clamp(20px, 4vw, 44px);
+  border-radius: 20px;
+  background: var(--ep-card);
+  border: 1px solid var(--ep-line);
+}
+.ep-panel.ep-flat { padding: 0; border: 0; background: none; border-radius: 0; }
+
+/* ---- You're offline: a window over the page, then a pill ---- */
+.ep-offline {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 15, 22, 0.55);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: ep-fade 0.25s ease both;
+}
+.ep-offline-card {
+  width: min(880px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: clamp(20px, 4vw, 40px);
+  border-radius: 24px;
+  background: var(--ep-bg);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+}
+.ep-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 18px;
+  border-radius: 999px;
+  background: #1f1f2b;
+  color: #fff;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+  font-family: var(--font-body, 'Outfit', 'Segoe UI', system-ui, sans-serif);
+  font-size: 14px;
+  font-weight: 600;
+  transform: translateX(-50%);
+  animation: ep-pill-in 0.3s ease both;
+}
+.ep-pill i { color: #ffc300; }
+.ep-pill span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-pill button {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffc300;
+  color: #1a1a2e;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ep-pill.ep-back { padding-right: 18px; background: #15803d; }
+.ep-pill.ep-back i { color: #fff; }
+
+.ep-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- The drawings ---- */
+.ep .ep-board { cursor: pointer; }
+.ep .ep-board:hover .ep-board-face { fill: #a87c18; }
+.ep .ep-sand { animation: ep-sand 1.1s linear infinite; }
+
+@keyframes ep-rise { from { opacity: 0.4; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ep-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ep-pill-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes ep-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes ep-sand { to { stroke-dashoffset: -16; } }
+
+@media (max-width: 600px) {
+  .ep-main { padding: 96px 0 44px; }
+  .ep-wrap { padding: 0 16px; }
+  .ep-bare-head { padding: 14px 16px; }
+  .ep .ep-lead { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep .ep-art,
+  .ep .ep-sand,
+  .ep .ep-skel,
+  .ep-offline,
+  .ep-pill { animation: none; }
+}

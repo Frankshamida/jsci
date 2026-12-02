@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { Suspense } from 'react';
-import { homeFor, peekReturn, takeReturn } from '@/lib/viewer';
+import { homeFor, takeReturn } from '@/lib/viewer';
+import { markArrival, markWelcome, returnPlan } from '@/lib/returnPlan';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -28,6 +29,8 @@ function AuthCallbackContent() {
   const [splashName, setSplashName] = useState('');
   const [splashVerse, setSplashVerse] = useState(CALLBACK_VERSES[0]);
   const [splashType, setSplashType] = useState('login'); // 'login' or 'signup'
+  // Where it goes next (lib/returnPlan): what they were opening, inside the dashboard.
+  const [goingTo, setGoingTo] = useState(null);
 
   useEffect(() => {
     const handleCallback = async () => {
@@ -118,9 +121,14 @@ function AuthCallbackContent() {
         setSplashName(userData.firstname || 'Friend');
         setSplashVerse(CALLBACK_VERSES[Math.floor(Math.random() * CALLBACK_VERSES.length)]);
         setSplashType(result.created ? 'signup' : 'login');
+        const back = takeReturn(null);
+        const plan = back ? returnPlan(back, userData) : null;
+        if (plan) markArrival(plan);
+        // A new account is greeted by the dashboard's welcome window.
+        if (result.created) markWelcome(plan);
+        setGoingTo(plan);
         setShowSplash(true);
-        // A Guest's home is the landing page; everyone else's, the dashboard.
-        setTimeout(() => router.push(takeReturn(homeFor(userData))), 3000);
+        setTimeout(() => router.push(plan?.href || back || homeFor(userData)), 3000);
 
       } catch (error) {
         console.error('Auth callback error:', error);
@@ -212,7 +220,7 @@ function AuthCallbackContent() {
             }}>
               <div style={{ width: '100%', height: '100%', background: 'linear-gradient(90deg, #926C15, #FFC300)', borderRadius: 3, animation: 'splashBar 2.5s 0.5s ease-in-out forwards', transformOrigin: 'left', transform: 'scaleX(0)' }} />
             </div>
-            <p style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.75rem', animation: 'splashFadeUp 0.6s 1.5s ease both' }}>{peekReturn() ? 'Taking you back...' : 'Entering your dashboard...'}</p>
+            <p style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.75rem', animation: 'splashFadeUp 0.6s 1.5s ease both' }}>{goingTo ? `Taking you to ${goingTo.phrase}…` : 'Entering your dashboard...'}</p>
           </div>
 
           <style>{`

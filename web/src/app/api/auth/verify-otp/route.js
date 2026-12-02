@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { limit, tooManyRequests } from '@/lib/rateLimiter';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
+import { codeMatches } from '@/lib/resetCode';
 // password_resets has RLS on and no policies (supabase/migrations/security_lints.sql):
 // only the server's service-role client can read or write it.
 
@@ -18,15 +19,15 @@ export async function POST(request) {
       return tooManyRequests(attempt.retryAfterSec, 'Too many wrong codes. Please wait a few minutes and request a new one.');
     }
 
-    // Look up the OTP
-    const { data: resetRecord, error } = await supabase
+    // The table keeps only the code's fingerprint (lib/resetCode.js).
+    const address = String(email).trim().toLowerCase();
+    const { data: resetRecord } = await supabase
       .from('password_resets')
-      .select('*')
-      .eq('email', email.trim().toLowerCase())
-      .eq('otp', otp.trim())
-      .single();
+      .select('id, otp, expires_at')
+      .eq('email', address)
+      .maybeSingle();
 
-    if (error || !resetRecord) {
+    if (!resetRecord || !codeMatches(resetRecord.otp, address, otp)) {
       return NextResponse.json({ success: false, message: 'Invalid OTP code' }, { status: 401 });
     }
 

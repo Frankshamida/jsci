@@ -18,6 +18,7 @@
 // next.config.mjs under `afterFiles`, which Next checks BEFORE dynamic routes -
 // so they keep winning over this file and nothing here shadows them.
 
+import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import { headers } from 'next/headers';
 import { supabase } from '@/lib/supabase';
@@ -60,29 +61,48 @@ const CARD_FIELDS = 'id, title, description, event_date, end_date, location, loc
 // own scrape for far longer - the Sharing Debugger's "Scrape Again" clears that.)
 const CARD_TTL_MS = 300_000;
 
-async function eventForSlug(slug) {
-  if (!slug || !supabase) return null;
+const readEvents = () => supabase
+  .from('events')
+  .select(CARD_FIELDS)
+  .eq('is_active', true)
+  .eq('is_published', true)
+  .order('event_date', { ascending: true })
+  .limit(200);
+
+// What a slug opens: { evt, sure }.
+//
+//   evt   the published event it belongs to, or null
+//   sure  whether that answer can be trusted. A miss in the cached list is
+//         checked once more against the table itself, because the list can be
+//         five minutes old and a link to an event published since must still
+//         open. Only a miss confirmed there is sure - with the database
+//         unreachable the page opens as it always has, and the browser tries.
+//
+// cache(): generateMetadata and the page ask the same question in one request,
+// and the second check should not run twice.
+const resolveSlug = cache(async (slug) => {
+  if (!slug || !supabase) return { evt: null, sure: false };
   try {
     const events = await cached('social:event-cards', CARD_TTL_MS, async () => {
-      const { data, error } = await supabase
-        .from('events')
-        .select(CARD_FIELDS)
-        .eq('is_active', true)
-        .eq('is_published', true)
-        .order('event_date', { ascending: true })
-        .limit(200);
+      const { data, error } = await readEvents();
       if (error) throw error;
       return data || [];
     });
     // Same resolution the page uses, so the card and the registration that
     // opens under it can never be for two different events.
-    return findEventBySlug(events, slug);
+    const evt = findEventBySlug(events, slug);
+    if (evt) return { evt, sure: true };
+    const { data, error } = await readEvents();
+    if (error) throw error;
+    return { evt: findEventBySlug(data || [], slug), sure: true };
   } catch {
     // A link must still open when the database is unreachable - it just opens
     // with the site's own card on it.
-    return null;
+    return { evt: null, sure: false };
   }
-}
+});
+
+const eventForSlug = async (slug) => (await resolveSlug(slug)).evt;
 
 export async function generateMetadata({ params }) {
   const origin = requestOrigin();
@@ -117,7 +137,7 @@ export async function generateMetadata({ params }) {
   return eventCardMetadata(evt, url, origin);
 }
 
-export default function EventLinkPage({ params }) {
+export default async function EventLinkPage({ params }) {
   // A dynamic segment matches ANY single path segment, dots included, where the
   // rewrite this replaced matched only letters, digits and hyphens. Left alone,
   // this page would answer /robots.txt, /sitemap.xml and /favicon.ico with 32 KB
@@ -127,6 +147,13 @@ export default function EventLinkPage({ params }) {
   //
   // `slugFromPath` already knows what one of our links looks like - anything it
   // turns down is not a link we gave out.
-  if (!slugFromPath(params?.eventSlug || '')) notFound();
+  const slug = slugFromPath(params?.eventSlug || '');
+  if (!slug) notFound();
+  // Not one of our links either - /children-minitsry, or an event that has
+  // closed. Both get the 404 page (src/app/not-found.js), which tells them
+  // apart and offers the closest pages or what is coming up. It used to open
+  // the home page with a small notice, and answer 200 as if the page were real.
+  const { evt, sure } = await resolveSlug(slug);
+  if (sure && !evt) notFound();
   return <HomePage />;
 }
