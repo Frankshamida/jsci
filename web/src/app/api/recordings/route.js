@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { uploadBufferToCloudinary, deleteFromCloudinary, isCloudinaryUrl } from '@/lib/cloudinary';
+import { ADMIN_ROLES, actorIdOf, requireRole } from '@/lib/actor';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,9 +90,19 @@ export async function GET(request) {
   }
 }
 
+// List of Modules F5 (Manage recordings): only the Admin and the Super Admin
+// upload, edit or delete. Everyone who can open Recordings still lists and
+// plays them (GET, /api/recordings/stream).
+async function managerGate(request, body) {
+  const gate = await requireRole(actorIdOf(request, body), ADMIN_ROLES);
+  return gate.error ? safeJSON({ success: false, message: gate.error }, gate.status) : null;
+}
+
 // ==================== POST ====================
 export async function POST(request) {
   try {
+    const blocked = await managerGate(request);
+    if (blocked) return blocked;
     let contentType = '';
     try { contentType = request.headers.get('content-type') || ''; } catch { contentType = ''; }
 
@@ -250,8 +261,10 @@ export async function PUT(request) {
     } catch (e) {
       return safeJSON({ success: false, message: 'Invalid JSON body' }, 400);
     }
+    const blocked = await managerGate(request, body);
+    if (blocked) return blocked;
 
-    const { id, ...updates } = body || {};
+    const { id, actorId: _actor, ...updates } = body || {};
 
     if (!id) {
       return safeJSON({ success: false, message: 'Recording ID is required' }, 400);
@@ -281,6 +294,8 @@ export async function PUT(request) {
 // ==================== DELETE ====================
 export async function DELETE(request) {
   try {
+    const blocked = await managerGate(request);
+    if (blocked) return blocked;
     let id;
     try {
       const { searchParams } = new URL(request.url);

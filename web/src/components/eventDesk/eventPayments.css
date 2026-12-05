@@ -627,3 +627,13 @@ body.dark-mode .pay-receipt-line > span { color: #c9cdd6; }
 body.dark-mode .pay-receipt-total { background: rgba(224, 180, 74, 0.07); border-color: rgba(224, 180, 74, 0.3); }
 body.dark-mode .pay-receipt-total b { color: #4ade80; }
 body.dark-mode .pay-record-x { border-color: rgba(255, 255, 255, 0.12); color: #a8a29e; }
+
+/* The receipt itself is components/receipts/Receipt (white paper in both
+   modes). Under it, for the desk only: each person's fees, folded away. */
+.pay-receipt .pay-modal-body > .rcp { box-shadow: none; }
+.pay-receipt-more { margin-top: 14px; border: 1px solid #f1e7cc; border-radius: 12px; padding: 0 14px; }
+.pay-receipt-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 0.88rem; font-weight: 600; color: #926c15; }
+.pay-receipt-more[open] > summary { border-bottom: 1px solid #f1e7cc; margin-bottom: 8px; }
+.pay-receipt-more .pay-receipt-person:last-child { border-bottom: 0; }
+body.dark-mode .pay-receipt-more { border-color: rgba(255, 255, 255, 0.1); }
+body.dark-mode .pay-receipt-more > summary { color: #e0b44a; }

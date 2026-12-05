@@ -288,6 +288,7 @@ body.dark-mode .mm-rsvp-btn.going.on { color: #0d2a1b; }
   background: var(--mm-no-bg); color: var(--mm-no-ink); font-size: 14px; line-height: 1.45;
 }
 .mm-alert.soft { background: var(--mm-maybe-bg); color: var(--mm-maybe-ink); }
+.mm-alert.warn { background: var(--mm-maybe-bg); color: var(--mm-maybe-ink); border: 1px solid currentColor; }
 .mm-alert .mm-link { color: inherit; }
 
 .mm-card.skel:hover { transform: none; box-shadow: var(--mm-shadow); }

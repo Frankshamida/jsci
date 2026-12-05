@@ -51,6 +51,8 @@ body.dark-mode .go {
 .go-btn.is-primary { border-color: #ffc300; background: #ffc300; color: #1a1a2e; }
 .go-btn.is-primary:hover { background: #ffd235; }
 .go-btn.is-small { padding: 6px 14px; font-size: 0.8rem; }
+.go-btn:disabled { cursor: default; opacity: 0.7; }
+.go-btn.is-sent { border-color: color-mix(in srgb, #2f9e5b 45%, transparent); background: color-mix(in srgb, #2f9e5b 12%, var(--go-card)); color: #2f9e5b; opacity: 1; }
 .go-btn:focus-visible, .go-more:focus-visible { outline: 3px solid rgba(201, 152, 11, 0.45); outline-offset: 2px; }
 
 .go-notice {
@@ -66,6 +68,7 @@ body.dark-mode .go {
 .go-notice-ic { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--go-card); color: var(--go-gold); font-size: 1rem; }
 .go-notice-text strong { display: block; font-size: 0.98rem; color: var(--go-ink); }
 .go-notice-text span { display: block; margin-top: 2px; font-size: 0.88rem; line-height: 1.5; color: var(--go-muted); }
+.go-notice-text .go-notice-err { color: #c0392b; font-weight: 600; }
 
 .go-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .go-kpi, .go-card {

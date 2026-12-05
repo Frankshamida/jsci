@@ -27,6 +27,18 @@ const sectionWords = (href) => {
   return words[0].toUpperCase() + words.slice(1);
 };
 
+// A service's name for the chip ("Church Services · Wedding Ceremony"): the
+// booking form keeps it with the saved answers (lib/bookingForm), so this page
+// does not load the 40 services; otherwise it is read from the address.
+const SMALL = new Set(['and', 'of', 'the', 'a', 'to', 'for']);
+function serviceName(slug) {
+  try {
+    const d = JSON.parse(localStorage.getItem(`bk-draft:${slug}`) || 'null');
+    if (d?.name) return String(d.name).slice(0, 80);
+  } catch { /* no saved answers */ }
+  return slug.split('-').filter(Boolean).map((w, i) => (i && SMALL.has(w) ? w : w[0].toUpperCase() + w.slice(1))).join(' ');
+}
+
 const PLACES = [
   [/^\/live-services#give/, { chip: 'Tithes & Offering', phrase: 'Tithes & Offering', kind: 'tithes' }],
   [/^\/live-services\?view=midweek/, { chip: 'Midweek Service', phrase: 'the Midweek Service', kind: 'midweek' }],
@@ -36,6 +48,8 @@ const PLACES = [
   [/^\/give(\?|#|$)/, { chip: 'Give', phrase: 'Give', kind: 'giving' }],
   [/^\/church-news/, { chip: 'Church News', phrase: 'Church News', kind: 'news' }],
   [/^\/events(\?|#|$)/, { chip: 'Events', phrase: 'Events', kind: 'events' }],
+  [/^\/church-services/, { chip: 'Book a service', phrase: 'your booking form', kind: 'page' }],
+  [/^\/my-bookings/, { chip: 'My bookings', phrase: 'My bookings', kind: 'section' }],
 ];
 
 /**
@@ -59,6 +73,17 @@ export function returnPlan(path, user) {
   const service = path.match(/^\/(sunday-service|midweek)\/[^/?#]+([?#].*)?$/);
   const general = service ? `/${service[1]}${service[2] || ''}` : path;
   const href = insideHref(general) || path;
+  // Church Services: Book a service, or one service's form with the answers
+  // typed before signing in. `place` names the button: "Create Account and
+  // open Church Services".
+  const svc = href.match(/^\/book-a-service(?:\/([^/?#]+))?/);
+  if (svc) {
+    let slug = '';
+    try { slug = svc[1] ? decodeURIComponent(svc[1]) : ''; } catch { slug = ''; }
+    return slug
+      ? { href, chip: `Church Services · ${serviceName(slug)}`, phrase: 'Church Services', kind: 'book-form', place: 'Church Services' }
+      : { href, chip: 'Church Services · Book a service', phrase: 'Church Services', kind: 'book', place: 'Church Services' };
+  }
   const place = PLACES.find(([re]) => re.test(href));
   if (place) return { href, ...place[1] };
 
@@ -117,6 +142,8 @@ export const WELCOME_COPY = {
   events: { dot: 'gold', line: 'Events is open, with your registration ready to finish.', cta: 'Go to Events' },
   hub: { dot: 'gold', line: 'The Community Hub is right behind this window.', cta: 'Open the Community Hub' },
   'hub-guest': { dot: 'gold', line: 'The Community Hub opens once the church office welcomes you as a member. Say hello to them meanwhile.', cta: 'Message the church office', href: MESSENGER },
+  book: { dot: 'gold', line: 'Church Services is right behind this window. Pick a service and a time; the first pastor free then takes it. It stays in your sidebar under Church Services › Book a service.', cta: 'Choose a service' },
+  'book-form': { dot: 'gold', line: 'Your booking form is right behind this window, with your answers back. It stays in your sidebar under Church Services › Book a service.', cta: 'Finish my request' },
   section: { dot: 'gold', line: 'The page you were opening is right behind this window.', cta: 'Take me there' },
   page: { dot: 'gold', line: 'The page you were on is right behind this window.', cta: 'Take me there' },
 };

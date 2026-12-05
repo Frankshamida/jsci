@@ -12,6 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { evtDate, evtMs } from '@/lib/eventWhen';
+import { QRPH_MARK } from '@/components/giving/PayMarks';
 import './memberEvents.css';
 
 const DAY = 86400000;
@@ -672,6 +673,13 @@ export function EventsTickets({
   formatDateTime,
   formatEventDateTime,
   onPay,
+  // Pay by card (Stripe) - offered on a booking still waiting for payment when
+  // its event takes card. canPayCard(r) says when; onPayCard(r, event) opens it.
+  canPayCard = () => false,
+  onPayCard,
+  // GCash, Maya or QR Ph through HitPay - the same, when the event takes it.
+  canPayWallet = () => false,
+  onPayWallet,
   onCancel,
   onWithdraw,
   onDetails,
@@ -769,6 +777,17 @@ export function EventsTickets({
           : r.status === 'pending_payment'
             ? 'Complete payment to unlock your QR code.'
             : 'Your QR code unlocks once your registration is confirmed.'}</span>
+        {onPayWallet && canPayWallet(r) && (
+          <button type="button" className="mev-btn p mev-sm" onClick={() => onPayWallet(r, fullEvent(r))}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <span className="mev-qrph" aria-hidden="true"><img src={QRPH_MARK} alt="" /></span> GCash · Maya · QR Ph
+          </button>
+        )}
+        {onPayCard && canPayCard(r) && (
+          <button type="button" className="mev-btn p mev-sm" onClick={() => onPayCard(r, fullEvent(r))}>
+            <i className="fas fa-credit-card" aria-hidden="true"></i> Pay by card
+          </button>
+        )}
       </div>
     );
   };
@@ -882,6 +901,8 @@ export function EventsTickets({
                         {!t.done && (
                           <span className="mev-pact">
                             {myRegNeedsPayment(r) && <button type="button" className="mev-mini p" onClick={() => onPay(r, fullEvent(r))}>Pay now</button>}
+                            {onPayWallet && canPayWallet(r) && <button type="button" className="mev-mini p" onClick={() => onPayWallet(r, fullEvent(r))}>GCash · Maya</button>}
+                            {onPayCard && canPayCard(r) && <button type="button" className="mev-mini p" onClick={() => onPayCard(r, fullEvent(r))}>Pay by card</button>}
                             {myRegConfirmed(r) && regQrCodes[r.id] && (
                               <button type="button" className="mev-mini" onClick={() => { setWho((m) => ({ ...m, [t.key]: r.id })); openBig(t, r); }} aria-label={`Show QR code for ${name(r.attendee_name)}`}>QR</button>
                             )}

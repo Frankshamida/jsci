@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import { useRouter, usePathname } from 'next/navigation';
 import './home.css';
 import { withTitleCase } from '@/lib/eventTitle';
-import { sameAddon } from '@/lib/addons';
+import { sameAddon, isStayAddon, stayMapUrl } from '@/lib/addons';
+
 import { eventSlug, findEventBySlug, slugFromPath } from '@/lib/eventSlug';
 import { eventCardTitle } from '@/lib/socialCard';
 import { EVENT_IMAGE_SIZES, eventImageSrcSet, eventImageUrl } from '@/lib/eventImage';
@@ -27,7 +28,10 @@ import { newsDate, newsImage } from '@/lib/news';
 import { evtCountdown, evtDate, evtDayCount, evtMs, evtStatus, evtWhen } from '@/lib/eventWhen';
 import { buildEventsDigest, eventsMentionedIn, evtPlaceLabel } from '@/lib/eventDigest';
 import { PROOF_ACCEPT, PROOF_MAX_BYTES, PROOF_MAX_LABEL, shrinkProofImage } from '@/lib/proofFile';
-import { isCashChannel, channelTypeLabel, channelTypeIcon, eventTakesCash } from '@/lib/paymentChannels';
+import { isCashChannel, isCardChannel, isWalletChannel, channelTypeLabel, channelTypeIcon, eventTakesCash } from '@/lib/paymentChannels';
+import EventCardPay from '@/components/events/EventCardPay';
+import EventWalletPay from '@/components/events/EventWalletPay';
+import { QRPH_MARK } from '@/components/giving/PayMarks';
 import { OTHER_CHURCH, isPlaceholderChurch, normalizeChurchName } from '@/lib/eventFormat';
 import AgeGroupPicker from '@/components/AgeGroupPicker';
 import GuardianPicker from '@/components/GuardianPicker';
@@ -46,6 +50,14 @@ import {
   findTier, hasPriceTiers, isNameOnlyTier, nameOnlyTiers, representativeTiers,
   tierAgeLabel, tierFee,
 } from '@/lib/eventPricing';
+
+// Where an event's accommodation extra puts people up (the event form's
+// Accommodation tab): the hotel, its address and a map link. Null when the
+// extra is not the accommodation one, or no hotel was given.
+const stayOf = (evt, addon) => {
+  if (!addon || !isStayAddon(addon) || !(evt?.accommodation_hotel || evt?.accommodation_address)) return null;
+  return { hotel: evt.accommodation_hotel || '', address: evt.accommodation_address || '', map: stayMapUrl(evt) };
+};
 
 // ============================================
 // DATA
@@ -669,6 +681,9 @@ export default function HomePage() {
   // chosen account's details are shown - the QRs and numbers are long, and only
   // one of them is being paid into.
   const [guestPayChannel, setGuestPayChannel] = useState(null);
+  // Card: the registration is saved, then paid in Stripe's window.
+  // { registrationId, passToken, eventTitle, amount, note }
+  const [guestCardPay, setGuestCardPay] = useState(null);
   const [guestPayPickerOpen, setGuestPayPickerOpen] = useState(false);
   const [copiedField, setCopiedField] = useState('');            // which account number was just copied
   const [addonDetail, setAddonDetail] = useState(null);          // add-on shown in the "why is this here?" popup
@@ -1445,6 +1460,9 @@ export default function HomePage() {
     // receipt to photograph. Asking for either would make the form impossible
     // to finish for the one method that has neither.
     const pickedChannel = eventChannels(guestRegEvent).find((c) => c.id === guestPayChannel);
+    // Card is paid right after, in Stripe's window, and GCash · Maya · QR Ph on
+    // HitPay's page: nothing to type here either.
+    if (pickedChannel && (isCardChannel(pickedChannel) || isWalletChannel(pickedChannel))) return errs;
     if (pickedChannel ? isCashChannel(pickedChannel) : eventTakesCash([], [guestRegForm.paymentMethod])) return errs;
     if (!guestRegForm.paymentReference.trim()) errs.paymentReference = 'Reference number is required.';
     if (!guestRegProof) errs.proof = 'Proof of payment is required.';
@@ -1692,16 +1710,33 @@ export default function HomePage() {
         fd.append('paymentReference', guestRegForm.paymentReference || '');
         if (guestRegProof) fd.append('proof', guestRegProof, proofFileName());
       }
+      const pickedPay = eventChannels(guestRegEvent).find((c) => c.id === guestPayChannel);
+      const payByCard = guestTotalAmount(guestRegEvent) > 0 && isCardChannel(pickedPay);
+      const payByWallet = guestTotalAmount(guestRegEvent) > 0 && isWalletChannel(pickedPay);
       const res = await fetch('/api/events/registrations', { method: 'POST', body: fd });
       const data = await res.json();
       // The Event Pass for each person registered: their QR to save, made from
       // the rows just returned (lib/eventPass cardFromRow) - no second request.
       const rows = Array.isArray(data.data) ? data.data : (data.data ? [data.data] : []);
+      // Paying by card: Stripe's window opens over the thank-you, at once.
+      // GCash · Maya · QR Ph: HitPay's window instead (kind: 'wallet').
+      const cardPay = data.success && (payByCard || payByWallet) && rows[0]?.id
+        ? {
+          kind: payByWallet ? 'wallet' : 'card',
+          registrationId: rows[0].id,
+          passToken: rows[0].pass_token || '',
+          eventTitle: guestRegEvent.title || '',
+          amount: guestTotalAmount(guestRegEvent),
+          note: "You're registered. Pay now to confirm your place.",
+        }
+        : null;
+      if (cardPay) setGuestCardPay(cardPay);
       setGuestRegResult({
         ok: !!data.success,
         message: data.message || (data.success ? 'You are registered!' : 'Something went wrong. Please try again.'),
         passes: data.success ? rows.filter((r) => r && r.pass_token).map((r) => cardFromRow(r, guestRegEvent)) : [],
         passEmail: data.passEmail || null,
+        cardPay,
       });
       // Slots left and the church counts both come off the registration rows, so
       // pull the events again - a group of five has just taken five seats.
@@ -3426,8 +3461,25 @@ ${eventsDigest}`;
                 )}
 
                 <p className="hp-reg-done-note">
-                  <i className="fas fa-circle-info"></i> {guestRegResult.message}
+                  <i className="fas fa-circle-info"></i> {guestRegResult.cardPay
+                    ? (guestRegResult.cardPay.kind === 'wallet'
+                      ? 'Your place is saved. It is confirmed once your GCash, Maya or QR Ph payment goes through.'
+                      : 'Your place is saved. It is confirmed once the card payment goes through.')
+                    : guestRegResult.message}
                 </p>
+                {guestRegResult.cardPay && !guestCardPay && (
+                  <button type="button" className="hp-reg-card-btn" onClick={() => setGuestCardPay(guestRegResult.cardPay)}>
+                    {guestRegResult.cardPay.kind === 'wallet'
+                      ? <><i className="fas fa-qrcode"></i> Pay by GCash, Maya or QR Ph</>
+                      : <><i className="fas fa-credit-card"></i> Pay by card</>}
+                  </button>
+                )}
+                {guestCardPay && guestCardPay.kind !== 'wallet' && (
+                  <EventCardPay {...guestCardPay} backPath={null} onClose={() => setGuestCardPay(null)} />
+                )}
+                {guestCardPay?.kind === 'wallet' && (
+                  <EventWalletPay {...guestCardPay} backPath={null} onClose={() => setGuestCardPay(null)} />
+                )}
 
                 {/* The Event Pass: one per person, to save and show at the desk.
                     Check my registration (the Events section) reads it back. */}
@@ -3730,13 +3782,16 @@ ${eventsDigest}`;
                                 <input type="checkbox" checked={guestRegAddonIds.includes(a.id)} disabled={a.is_required} onChange={() => toggleGuestAddon(a)} />
                                 <span className="hp-reg-addon-text">
                                   <strong>{a.question}</strong>
+                                  {stayOf(guestRegEvent, a) && (
+                                    <small className="hp-reg-addon-stay"><i className="fas fa-hotel"></i> {stayOf(guestRegEvent, a).hotel || stayOf(guestRegEvent, a).address}</small>
+                                  )}
                                   {a.is_required && <small>Required &mdash; included for everyone.</small>}
                                 </span>
                                 <span className="hp-reg-addon-fee">+&#8369;{addonFeeFor(a, findTier(guestRegEvent, guestRegForm.priceTier) || defaultTier(guestRegEvent))}</span>
                               </label>
-                              {(a.details || a.description) && (
+                              {(a.details || a.description || stayOf(guestRegEvent, a)) && (
                                 <button type="button" className="hp-addon-details-btn" onClick={() => setAddonDetail(a)}>
-                                  <i className="fas fa-circle-info"></i> View Details
+                                  <i className="fas fa-circle-info"></i> {stayOf(guestRegEvent, a) ? 'View Details and Map' : 'View Details'}
                                 </button>
                               )}
                             </div>
@@ -4235,12 +4290,16 @@ ${eventsDigest}`;
                               >
                                 {picked ? (
                                   <>
-                                    <span className={`hp-pay-logo ${isCashChannel(picked) && !picked.logo_url ? 'cash' : ''}`} style={{ background: picked.logo_url ? 'transparent' : (picked.logo_color || '#1e3a8a') }}>
+                                    <span className={`hp-pay-logo ${isCashChannel(picked) && !picked.logo_url ? 'cash' : ''}`} style={{ background: picked.logo_url ? 'transparent' : isWalletChannel(picked) ? '#fff' : (picked.logo_color || '#1e3a8a') }}>
                                       {picked.logo_url
                                         ? <img src={picked.logo_url} alt={picked.name} />
                                         : isCashChannel(picked)
                                           ? <span><i className="fas fa-money-bill-wave"></i></span>
-                                          : <span>{channelInitials(picked.name)}</span>}
+                                          : isCardChannel(picked)
+                                            ? <span><i className="fas fa-credit-card"></i></span>
+                                            : isWalletChannel(picked)
+                                              ? <img src={QRPH_MARK} alt="" className="pay-qrph" />
+                                              : <span>{channelInitials(picked.name)}</span>}
                                     </span>
                                     <span className="hp-pay-picker-name">
                                       {picked.name}
@@ -4271,12 +4330,16 @@ ${eventsDigest}`;
                                           clearGuestFieldError('paymentMethod');
                                         }}
                                       >
-                                        <span className={`hp-pay-logo ${isCashChannel(c) && !c.logo_url ? 'cash' : ''}`} style={{ background: c.logo_url ? 'transparent' : (c.logo_color || '#1e3a8a') }}>
+                                        <span className={`hp-pay-logo ${isCashChannel(c) && !c.logo_url ? 'cash' : ''}`} style={{ background: c.logo_url ? 'transparent' : isWalletChannel(c) ? '#fff' : (c.logo_color || '#1e3a8a') }}>
                                           {c.logo_url
                                             ? <img src={c.logo_url} alt={c.name} />
                                             : isCashChannel(c)
                                               ? <span><i className="fas fa-money-bill-wave"></i></span>
-                                              : <span>{channelInitials(c.name)}</span>}
+                                              : isCardChannel(c)
+                                                ? <span><i className="fas fa-credit-card"></i></span>
+                                                : isWalletChannel(c)
+                                                  ? <img src={QRPH_MARK} alt="" className="pay-qrph" />
+                                                  : <span>{channelInitials(c.name)}</span>}
                                         </span>
                                         <span className="hp-pay-picker-name">
                                           {c.name}
@@ -4303,12 +4366,16 @@ ${eventsDigest}`;
                         .map((c) => (
                           <div className="hp-pay-card" key={c.id}>
                             <div className="hp-pay-card-head">
-                              <span className={`hp-pay-logo ${isCashChannel(c) && !c.logo_url ? 'cash' : ''}`} style={{ background: c.logo_url ? 'transparent' : (c.logo_color || '#1e3a8a') }}>
+                              <span className={`hp-pay-logo ${isCashChannel(c) && !c.logo_url ? 'cash' : ''}`} style={{ background: c.logo_url ? 'transparent' : isWalletChannel(c) ? '#fff' : (c.logo_color || '#1e3a8a') }}>
                                 {c.logo_url
                                   ? <img src={c.logo_url} alt={c.name} />
                                   : isCashChannel(c)
                                     ? <span><i className="fas fa-money-bill-wave"></i></span>
-                                    : <span>{channelInitials(c.name)}</span>}
+                                    : isCardChannel(c)
+                                      ? <span><i className="fas fa-credit-card"></i></span>
+                                      : isWalletChannel(c)
+                                        ? <img src={QRPH_MARK} alt="" className="pay-qrph" />
+                                        : <span>{channelInitials(c.name)}</span>}
                               </span>
                               <span className="hp-pay-card-name">{c.name}</span>
                               <span className={`hp-pay-card-type ${c.category}`}>
@@ -4349,7 +4416,17 @@ ${eventsDigest}`;
                             {/* Cash asks for nothing back: no reference exists yet and
                                 there is no receipt to photograph. The payer is told
                                 they are done rather than left looking for a field. */}
-                            {isCashChannel(c)
+                            {isCardChannel(c) ? (
+                              <p className="hp-pay-cash-done hp-pay-card-done">
+                                <i className="fas fa-credit-card"></i>
+                                <span><strong>Nothing to upload.</strong> Tap Register, then type your card into Stripe&apos;s secure form. You&apos;re marked paid as soon as it goes through.</span>
+                              </p>
+                            ) : isWalletChannel(c) ? (
+                              <p className="hp-pay-cash-done hp-pay-card-done">
+                                <i className="fas fa-qrcode"></i>
+                                <span><strong>Nothing to upload.</strong> Tap Register, then pay on HitPay&apos;s page with GCash, or scan the QR Ph code with Maya or any bank app. You&apos;re marked paid as soon as it goes through.</span>
+                              </p>
+                            ) : isCashChannel(c)
                               ? (
                                 <p className="hp-pay-cash-done">
                                   <i className="fas fa-money-bill-wave"></i>
@@ -4437,7 +4514,11 @@ ${eventsDigest}`;
                         </div>
                       )}
 
-                      <p className="hp-reg-note">Your registration is confirmed once an admin verifies your payment.</p>
+                      <p className="hp-reg-note">{isCardChannel(eventChannels(guestRegEvent).find((c) => c.id === guestPayChannel))
+                        ? 'Your registration is confirmed as soon as the card payment goes through.'
+                        : isWalletChannel(eventChannels(guestRegEvent).find((c) => c.id === guestPayChannel))
+                          ? 'Your registration is confirmed as soon as your GCash, Maya or QR Ph payment goes through.'
+                          : 'Your registration is confirmed once an admin verifies your payment.'}</p>
 
                       {guestRegResult && !guestRegResult.ok && (
                         <p className="hp-reg-error"><i className="fas fa-circle-exclamation"></i> {guestRegResult.message}</p>
@@ -4479,6 +4560,19 @@ ${eventsDigest}`;
           <div className="hp-addon-modal" onClick={(e) => e.stopPropagation()}>
             <h3>{addonDetail.question}</h3>
             <div className="hp-addon-modal-fee">+&#8369;{Number(addonDetail.fee) || 0}{addonDetail.is_required ? ' · required' : ' · optional'}</div>
+            {(() => {
+              const st = stayOf(guestRegEvent || detailEvent, addonDetail);
+              return st && (
+                <div className="hp-addon-stay">
+                  <i className="fas fa-hotel" aria-hidden="true"></i>
+                  <div>
+                    <strong>{st.hotel || 'Where you will stay'}</strong>
+                    {st.address && <span>{st.address}</span>}
+                    {st.map && <a href={st.map} target="_blank" rel="noreferrer"><i className="fas fa-map-location-dot"></i> Open in Google Maps</a>}
+                  </div>
+                </div>
+              );
+            })()}
             {addonDetail.description && <p className="hp-addon-modal-lead">{addonDetail.description}</p>}
             {addonDetail.details && <p className="hp-addon-modal-body">{addonDetail.details}</p>}
             <button type="button" className="hp-isom-btn hp-modal-btn" onClick={() => setAddonDetail(null)}>Got it</button>
@@ -4720,6 +4814,24 @@ ${eventsDigest}`;
                     </div>
                   </div>
                 )}
+                {/* Where attendees sleep, when the event offers accommodation and
+                    names the place (Accommodation tab of the event form). */}
+                {(() => {
+                  const stayAddon = (detailEvent.event_addons || []).find(isStayAddon);
+                  const st = stayOf(detailEvent, stayAddon);
+                  return st && (
+                    <div className="hp-evt-info-row">
+                      <i className="fas fa-hotel"></i>
+                      <div>
+                        <span className="hp-evt-info-label">Accommodation</span>
+                        <span>{[st.hotel, st.address].filter(Boolean).join(' · ')}</span>
+                        {st.map && (
+                          <a className="hp-evt-directions" href={st.map} target="_blank" rel="noreferrer"><i className="fas fa-map-location-dot"></i> View on map</a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
                 {detailEvent.max_participants && (() => {
                   const left = detailEvent.slots_left != null
                     ? detailEvent.slots_left

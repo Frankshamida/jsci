@@ -371,7 +371,7 @@ export async function findByCard(rawUid, how, actorId) {
   const card = cards?.[0] || null;
   const result = !card ? 'unknown' : card.is_active ? 'matched' : 'inactive';
   // Log first, so a card nobody owns, tapped again and again, is on record.
-  await supabaseAdmin.from('rfid_scans').insert([{ uid, raw_uid: String(rawUid).slice(0, 128), user_id: card?.user_id || null, result, source: how === 'keyboard' ? 'keyboard' : 'manual', scanned_by: actorId || null }]);
+  await supabaseAdmin.from('rfid_scans').insert([{ uid, raw_uid: String(rawUid).slice(0, 128), user_id: card?.user_id || null, result, source: ['keyboard', 'serial', 'nfc'].includes(how) ? how : 'manual', scanned_by: actorId || null }]);
   if (!card) return { error: 'This card is not registered to anyone yet.' };
   if (!card.is_active) return { error: 'This card was marked lost. Reactivate it under Events RFID first.' };
   await supabaseAdmin.from('rfid_cards').update({ last_seen_at: new Date().toISOString(), scan_count: (card.scan_count || 0) + 1 }).eq('id', card.id);

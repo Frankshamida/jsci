@@ -33,11 +33,13 @@ export function DeskHead({ title, sub, children }) {
   );
 }
 
-// stats: [{ k, v, s, hot }]; split: { label, parts: [{ name, value, color }] }
+// stats: [{ k, v, s, hot }]; split: { label, parts: [{ name, value, color }] },
+// or a list of them, one bar each.
 export function Strip({ stats, split, label = 'Summary' }) {
+  const splits = Array.isArray(split) ? split : split ? [split] : [];
   return (
     <section className="gd-card gd-strip" aria-label={label}>
-      <div className={`gd-stats ${stats.length === 2 ? 'is-two' : ''}`} style={stats.length !== 3 ? { gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` } : undefined}>
+      <div className={`gd-stats ${stats.length === 2 ? 'is-two' : ''} ${stats.length === 4 ? 'is-four' : ''}`} style={stats.length !== 3 ? { '--gd-cols': stats.length } : undefined}>
         {stats.map((x) => (
           <div key={x.k} className={`gd-stat ${x.hot ? 'is-hot' : ''}`}>
             <div className="gd-stat-k">{x.k}</div>
@@ -46,7 +48,7 @@ export function Strip({ stats, split, label = 'Summary' }) {
           </div>
         ))}
       </div>
-      {split && <SplitBar {...split} />}
+      {splits.map((s) => <SplitBar key={s.label} {...s} />)}
     </section>
   );
 }

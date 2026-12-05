@@ -3,6 +3,9 @@ import { requireMinistryUser } from '@/lib/ministryAuth';
 import { churchDate } from '@/lib/ministryApp';
 import { isMonth, loadMonth } from '@/lib/ministrySchedule';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // GET - One month of the schedule: ?month=YYYY-MM (default: this month).
 //   lineups  that month's lineups, with each person's excuse / sub / swap
 //   days     the caller's status on every Sunday and lineup date:

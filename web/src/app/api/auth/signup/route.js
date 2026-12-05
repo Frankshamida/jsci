@@ -5,6 +5,8 @@ import bcrypt from 'bcryptjs';
 import { formatAccountName } from '@/lib/eventFormat';
 import { accountWithName, nameTakenForSelf } from '@/lib/nameClash';
 
+const SERVER_TROUBLE = 'We couldn’t make your account just now. Nothing was saved. Please try again in a minute.';
+
 export async function POST(request) {
   try {
     const body = await request.json();
@@ -12,16 +14,16 @@ export async function POST(request) {
 
     // Validate required fields
     if (!firstname || !lastname || !email || !password) {
-      return NextResponse.json({ success: false, message: 'All required fields must be filled' }, { status: 400 });
+      return NextResponse.json({ success: false, message: 'All required fields must be filled', code: 'MISSING' }, { status: 400 });
     }
 
     // Validate email format
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json({ success: false, message: 'Please enter a valid email address' }, { status: 400 });
+      return NextResponse.json({ success: false, message: 'Please enter a valid email address', field: 'email' }, { status: 400 });
     }
 
     if (password.length < 8) {
-      return NextResponse.json({ success: false, message: 'Password must be at least 8 characters' }, { status: 400 });
+      return NextResponse.json({ success: false, message: 'Password must be at least 8 characters', field: 'password' }, { status: 400 });
     }
 
     // Check if email already exists
@@ -32,13 +34,13 @@ export async function POST(request) {
       .single();
 
     if (existing) {
-      return NextResponse.json({ success: false, message: 'Email already registered. Please use another or login.' }, { status: 409 });
+      return NextResponse.json({ success: false, message: 'Email already registered. Please use another or login.', code: 'EMAIL_TAKEN', field: 'email' }, { status: 409 });
     }
 
     // One full name, one account: lineups record people by name.
     const name = formatAccountName(firstname, lastname);
     const twin = await accountWithName(name.firstname, name.lastname);
-    if (twin) return NextResponse.json({ success: false, message: nameTakenForSelf(twin) }, { status: 409 });
+    if (twin) return NextResponse.json({ success: false, message: nameTakenForSelf(twin), code: 'NAME_TAKEN', field: 'name' }, { status: 409 });
 
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 12);
@@ -63,7 +65,8 @@ export async function POST(request) {
 
     if (error) {
       console.error('Supabase insert error:', error);
-      return NextResponse.json({ success: false, message: 'Error creating account: ' + error.message }, { status: 500 });
+      // The person never sees the database's words; the log keeps them.
+      return NextResponse.json({ success: false, message: SERVER_TROUBLE, code: 'SERVER' }, { status: 500 });
     }
 
     // Signed in from here: the password was typed a moment ago, so asking for
@@ -77,6 +80,6 @@ export async function POST(request) {
     });
   } catch (error) {
     console.error('Signup error:', error);
-    return NextResponse.json({ success: false, message: 'Server error: ' + error.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: SERVER_TROUBLE, code: 'SERVER' }, { status: 500 });
   }
 }

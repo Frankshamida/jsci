@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { requireMinistryUser, fullNameOf, internalJson } from '@/lib/ministryAuth';
+import { requireMinistryUser } from '@/lib/ministryAuth';
 import { canPlot, churchDate } from '@/lib/ministryApp';
 import { splitSubRole } from '@/lib/permissions';
 import { LINEUP_INSTRUMENTS } from '@/lib/userRoles';
-import { POST as createSchedule, PUT as updateSchedule, DELETE as deleteSchedule } from '@/app/api/schedules/route';
+import { saveLineup, deleteLineup } from '@/lib/pawServer';
+import { appActor, appAnswer } from '@/lib/pawApp';
+
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
 
 // ============================================================
 // JSCI Ministry app - the Schedule Plotter's month
@@ -19,12 +23,8 @@ import { POST as createSchedule, PUT as updateSchedule, DELETE as deleteSchedule
 
 const bad = (message, status = 400) => NextResponse.json({ success: false, message }, { status });
 const MONTH = /^\d{4}-\d{2}$/;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_PER_PART = 15;
 const TOKENS = LINEUP_INSTRUMENTS.map((i) => i.token);
-const INSTRUMENT_LABEL = Object.fromEntries(LINEUP_INSTRUMENTS.map((i) => [i.token, i.label]));
 
-const longDate = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 
 // The signed-in Ministry Member, when they may plot.
 async function plotter(request) {
@@ -129,129 +129,37 @@ export async function GET(request) {
   }
 }
 
-// ---- Checking what is sent ----
-
-// Each name must be somebody who can take that part (or was already in it on
-// this lineup, so an old lineup with a since-renamed singer can still be edited).
-// Returns { names } in their saved spelling, or { error }.
-function checkNames(sent, candidates, keep, what) {
-  const known = new Map();
-  [...candidates.map((p) => p.name), ...(keep || [])].forEach((n) => known.set(String(n).trim().toLowerCase(), String(n).trim()));
-  const list = (Array.isArray(sent) ? sent : []).map((n) => String(n || '').trim()).filter(Boolean);
-  if (list.length > MAX_PER_PART) return { error: `Too many in ${what} (${MAX_PER_PART} at most).` };
-  const names = [];
-  for (const n of list) {
-    const name = known.get(n.toLowerCase());
-    if (!name) return { error: `${n} cannot be put in ${what}. Pick from the list.` };
-    if (!names.some((x) => x.toLowerCase() === name.toLowerCase())) names.push(name);
+// ---- POST / PUT / DELETE ----
+// The same rules as the website's Lineup Planner (lib/pawServer.js): one
+// person, one part; nobody excused that day can be put on; one lineup a date;
+// everyone added, moved or taken off is told, and pastors hear if a part is
+// left empty. Media and the call time set on the website are kept.
+async function viaShared(request, run, where) {
+  const auth = await plotter(request);
+  if (auth.response) return auth.response;
+  try {
+    const actor = await appActor(auth.user);
+    if (!actor) return bad('Account not found.');
+    return appAnswer(await run(actor));
+  } catch (error) {
+    console.error(`${where} error:`, error);
+    return bad('Could not save the lineup. Try again.', 500);
   }
-  return { names };
 }
 
-async function readLineup(body, existing) {
-  const date = String(body.date || existing?.schedule_date || '');
-  if (!DAY.test(date)) return { error: 'Pick the date of the lineup.' };
-  const practiceDate = body.practiceDate ? String(body.practiceDate) : null;
-  if (practiceDate && !DAY.test(practiceDate)) return { error: 'Pick a practice date.' };
-  if (practiceDate && practiceDate > date) return { error: 'Practice has to be on or before the lineup date.' };
-  const practiceTime = String(body.practiceTime || '').trim().slice(0, 20) || null;
-
-  const people = await plottablePeople();
-  const leader = checkNames(body.songLeader ? [body.songLeader] : [], people.songLeaders, existing?.song_leader ? [existing.song_leader] : [], 'Song Leader');
-  if (leader.error) return leader;
-  if (!leader.names.length) return { error: 'Pick the Song Leader.' };
-  const backups = checkNames(body.backupSingers, people.backupSingers, existing?.backup_singers, 'Backup Singers');
-  if (backups.error) return backups;
-  const musicians = {};
-  for (const token of TOKENS) {
-    const players = people.musicians.filter((m) => m.instruments.includes(token));
-    const checked = checkNames(body.musicians?.[token], players, existing?.musicians?.[token], INSTRUMENT_LABEL[token]);
-    if (checked.error) return checked;
-    musicians[token] = checked.names;
-  }
-  const dancers = checkNames(body.dancers, people.dancers, existing?.dancers, 'Dancers');
-  if (dancers.error) return dancers;
-
-  const songLeader = leader.names[0];
-  return {
-    lineup: { date, practiceDate, practiceTime, songLeader, backupSingers: backups.names, musicians, dancers: dancers.names },
-    songLeaderId: people.songLeaders.find((p) => p.name.toLowerCase() === songLeader.toLowerCase())?.id || null,
-  };
-}
-
-// ---- POST ----
 export async function POST(request) {
-  const auth = await plotter(request);
-  if (auth.response) return auth.response;
-  try {
-    const body = await request.json();
-    const read = await readLineup(body, null);
-    if (read.error) return bad(read.error);
-    const { lineup, songLeaderId } = read;
-
-    const { data: taken } = await supabase.from('schedules').select('schedule_id').eq('schedule_date', lineup.date).maybeSingle();
-    if (taken) return bad(`There is already a lineup on ${longDate(lineup.date)}. Edit that one instead.`, 409);
-
-    return createSchedule(internalJson('/api/schedules', 'POST', {
-      songLeader: lineup.songLeader,
-      backupSingers: lineup.backupSingers,
-      musicians: lineup.musicians,
-      dancers: lineup.dancers,
-      scheduleDate: lineup.date,
-      practiceDate: lineup.practiceDate,
-      practiceTime: lineup.practiceTime,
-      submittedBy: fullNameOf(auth.user),
-      songLeaderId,
-    }));
-  } catch (error) {
-    console.error('POST /api/ministry/planner error:', error);
-    return bad('Could not save the lineup. Try again.', 500);
-  }
+  const body = await request.json().catch(() => ({}));
+  const { scheduleId, ...rest } = body; // eslint-disable-line no-unused-vars
+  return viaShared(request, (actor) => saveLineup(actor, rest), 'POST /api/ministry/planner');
 }
 
-// ---- PUT ----
 export async function PUT(request) {
-  const auth = await plotter(request);
-  if (auth.response) return auth.response;
-  try {
-    const body = await request.json();
-    const { data: existing } = await supabase.from('schedules').select('*').eq('schedule_id', body.scheduleId || '').maybeSingle();
-    if (!existing) return bad('Lineup not found. It may have been removed.', 404);
-
-    const read = await readLineup(body, existing);
-    if (read.error) return bad(read.error);
-    const { lineup, songLeaderId } = read;
-
-    if (lineup.date !== existing.schedule_date) {
-      const { data: taken } = await supabase.from('schedules').select('schedule_id').eq('schedule_date', lineup.date).maybeSingle();
-      if (taken) return bad(`There is already a lineup on ${longDate(lineup.date)}. Pick another date.`, 409);
-    }
-
-    const leaderChanged = String(existing.song_leader || '').toLowerCase() !== lineup.songLeader.toLowerCase();
-    return updateSchedule(internalJson('/api/schedules', 'PUT', {
-      scheduleId: existing.schedule_id,
-      songLeader: lineup.songLeader,
-      backupSingers: lineup.backupSingers,
-      musicians: lineup.musicians,
-      dancers: lineup.dancers,
-      scheduleDate: lineup.date,
-      practiceDate: lineup.practiceDate,
-      practiceTime: lineup.practiceTime,
-      songLeaderId,
-      notifyLeader: leaderChanged && !!songLeaderId,
-    }));
-  } catch (error) {
-    console.error('PUT /api/ministry/planner error:', error);
-    return bad('Could not save the lineup. Try again.', 500);
-  }
+  const body = await request.json().catch(() => ({}));
+  if (!body.scheduleId) return bad('Lineup not found. It may have been removed.', 404);
+  return viaShared(request, (actor) => saveLineup(actor, body), 'PUT /api/ministry/planner');
 }
 
-// ---- DELETE ----
 export async function DELETE(request) {
-  const auth = await plotter(request);
-  if (auth.response) return auth.response;
   const scheduleId = new URL(request.url).searchParams.get('scheduleId');
-  const { data: existing } = await supabase.from('schedules').select('schedule_id').eq('schedule_id', scheduleId || '').maybeSingle();
-  if (!existing) return bad('Lineup not found. It may have been removed already.', 404);
-  return deleteSchedule(internalJson(`/api/schedules?scheduleId=${encodeURIComponent(existing.schedule_id)}`, 'DELETE'));
+  return viaShared(request, (actor) => deleteLineup(actor, scheduleId), 'DELETE /api/ministry/planner');
 }

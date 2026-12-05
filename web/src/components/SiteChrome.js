@@ -62,6 +62,8 @@ const NAV = [
       { href: '/midweek', label: 'Midweek Service', hint: 'Our online midweek services' },
     ],
   },
+  // Book a Pastor: weddings, dedications, counseling... (components/bookings).
+  { href: '/church-services', label: 'Services', page: 'services' },
   { href: '/news', label: 'News', page: 'news' },
   {
     label: 'Give',
@@ -161,6 +163,10 @@ function AccountMenu({ viewer, live, onOpen, dark, onToggleDark }) {
         <a href={INSIDE.midweek} role="menuitem">
           <i className="fas fa-circle-play" aria-hidden="true"></i>
           <span><strong>Midweek Service</strong><small>Our online midweek services</small></span>
+        </a>
+        <a href="/my-bookings" role="menuitem">
+          <i className="fas fa-calendar-check" aria-hidden="true"></i>
+          <span><strong>My bookings</strong><small>Church services you booked</small></span>
         </a>
         <a href={INSIDE.myGiving} role="menuitem">
           <i className="fas fa-hand-holding-heart" aria-hidden="true"></i>

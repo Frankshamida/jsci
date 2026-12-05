@@ -207,8 +207,9 @@ export async function savePassImage(pass, qr) {
   return 'downloaded';
 }
 
-export default function PassCard({ pass, showEmail = true }) {
-  const qr = usePassQr(pass.path);
+// Save to my phone, Copy link, Email it to me: the pass card's buttons, and the
+// pass page's (PassPageView). busy: '' | 'save' | 'email'; msg: what to say.
+export function usePassActions(pass, qr) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState({ text: '', ok: false });
 
@@ -249,6 +250,13 @@ export default function PassCard({ pass, showEmail = true }) {
       setBusy('');
     }
   };
+
+  return { busy, msg, setMsg, save, copy, email };
+}
+
+export default function PassCard({ pass, showEmail = true }) {
+  const qr = usePassQr(pass.path);
+  const { busy, msg, save, copy, email } = usePassActions(pass, qr);
 
   return (
     <div className="epx-passbox">

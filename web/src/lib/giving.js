@@ -16,17 +16,21 @@ export const isFund = (key) => FUNDS.some((f) => f.key === key);
 export const TITHE_FUNDS = FUNDS.filter((f) => f.key !== 'Donation');
 
 export const STATUSES = {
-  pending: { label: 'Pending', tone: 'warn' },
-  successful: { label: 'Successful', tone: 'ok' },
+  pending: { label: 'Waiting', tone: 'warn' },
+  successful: { label: 'Confirmed', tone: 'ok' },
   failed: { label: 'Failed', tone: 'bad' },
   refunded: { label: 'Refunded', tone: 'off' },
 };
-export const statusLabel = (status) => STATUSES[status]?.label || 'Pending';
+export const statusLabel = (status) => STATUSES[status]?.label || 'Waiting';
 
 // The amounts offered as one tap; any other amount can be typed.
 export const PRESET_AMOUNTS = [100, 500, 1000, 5000];
 export const MIN_AMOUNT = 1;
 export const MAX_AMOUNT = 10_000_000;
+// By card (Stripe Checkout, in pesos): Stripe will not charge less than about
+// US$0.50, and keeps one payment under a million pesos.
+export const CARD_MIN = 50;
+export const CARD_MAX = 999_999;
 
 // "₱1,500" - and "₱1,500.50" when there are centavos.
 export function peso(n) {

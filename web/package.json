@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@emailjs/browser": "^4.4.1",
+    "@stripe/stripe-js": "^10.5.0",
     "@supabase/supabase-js": "^2.45.0",
     "@xmldom/xmldom": "^0.9.12",
     "bcryptjs": "^2.4.3",
@@ -26,7 +27,8 @@
     "qrcode": "^1.5.3",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
-    "react-easy-crop": "^5.5.6"
+    "react-easy-crop": "^5.5.6",
+    "stripe": "^23.2.0"
   },
   "devDependencies": {
     "eslint": "^8.57.0",

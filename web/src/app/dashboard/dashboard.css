@@ -15240,6 +15240,48 @@ body:not(.dark-mode) .wm-footer {
 .um-status-unverified { background: rgba(255, 193, 7, 0.15); color: #d4a017; }
 .um-status-deactivated { background: rgba(220, 53, 69, 0.12); color: #dc3545; }
 
+/* A Guest asked to become a member (Member Request on their Home) */
+.um-request-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(176, 125, 16, 0.12);
+  color: #a16207;
+}
+.um-request-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(201, 152, 11, 0.35);
+  background: rgba(255, 195, 0, 0.1);
+  color: var(--text-primary, #2d2a24);
+  font-size: 0.88rem;
+}
+.um-request-banner > i { color: #a16207; }
+.um-request-banner span { flex: 1; }
+.um-request-banner button {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 14px;
+  background: #ffc300;
+  color: #1a1a2e;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.um-request-banner button:hover { background: #ffd235; }
+
 /* Three-Dot Action Button & Dropdown */
 .um-dots-btn {
   width: 36px;
@@ -28712,6 +28754,80 @@ body.dark-mode .evt-session-list li strong { color: var(--accent); }
 body.dark-mode .evt-addon-row { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.1); }
 body.dark-mode .evt-addon-total { background: rgba(255,255,255,0.06); color: var(--accent); }
 
+/* ---- Extras: Add-On Questions | Accommodation, two tabs (Registration step) ---- */
+.evt-xtabs {
+  display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin: 18px 0 10px; width: fit-content; max-width: 100%;
+  border-radius: 12px; background: rgba(146,108,21,0.07); border: 1px solid var(--border-color, rgba(146,108,21,0.16));
+}
+.evt-xtab {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 16px;
+  border: 0; border-radius: 9px; background: none; cursor: pointer;
+  font-family: inherit; font-size: 0.88rem; font-weight: 700; color: var(--text-secondary, #6c757d);
+}
+.evt-xtab:hover { color: var(--primary); }
+.evt-xtab.on { background: var(--bg-card, #fff); color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+.evt-xtab-n {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px;
+  border-radius: 999px; background: var(--primary); color: #fff; font-size: 0.7rem;
+}
+.evt-xtab-link, .evt-xtab-move button {
+  border: 0; background: none; padding: 0; cursor: pointer; font-family: inherit; font-size: inherit;
+  color: var(--primary); font-weight: 700; text-decoration: underline; text-underline-offset: 3px;
+}
+.evt-xtab-move {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0;
+  padding: 8px 10px; border-radius: 8px; background: #fff8e1; color: #6f520f; font-size: 0.8rem;
+}
+.evt-stay-empty {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 14px; align-items: center;
+  padding: 16px; border-radius: 12px; border: 1.5px dashed var(--border-color, rgba(146,108,21,0.3));
+}
+.evt-stay-empty-ic {
+  width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(146,108,21,0.1); color: var(--primary); font-size: 1.2rem;
+}
+.evt-stay-empty-text { display: grid; gap: 2px; font-size: 0.85rem; color: var(--text-secondary, #6c757d); }
+.evt-stay-empty-text strong { color: var(--text-primary, #333); font-size: 0.95rem; }
+.evt-stay-empty .evt-session-add { grid-column: 1 / -1; justify-self: start; }
+.evt-stay { display: grid; gap: 12px; }
+/* The map takes the full width here, the hotel's name and address under it:
+   beside them its search row (Search, Locate Me) ran into the next column. */
+.evt-stay .evt-loc-split { grid-template-columns: minmax(0, 1fr); }
+.evt-stay .evt-loc-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; }
+@media (min-width: 760px) {
+  .evt-stay .evt-loc-side { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .evt-stay .evt-loc-side .evt-stay-pin { grid-column: 1 / -1; }
+}
+.evt-stay-sec { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-weight: 700; font-size: 0.9rem; color: var(--text-primary, #333); }
+.evt-stay-sec span {
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--primary); color: #fff; font-size: 0.72rem;
+}
+.evt-stay-pin { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.82rem; color: #15803d; }
+.evt-stay-pin.off { color: var(--text-secondary, #6c757d); }
+.evt-stay-pin a { color: var(--primary); font-weight: 700; }
+.evt-stay-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.8rem; }
+.evt-stay-remove {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 14px; cursor: pointer;
+  border-radius: 20px; border: 1.5px solid rgba(220,38,38,0.35); background: none; color: #dc2626;
+  font-family: inherit; font-size: 0.8rem; font-weight: 700;
+}
+.evt-stay-remove:hover { background: rgba(220,38,38,0.08); border-color: #dc2626; }
+@media (min-width: 760px) {
+  .evt-addon-fields.evt-stay-fields { grid-template-columns: 1fr 200px; }
+  .evt-stay-empty { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .evt-stay-empty .evt-session-add { grid-column: auto; }
+}
+body.dark-mode .evt-xtabs { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.1); }
+body.dark-mode .evt-xtab { color: #b9b9c6; }
+body.dark-mode .evt-xtab.on { background: rgba(255,255,255,0.1); color: var(--accent); }
+body.dark-mode .evt-xtab-n, body.dark-mode .evt-stay-sec span { background: var(--accent); color: #1a1a1a; }
+body.dark-mode .evt-xtab-link, body.dark-mode .evt-xtab-move button, body.dark-mode .evt-stay-pin a { color: var(--accent); }
+body.dark-mode .evt-xtab-move { background: rgba(255,210,53,0.1); color: #f5e3a3; }
+body.dark-mode .evt-stay-empty-ic { background: rgba(255,195,0,0.12); color: var(--accent); }
+body.dark-mode .evt-stay-empty-text strong, body.dark-mode .evt-stay-sec { color: #eee; }
+body.dark-mode .evt-stay-pin { color: #4ade80; }
+
 /* ============================================================
    AGE-BASED PRICE GROUPS
    Admin builder (Pricing step) + the chips an attendee picks from.
@@ -37828,3 +37944,67 @@ body.dark-mode .evt-desk-meal.on { background: rgba(74, 222, 128, 0.14); color: 
   font-size: 0.9rem; font-weight: 600; letter-spacing: normal; text-transform: none;
 }
 body.dark-mode .rfid-event-day > span i { color: var(--accent, #e0b64a); }
+
+/* ==== Card payment (Stripe) for events ====
+   Card is a fourth kind of channel beside bank, online and cash, drawn in
+   Stripe's violet so it never reads as a bank. */
+.pm-badge.card,
+.evt-pick-type.card { background: rgba(99,91,255,0.12); color: #4f46e5; }
+body.dark-mode .pm-badge.card,
+body.dark-mode .evt-pick-type.card { background: rgba(99,91,255,0.22); color: #a5a1ff; }
+
+.evt-pick-line.evt-pick-warn .v { font-weight: 600; color: #b45309; }
+body.dark-mode .evt-pick-line.evt-pick-warn .v { color: #fbbf24; }
+
+.pm-cash-hint.pm-card-hint,
+.evt-pay-cash-note.evt-pay-card-note {
+  background: rgba(99,91,255,0.07); border-color: rgba(99,91,255,0.24);
+}
+.pm-cash-hint.pm-card-hint i,
+.evt-pay-cash-note.evt-pay-card-note i { color: #635bff; }
+body.dark-mode .pm-cash-hint.pm-card-hint,
+body.dark-mode .evt-pay-cash-note.evt-pay-card-note {
+  background: rgba(99,91,255,0.12); border-color: rgba(165,161,255,0.3);
+}
+body.dark-mode .pm-cash-hint.pm-card-hint i,
+body.dark-mode .evt-pay-cash-note.evt-pay-card-note i { color: #a5a1ff; }
+
+/* What the Payment methods page says about card: Stripe's state, then how it works. */
+.pm-card-info { display: grid; gap: 10px; margin: 0 0 12px; }
+.pm-card-info .gd-note { margin: 0; }
+.pm-card-info .gd-kv { display: grid; gap: 6px; margin: 0; }
+.pm-card-info .gd-kv > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 8px; align-items: start; }
+.pm-card-info .gd-kv dt { font-size: 13px; color: var(--text-secondary, #6b7280); }
+.pm-card-info .gd-kv dd { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text-primary, #1f2937); overflow-wrap: anywhere; }
+.pm-card-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.pm-card-state i { font-size: 0.85em; }
+.pm-card-state.ok i { color: #16a34a; }
+.pm-card-state.off { color: #b45309 !important; }
+.pm-card-state.off i { color: #d97706; }
+.pm-card-state small { flex-basis: 100%; font-weight: 400; color: var(--text-secondary, #6b7280); }
+.pm-card-state code { font-size: 0.92em; padding: 0 4px; border-radius: 4px; background: rgba(99,91,255,0.1); }
+.pm-card-how { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--text-secondary, #6b7280); }
+.pm-card-how li { display: flex; gap: 8px; align-items: flex-start; }
+.pm-card-how i { color: #635bff; margin-top: 3px; width: 14px; flex: 0 0 auto; text-align: center; }
+.pm-card-test {
+  margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
+  background: rgba(217,119,6,0.1); color: #92400e;
+}
+.pm-card-test i { margin-right: 4px; }
+body.dark-mode .pm-card-info .gd-kv dd { color: #e5e7eb; }
+body.dark-mode .pm-card-state.off { color: #fbbf24 !important; }
+body.dark-mode .pm-card-how i { color: #a5a1ff; }
+body.dark-mode .pm-card-test { background: rgba(217,119,6,0.18); color: #fcd34d; }
+
+/* Change to Give: the receipt is components/receipts/Receipt (white paper in
+   both modes); each person's fees sit under it, folded away. */
+.evt-receipt-modal .evt-modal-body > .rcp { box-shadow: none; }
+.evt-receipt-more { margin-top: 14px; padding: 0 14px; border: 1px solid var(--border-color, #e6e0d0); border-radius: 12px; }
+.evt-receipt-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 0.88rem; font-weight: 600; color: #926c15; }
+.evt-receipt-more > .evt-receipt-person:first-of-type { border-top: 0; }
+body.dark-mode .evt-receipt-more > summary { color: #e0b44a; }
+
+/* GCash · Maya · QR Ph (HitPay): QR Ph's sign on a white circle, light or dark. */
+.pm-logo.pm-logo-qrph { border-color: rgba(26, 26, 46, 0.12); }
+.pm-logo.pm-logo-qrph img.pay-qrph { width: 64%; height: 64%; object-fit: contain; padding: 0; border-radius: 0; }
+.gd-logo.is-wallet img.pay-qrph { width: 66%; height: 66%; object-fit: contain; }

@@ -68,7 +68,11 @@ async function call(url, options) {
     throw new Error('We can\'t reach the server. Please check your internet connection and try again.');
   }
   const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.success === false) throw new Error(json.message || 'Something went wrong. Please try again.');
+  if (!res.ok || json.success === false) {
+    const err = new Error(json.message || 'Something went wrong. Please try again.');
+    err.code = json.code || null;
+    throw err;
+  }
   return json;
 }
 
@@ -179,6 +183,9 @@ function MeetingForm({ editing, ministries, members, defaultMinistries, actorId,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // A worship meeting on a practice or Sunday service: the server warns once,
+  // and a second press schedules it anyway.
+  const [clash, setClash] = useState(null);
   const [touched, setTouched] = useState(false);
   const start = useRef(JSON.stringify(form));
   const dirty = JSON.stringify(form) !== start.current;
@@ -225,16 +232,23 @@ function MeetingForm({ editing, ministries, members, defaultMinistries, actorId,
         location: form.location.trim(),
         ministries: form.ministries,
         startsAt: iso,
+        ignoreClash: !!clash && clash.at === `${iso}|${form.ministries.join(',')}`,
       };
       const json = editing
         ? await post('/api/meetings', { ...body, id: editing.id }, 'PUT')
         : await post('/api/meetings', body);
       onSaved(json.data, json.message);
     } catch (err) {
-      setError(err.message);
+      if (err.code === 'clash') {
+        setClash({ message: err.message, at: `${iso}|${form.ministries.join(',')}` });
+        setError('');
+      } else {
+        setError(err.message);
+      }
       setSaving(false);
     }
   };
+  const clashNow = clash && clash.at === `${iso}|${form.ministries.join(',')}` ? clash.message : '';
 
   const show = (k) => touched && problems[k];
 
@@ -245,7 +259,7 @@ function MeetingForm({ editing, ministries, members, defaultMinistries, actorId,
           <span className="mm-dialog-icon" aria-hidden="true"><i className={`fas ${editing ? 'fa-pen' : 'fa-calendar-plus'}`}></i></span>
           <div>
             <h3 id="mm-form-title">{editing ? 'Edit meeting' : 'Schedule a meeting'}</h3>
-            <p>{editing ? 'People who are coming will be told if the time or place changes.' : 'Everyone in the ministries you choose gets a notice.'}</p>
+            <p>{editing ? 'Everyone invited is told if the time or place changes.' : 'Everyone in the ministries you choose gets a notice. Praise And Worship includes Media.'}</p>
           </div>
           <button type="button" className="mm-x" onClick={onClose} aria-label="Close" disabled={saving}><i className="fas fa-times"></i></button>
         </header>
@@ -309,6 +323,7 @@ function MeetingForm({ editing, ministries, members, defaultMinistries, actorId,
             <span className="mm-count">{form.description.length}/{MEETING_LIMITS.description}</span>
           </label>
 
+          {clashNow && <div className="mm-alert warn" role="alert"><i className="fas fa-calendar-xmark"></i> {clashNow}</div>}
           {error && <div className="mm-alert" role="alert"><i className="fas fa-triangle-exclamation"></i> {error}</div>}
         </div>
 
@@ -317,7 +332,7 @@ function MeetingForm({ editing, ministries, members, defaultMinistries, actorId,
           <button type="submit" className="mm-btn primary" disabled={saving}>
             {saving
               ? <><i className="fas fa-spinner fa-spin"></i> Saving…</>
-              : <><i className={`fas ${editing ? 'fa-check' : 'fa-paper-plane'}`}></i> {editing ? 'Save changes' : 'Schedule & notify'}</>}
+              : <><i className={`fas ${editing ? 'fa-check' : 'fa-paper-plane'}`}></i> {clashNow ? (editing ? 'Save anyway' : 'Schedule anyway') : editing ? 'Save changes' : 'Schedule & notify'}</>}
           </button>
         </footer>
       </form>
@@ -554,7 +569,7 @@ function Skeleton() {
 
 // ---------------------------------------------------------------- the page
 
-export default function MinistryMeetings({ userData, active, onToast, onConfirm }) {
+export default function MinistryMeetings({ userData, active, onToast, onConfirm, hideTitle = false }) {
   const actorId = userData?.id;
   const [view, setView] = useState('upcoming'); // upcoming | mine | past
   const [data, setData] = useState({ upcoming: null, past: null, canSchedule: false, ministries: [], members: {} });
@@ -704,7 +719,7 @@ export default function MinistryMeetings({ userData, active, onToast, onConfirm 
 
   return (
     <div className="mm mm-theme">
-      <h2 className="section-title">Ministry Meetings</h2>
+      {!hideTitle && <h2 className="section-title">Ministry Meetings</h2>}
 
       <div className="mm-bar">
         <div className="mm-intro">

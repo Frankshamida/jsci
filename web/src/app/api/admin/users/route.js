@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import bcrypt from 'bcryptjs';
-import { ROLES, ASSIGNABLE_ROLES, getUserRoles } from '@/lib/permissions';
+import { ROLES, GIVABLE_ROLES, getUserRoles } from '@/lib/permissions';
 import { arrangeRoles, canHoldEventPermissions, getAddableRoles, getRoleChangeEffects, getRoleRemovalEffects, roleDetailsFor, roleSetupError } from '@/lib/userRoles';
 import { formatAccountName, formatPersonName } from '@/lib/eventFormat';
 import { accountWithName, fullNameKey, nameTakenForAdmin } from '@/lib/nameClash';
 import { ADMIN_ROLES, STAFF_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
+import { allRequests, onlyGuest } from '@/lib/memberRequests';
 
 // ---- Who may do what here (checked on the server, not only by the screen) ----
 //   list accounts          Pastor, Admin, Super Admin
@@ -16,8 +17,26 @@ import { ADMIN_ROLES, STAFF_ROLES, actorIdOf, denied, requireRole } from '@/lib/
 //   delete an account      Super Admin only
 //   a Super Admin's account can only be changed by a Super Admin, and the last
 //   active Super Admin cannot be removed, demoted or switched off.
+//   Super Admin itself is never given here: there is only ONE Super Admin
+//   account (GIVABLE_ROLES in lib/permissions.js). Any number of Admins.
 const STAFF_ONLY = [ROLES.PASTOR, ROLES.ADMIN, ROLES.SUPER_ADMIN];
 const no = (message, status = 403) => NextResponse.json({ success: false, message }, { status });
+
+// A line in the audit log for each change to an account, with who did it
+// (Reports & Logs > Audit Logs flags role and account changes for a look).
+const nameOf = (u) => [u?.firstname, u?.lastname].filter(Boolean).join(' ').trim();
+async function logPeople(gate, action, target, text) {
+  try {
+    await supabase.from('audit_logs').insert({
+      user_id: gate.user.id,
+      user_name: gate.name || nameOf(gate.user) || null,
+      action,
+      resource: 'user',
+      resource_id: target?.id ? String(target.id) : null,
+      details: text,
+    });
+  } catch { /* the change itself is done; the log line is a record of it */ }
+}
 async function activeSuperAdmins() {
   const { count } = await supabase.from('users').select('id', { count: 'exact', head: true })
     .eq('role', ROLES.SUPER_ADMIN).neq('is_active', false);
@@ -29,8 +48,15 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // What the User Management table needs of an account, after any change.
 const USER_COLUMNS = 'id, member_id, firstname, lastname, email, ministry, sub_role, role, additional_roles, status, is_active, allowed_event_types, profile_picture';
 
+// A role this screen cannot give: not a role at all, or Super Admin, which
+// only one account holds.
 const roleRejected = (role) => NextResponse.json(
-  { success: false, message: `"${role}" is not a role. Choose one of: ${ASSIGNABLE_ROLES.join(', ')}.` },
+  {
+    success: false,
+    message: role === ROLES.SUPER_ADMIN
+      ? 'There is only one Super Admin. Give this account the Admin role instead.'
+      : `"${role}" is not a role. Choose one of: ${GIVABLE_ROLES.join(', ')}.`,
+  },
   { status: 400 },
 );
 
@@ -83,6 +109,21 @@ export async function GET(request) {
       return NextResponse.json({ success: true, allowed_event_types: allowedEventTypes || [], account });
     }
 
+    // One account's recent changes, from the audit log (User Management >
+    // person panel > Security). Audit logs are the Super Admin's to read.
+    if (action === 'history') {
+      const id = searchParams.get('id');
+      if (!id) return NextResponse.json({ success: false, message: 'id required' }, { status: 400 });
+      const superGate = await requireRole(actorIdOf(request), [ROLES.SUPER_ADMIN]);
+      if (superGate.error) return denied(superGate);
+      const { data, error } = await supabase.from('audit_logs')
+        .select('id, action, details, user_name, created_at')
+        .eq('resource', 'user').eq('resource_id', String(id))
+        .order('created_at', { ascending: false }).limit(8);
+      if (error) throw error;
+      return NextResponse.json({ success: true, data: data || [] }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+
     // The whole list (names and emails) is for staff only.
     const gate = await requireRole(actorIdOf(request), STAFF_ROLES);
     if (gate.error) return denied(gate);
@@ -104,7 +145,11 @@ export async function GET(request) {
 
     const { data, error } = await query;
     if (error) throw error;
-    return NextResponse.json({ success: true, data });
+    // A Guest who pressed Member Request (lib/memberRequests.js): the row
+    // shows it until the account has a member role.
+    const requests = await allRequests().catch((e) => { console.error('member requests:', e?.message || e); return new Map(); });
+    const rows = (data || []).map((u) => (requests.has(u.id) && onlyGuest(u) ? { ...u, member_requested_at: requests.get(u.id) } : u));
+    return NextResponse.json({ success: true, data: rows });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
@@ -130,7 +175,7 @@ export async function POST(request) {
     if (!EMAIL_PATTERN.test(email.trim())) {
       return NextResponse.json({ success: false, message: 'Please enter a valid email address' }, { status: 400 });
     }
-    if (!ASSIGNABLE_ROLES.includes(role)) return roleRejected(role);
+    if (!GIVABLE_ROLES.includes(role)) return roleRejected(role);
 
     const { data: existing } = await supabase.from('users').select('id').eq('email', email.trim().toLowerCase()).single();
     if (existing) {
@@ -153,6 +198,7 @@ export async function POST(request) {
     }).select('id, member_id, firstname, lastname, email, ministry, sub_role, role, status, is_active, created_at, allowed_event_types').single();
 
     if (error) throw error;
+    await logPeople(gate, 'create', data, `Created ${role} account for ${nameOf(data)}`);
     return NextResponse.json({ success: true, data, message: 'User created successfully' });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
@@ -170,8 +216,9 @@ export async function PUT(request) {
     const gate = await requireRole(actorIdOf(request, body), ADMIN_ROLES);
     if (gate.error) return denied(gate);
     const actorIsSuper = getUserRoles(gate.user).includes(ROLES.SUPER_ADMIN);
-    const { data: target } = await supabase.from('users').select('id, role, additional_roles, is_active').eq('id', id).maybeSingle();
+    const { data: target } = await supabase.from('users').select('id, firstname, lastname, role, additional_roles, is_active').eq('id', id).maybeSingle();
     if (!target) return no('User not found', 404);
+    const who = nameOf(target) || 'an account';
     const targetRoles = getUserRoles(target);
     const isSelf = String(gate.user.id) === String(id);
     if (targetRoles.includes(ROLES.SUPER_ADMIN) && !actorIsSuper) {
@@ -199,12 +246,14 @@ export async function PUT(request) {
     if (action === 'deactivate') {
       const { error } = await supabase.from('users').update({ is_active: false, status: 'Deactivated' }).eq('id', id);
       if (error) throw error;
+      await logPeople(gate, 'deactivate', target, `Switched off ${who}'s account`);
       return NextResponse.json({ success: true, message: 'User deactivated' });
     }
 
     if (action === 'activate') {
       const { error } = await supabase.from('users').update({ is_active: true, status: 'Verified' }).eq('id', id);
       if (error) throw error;
+      await logPeople(gate, 'activate', target, `Switched ${who}'s account back on`);
       return NextResponse.json({ success: true, message: 'User activated' });
     }
 
@@ -220,6 +269,7 @@ export async function PUT(request) {
         link: 'my-profile',
       });
       if (notifError) console.error('Failed to send verification notification:', notifError.message);
+      await logPeople(gate, 'verify', target, `Verified ${who}'s account`);
 
       return NextResponse.json({ success: true, message: 'User verified' });
     }
@@ -230,6 +280,7 @@ export async function PUT(request) {
       const hashed = await bcrypt.hash(newPassword, 12);
       const { error } = await supabase.from('users').update({ password: hashed }).eq('id', id);
       if (error) throw error;
+      await logPeople(gate, 'reset_password', target, `Reset ${who}'s password`);
       return NextResponse.json({ success: true, message: 'Password reset successfully' });
     }
 
@@ -242,7 +293,7 @@ export async function PUT(request) {
     // Change the main role
     if (action === 'assign-role') {
       const newRole = updates.role;
-      if (!ASSIGNABLE_ROLES.includes(newRole)) return roleRejected(newRole);
+      if (!GIVABLE_ROLES.includes(newRole)) return roleRejected(newRole);
       if (current.status !== 'Verified') return notVerified();
       if (current.role === newRole) return NextResponse.json({ success: true, message: `Already ${newRole}` });
 
@@ -255,13 +306,14 @@ export async function PUT(request) {
       if (error) throw error;
 
       await notifyRoles(id, `Your role has been changed from "${current.role}" to "${newRole}" by an administrator.`);
+      await logPeople(gate, 'role_change', target, `Changed ${who}'s role from ${current.role} to ${newRole}`);
       return NextResponse.json({ success: true, data, message: `Role updated to ${newRole}` });
     }
 
     // Add a role on top of the main one
     if (action === 'add-role') {
       const role = updates.role;
-      if (!ASSIGNABLE_ROLES.includes(role)) return roleRejected(role);
+      if (!GIVABLE_ROLES.includes(role)) return roleRejected(role);
       if (current.status !== 'Verified') return notVerified();
       if (!getAddableRoles(current).includes(role)) {
         return NextResponse.json({ success: false, message: `"${role}" cannot be added to this account.` }, { status: 400 });
@@ -276,6 +328,7 @@ export async function PUT(request) {
       if (error) throw error;
 
       await notifyRoles(id, `You have been given the "${role}" role by an administrator.`);
+      await logPeople(gate, 'role_add', target, `Gave ${who} the ${role} role`);
       return NextResponse.json({ success: true, data, message: `${role} role added` });
     }
 
@@ -292,6 +345,7 @@ export async function PUT(request) {
       if (error) throw error;
 
       await notifyRoles(id, `Your "${role}" role has been removed by an administrator.`);
+      await logPeople(gate, 'role_remove', target, `Took the ${role} role from ${who}`);
       return NextResponse.json({ success: true, data, message: `${role} role removed` });
     }
 
@@ -302,6 +356,7 @@ export async function PUT(request) {
       }
       const { error } = await supabase.from('users').update({ allowed_event_types: types }).eq('id', id);
       if (error) throw error;
+      await logPeople(gate, 'permission_update', target, `Set what events ${who} may create: ${types.length ? types.join(', ') : 'none'}`);
       return NextResponse.json({ success: true, message: 'Event creation permissions updated' });
     }
 
@@ -333,7 +388,7 @@ export async function PUT(request) {
     const roleChanged = updates.role && updates.role !== current.role;
     let roles = getUserRoles(current);
     if (roleChanged) {
-      if (!ASSIGNABLE_ROLES.includes(updates.role)) return roleRejected(updates.role);
+      if (!GIVABLE_ROLES.includes(updates.role)) return roleRejected(updates.role);
       if (current.status !== 'Verified') return notVerified();
       const effects = getRoleChangeEffects(current, updates.role);
       const setupError = roleSetup(current, effects.roles, updates).error;
@@ -360,6 +415,10 @@ export async function PUT(request) {
     if (error) throw error;
 
     if (roleChanged) await notifyRoles(id, `Your role has been changed from "${current.role}" to "${updates.role}" by an administrator.`);
+    const changed = Object.keys(updateData).filter((k) => !['role', 'additional_roles'].includes(k)).map((k) => k.replace(/_/g, ' '));
+    await logPeople(gate, roleChanged ? 'role_change' : 'update', target, roleChanged
+      ? `Changed ${who}'s role from ${current.role} to ${updates.role}${changed.length ? ` and their ${changed.join(', ')}` : ''}`
+      : `Updated ${who}'s ${changed.join(', ') || 'details'}`);
 
     return NextResponse.json({ success: true, data, message: 'User updated' });
   } catch (error) {
@@ -377,13 +436,14 @@ export async function DELETE(request) {
     const gate = await requireRole(actorIdOf(request), [ROLES.SUPER_ADMIN]);
     if (gate.error) return denied(gate);
     if (String(gate.user.id) === String(id)) return no('You cannot delete your own account.', 400);
-    const { data: target } = await supabase.from('users').select('role, is_active').eq('id', id).maybeSingle();
+    const { data: target } = await supabase.from('users').select('id, firstname, lastname, role, is_active').eq('id', id).maybeSingle();
     if (target?.role === ROLES.SUPER_ADMIN && target.is_active !== false && await activeSuperAdmins() <= 1) {
       return no('This is the last Super Admin. Make someone else a Super Admin first.', 409);
     }
 
     const { error } = await supabase.from('users').delete().eq('id', id);
     if (error) throw error;
+    await logPeople(gate, 'delete', target || { id }, `Deleted ${nameOf(target) ? `${nameOf(target)}'s` : 'an'} account${target?.role ? ` (${target.role})` : ''} for good`);
     return NextResponse.json({ success: true, message: 'User permanently deleted' });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import '../committee-auth.css';
+import { readCommitteeSession, readMainSession, isStaleCommitteeSession, dropCommitteeSession, dropMainSession } from '@/lib/committeeSession';
 
 // The committee's own front door. It takes the SAME email and password the
 // person registered with on the main site - there is no separate committee
@@ -31,11 +32,12 @@ function CommitteeLoginContent() {
   const [splash, setSplash] = useState(null);
 
   useEffect(() => {
-    // Already signed in to the committee portal — go straight through.
-    try {
-      const saved = JSON.parse(sessionStorage.getItem('committeeUser') || localStorage.getItem('committeeUser') || '{}');
-      if (saved.id) { router.replace('/event-committee/dashboard'); return; }
-    } catch { /* corrupt storage — treat as signed out */ }
+    // Already signed in to the committee portal — go straight through. Not
+    // with a session another account left behind (lib/committeeSession):
+    // that one is dropped and this person signs in as themselves.
+    const saved = readCommitteeSession();
+    if (isStaleCommitteeSession(saved)) dropCommitteeSession();
+    else if (saved?.id) { router.replace('/event-committee/dashboard'); return; }
 
     try {
       if (localStorage.getItem('ecRememberMe') === 'true') {
@@ -96,6 +98,10 @@ function CommitteeLoginContent() {
       const result = await response.json();
 
       if (result.success) {
+        // One person per browser: a main-site sign-in left here by somebody
+        // else ends, so the portal never shows one account inside another's.
+        const main = readMainSession();
+        if (main?.id && String(main.id) !== String(result.data?.id)) dropMainSession();
         sessionStorage.setItem('committeeUser', JSON.stringify(result.data));
         localStorage.setItem('committeeUser', JSON.stringify(result.data));
         setSplash(result.data);

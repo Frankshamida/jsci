@@ -24,21 +24,28 @@ body.dark-mode .jg {
 .jg :where(ul) { padding: 0; list-style: none; }
 .jg button { font-family: inherit; cursor: pointer; }
 .jg :is(button, input, a):focus-visible { outline: 3px solid var(--jg-accent); outline-offset: 2px; }
-/* On Chat, above the message box. */
-.jg.lift { bottom: calc(max(24px, env(safe-area-inset-bottom, 0px)) + 118px); }
+/* On Chat, just above the message box: JoyGuide.jsx sets --jg-lift from the
+   box's real top while a conversation is open. With none open ("Pick someone
+   to chat with") there is no box, no --jg-lift, and she stays in her corner.
+   Book a service does the same with its Send bar, which shows on phones only. */
+.jg.lift { bottom: var(--jg-lift, max(24px, env(safe-area-inset-bottom, 0px))); transition: opacity 0.25s, transform 0.25s, bottom 0.25s ease; }
+/* Raised, her window is shorter, so its top stays on screen. */
+.jg.lift .jg-window { max-height: calc(100dvh - var(--jg-lift, 96px) - 24px); }
 /* Joy is already in the chat's message box. */
 body.joy-busy .jg { opacity: 0; transform: scale(0.6); pointer-events: none; }
 body.joy-busy .jg > * { pointer-events: none; }
 
-/* ---- the launcher: the mascot herself, floating ---- */
-.jg-launcher { position: relative; border: none; padding: 0; background: transparent; display: flex; align-items: center; justify-content: center; transition: transform 0.25s ease, opacity 0.25s ease; animation: jgFloat 3.5s ease-in-out infinite; }
+/* ---- the launcher: the mascot herself, standing still in her corner ---- */
+.jg-launcher { position: relative; border: none; padding: 0; background: transparent; display: flex; align-items: center; justify-content: center; transition: transform 0.25s ease, opacity 0.25s ease; }
+/* She has a tip for this page that has not been read yet. */
+.jg-dot { position: absolute; top: 12px; right: 14px; width: 16px; height: 16px; border-radius: 50%; background: #FFC300; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); pointer-events: none; }
+body.dark-mode .jg-dot { border-color: #1e1e1e; }
 .jg-launcher:hover { transform: scale(1.05); }
 .jg-launcher:active { transform: scale(0.95); }
 .jg-launcher img { width: 104px; height: 104px; object-fit: contain; pointer-events: none; user-select: none; }
 .jg.open .jg-launcher { opacity: 0; transform: scale(0.6); pointer-events: none; animation: none; }
-@keyframes jgFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 
-/* ---- the page's tip, above her ---- */
+/* ---- the Chat tour's steps, above her (only when asked for) ---- */
 .jg-tip { position: relative; width: min(310px, calc(100vw - 40px)); margin-bottom: 6px; padding: 12px 14px; border-radius: 16px 16px 4px 16px; background: var(--jg-win); color: var(--jg-text); border: 1.5px solid var(--jg-secondary); box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.35); font-size: 14px; line-height: 1.45; animation: jgPop 0.35s ease; }
 .jg-tip b { display: block; font-size: 12.5px; color: var(--jg-primary); margin-bottom: 2px; }
 body.dark-mode .jg-tip b { color: var(--jg-accent); }
@@ -153,7 +160,7 @@ body.dark-mode .jg-mem li button.is-danger { color: #ff8fb1; }
 
 @media (max-width: 768px) {
   .jg { right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
-  .jg.lift { bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 108px); }
+  .jg.lift { bottom: var(--jg-lift, max(12px, env(safe-area-inset-bottom, 0px))); }
   .jg-launcher img { width: 84px; height: 84px; }
 }
 @media (max-width: 480px) {

@@ -387,3 +387,7 @@ body.dark-mode .mev-fb { background: #24263f; color: #a7a5b9; }
 @media (prefers-reduced-motion: reduce) {
   .mev * { transition: none !important; }
 }
+
+/* QR Ph's sign on the GCash · Maya · QR Ph button. */
+.mev-qrph { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: #fff; vertical-align: middle; }
+.mev-qrph img { display: block; width: 15px; height: 15px; }

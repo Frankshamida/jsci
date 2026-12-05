@@ -7,8 +7,19 @@ import './eventPass.css';
 
 const ICON = { ok: 'fa-check', wait: 'fa-hourglass-half', due: 'fa-coins', bad: 'fa-xmark' };
 
-export default function PassStatus({ pass }) {
-  const s = pass.status || {};
+// The banner on its own: Check my registration shows it above its
+// Registration | Receipt tabs.
+export function PassBanner({ status }) {
+  const s = status || {};
+  return (
+    <div className={`epx-banner ${s.tone || 'wait'}`} role="status">
+      <span className="epx-si"><i className={`fas ${ICON[s.tone] || ICON.wait}`} aria-hidden="true"></i></span>
+      <div><b>{s.title}</b>{s.line && <span>{s.line}</span>}</div>
+    </div>
+  );
+}
+
+export default function PassStatus({ pass, showBanner = true }) {
   const rows = [
     ['Event', pass.event?.title],
     ['Name', pass.name],
@@ -21,10 +32,7 @@ export default function PassStatus({ pass }) {
   ].filter(([, v]) => v);
   return (
     <div className="epx-status">
-      <div className={`epx-banner ${s.tone || 'wait'}`} role="status">
-        <span className="epx-si"><i className={`fas ${ICON[s.tone] || ICON.wait}`} aria-hidden="true"></i></span>
-        <div><b>{s.title}</b>{s.line && <span>{s.line}</span>}</div>
-      </div>
+      {showBanner && <PassBanner status={pass.status} />}
       <dl className="epx-kv">
         {rows.map(([k, v]) => (
           <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>

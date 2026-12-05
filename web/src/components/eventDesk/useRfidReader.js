@@ -50,7 +50,9 @@ import {
 // autoSerial: open a board this browser was given before, by itself. A
 // screen that only borrows the board (a name screen) passes false until it
 // is asked to, so it never takes the port from the desk's dialog.
-export default function useRfidReader({ active = false, onTap, autoSerial = true } = {}) {
+// keyboard: listen for a USB reader that types (false: the screen has its own
+// listener for it, as the Attendance desk does, so a card is not read twice).
+export default function useRfidReader({ active = false, onTap, autoSerial = true, keyboard = true } = {}) {
   // ---- The serial board ----
   const [serialStatus, setSerialStatus] = useState('idle'); // idle|opening|open|error
   const [baud, setBaud] = useState(9600);
@@ -689,7 +691,7 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
      when there is none, and not listening for it is indistinguishable from a
      broken one. */
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || !keyboard) return undefined;
 
     const onKeyDown = (e) => {
       // Anything typed INTO a field belongs to that field. The scan box has
@@ -724,7 +726,7 @@ export default function useRfidReader({ active = false, onTap, autoSerial = true
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active]);
+  }, [active, keyboard]);
 
   /* What to tell somebody standing at the pad. Every reader that is actually
      live gets a mention, because with all of them listening at once "hold it

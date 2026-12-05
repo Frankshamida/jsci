@@ -6,6 +6,9 @@ import { loadMonth, loadMembers, pictureMap } from '@/lib/ministrySchedule';
 import { shapeSwap } from '@/lib/ministrySwaps';
 import { getLatestMinistryApp } from '@/lib/ministryAppRelease';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // The swaps table exists once the 1.3 migration has run; until then, none.
 const orNone = (p) => p.then((r) => (r.error ? { data: [] } : r));
 const countOf = (p) => p.then((r) => (r.error ? 0 : r.count || 0));

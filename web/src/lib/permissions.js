@@ -20,6 +20,15 @@ export const ASSIGNABLE_ROLES = [
   ROLES.PASTOR, ROLES.ADMIN, ROLES.SUPER_ADMIN,
 ];
 
+// The roles User Management can give: every role but Super Admin. The church
+// has exactly ONE Super Admin account (the database holds it to that too:
+// migrations/one_super_admin.sql), so no screen offers the role and the
+// server refuses it. There can be any number of Admins. A new person takes
+// over the Super Admin by having that same account reset to their name, email
+// and password (scripts/reset-staff-account.mjs), which keeps everything the
+// account has done.
+export const GIVABLE_ROLES = ASSIGNABLE_ROLES.filter((r) => r !== ROLES.SUPER_ADMIN);
+
 // Roles retired by migrations/user_roles_restructure.sql. Member became
 // Church Member (or Ministry Member when they had a ministry); Song Leader
 // and Leader became Ministry Member, their extra reach now coming from the
@@ -252,7 +261,6 @@ const TEAM_LEAD_PERMISSIONS = [
 // What the retired Song Leader role added on top: running the song lineup.
 const SONG_LEADER_PERMISSIONS = [
   MODULES.CREATE_SONG_LIST, MODULES.ADD_REMOVE_SONGS, MODULES.UPDATE_SONG_LINEUP, MODULES.ASSIGN_SINGERS,
-  MODULES.UPLOAD_RECORDINGS,
 ];
 
 function positionPermissions(subRole) {
@@ -354,8 +362,9 @@ export const ROLE_PERMISSIONS = {
     // Reports & Profile
     MODULES.GENERATE_REPORTS, MODULES.EXPORT_REPORTS,
     MODULES.VIEW_PROFILE, MODULES.UPDATE_PROFILE, MODULES.LOGOUT,
-    // Recordings
-    MODULES.VIEW_RECORDINGS, MODULES.UPLOAD_RECORDINGS, MODULES.EDIT_RECORDINGS, MODULES.DELETE_RECORDINGS,
+    // Recordings: listen only. Managing them is the Admin's and the Super
+    // Admin's (List of Modules F5; /api/recordings).
+    MODULES.VIEW_RECORDINGS,
     // Events & Schedule view
     MODULES.VIEW_EVENTS, MODULES.VIEW_SCHEDULE,
     // User Events oversight
@@ -395,6 +404,8 @@ export const ROLE_PERMISSIONS = {
     MODULES.SEND_BROADCASTS, MODULES.VIEW_MESSAGES, MODULES.SEND_MESSAGES,
     MODULES.VIEW_PROFILE, MODULES.UPDATE_PROFILE, MODULES.LOGOUT,
     MODULES.VIEW_SCHEDULE,
+    // Community Hub: view, post, like and comment (List of Modules B1, B2)
+    MODULES.VIEW_COMMUNITY_POSTS, MODULES.CREATE_POSTS, MODULES.LIKE_COMMENT_POSTS,
     // Ministry Meetings: see every ministry's, schedule and run them
     MODULES.VIEW_MINISTRY_MEETINGS, MODULES.RSVP_MEETING,
     MODULES.CREATE_MINISTRY_MEETING, MODULES.UPDATE_MINISTRY_MEETING,
@@ -468,14 +479,19 @@ export function getSidebarMenu(role) {
       { id: 'home', icon: 'fas fa-tachometer-alt', label: 'Dashboard', section: 'home' },
       { id: 'live', icon: 'fas fa-tower-broadcast', label: 'Live', section: 'live' },
       { id: 'joyful-cares', icon: 'fas fa-hands-holding-circle', label: 'Joyful Cares', section: 'joyful-cares' },
+      // Book a Pastor (components/bookings): every booking, the pastors' calendars, and their own.
+      { id: 'pastor-bookings', icon: 'fas fa-inbox', label: 'Church Bookings', section: 'pastor-bookings' },
+      { id: 'my-calendar', icon: 'far fa-calendar', label: 'Pastor Calendars', section: 'my-calendar' },
+      { id: 'my-bookings', icon: 'fas fa-calendar-check', label: 'My bookings', section: 'my-bookings' },
       { id: 'users', icon: 'fas fa-users-cog', label: 'User Management', section: 'user-management' },
       { id: 'roles', icon: 'fas fa-shield-alt', label: 'Roles & Permissions', section: 'roles-permissions' },
       { id: 'ministries', icon: 'fas fa-church', label: 'Ministry Management', section: 'ministry-management' },
       { id: 'schedule', icon: 'fas fa-calendar-week', label: 'Weekly Schedule', section: 'weekly-schedule' },
-      { id: 'praise-worship', icon: 'fas fa-hands-praying', label: 'Praise & Worship', section: 'praise-worship' },
-      { id: 'song-playlist', icon: 'fas fa-compact-disc', label: 'Song Playlist', section: 'song-playlist' },
-      { id: 'lineup', icon: 'fas fa-music', label: 'Assign Lineup', section: 'create-lineup' },
-      { id: 'meetings', icon: 'fas fa-handshake', label: 'Ministry Meetings', section: 'ministry-meetings' },
+      { id: 'praise-worship', icon: 'fas fa-sun', label: 'Sundays', section: 'praise-worship' },
+      { id: 'paw-schedule', icon: 'fas fa-calendar-check', label: 'My Schedule', section: 'paw-schedule' },
+      { id: 'lineup', icon: 'fas fa-table-cells-large', label: 'Lineup Planner', section: 'create-lineup' },
+      { id: 'song-playlist', icon: 'fas fa-music', label: 'Songs & Lyrics', section: 'song-playlist' },
+      { id: 'meetings', icon: 'fas fa-handshake', label: 'Meetings', section: 'ministry-meetings' },
       { id: 'events', icon: 'fas fa-calendar-alt', label: 'Events', section: 'events-management' },
       { id: 'community-events', icon: 'fas fa-calendar-day', label: 'Community Events', section: 'community-events' },
       { id: 'announcements', icon: 'fas fa-bullhorn', label: 'Announcements', section: 'announcements-management' },
@@ -517,11 +533,19 @@ export function getSidebarMenu(role) {
     { id: 'home', icon: 'fas fa-home', label: 'Home', section: 'home' },
     { id: 'live', icon: 'fas fa-tower-broadcast', label: 'Live', section: 'live' },
     { id: 'joyful-cares', icon: 'fas fa-hands-holding-circle', label: 'Joyful Cares', section: 'joyful-cares' },
+    // Book a Pastor (components/bookings): what this account booked; a
+    // pastor's requests, calendar and open days; the office's bookings.
+    { id: 'my-bookings', icon: 'fas fa-calendar-check', label: 'My bookings', section: 'my-bookings' },
+    { id: 'my-calendar', icon: 'far fa-calendar', label: 'My Calendar', section: 'my-calendar' },
+    { id: 'pastor-bookings', icon: 'fas fa-inbox', label: 'Bookings', section: 'pastor-bookings' },
+    { id: 'my-availability', icon: 'fas fa-calendar-xmark', label: 'My availability', section: 'my-availability' },
     { id: 'schedule', icon: 'fas fa-calendar-week', label: 'Weekly Schedule', section: 'weekly-schedule' },
-    { id: 'praise-worship', icon: 'fas fa-hands-praying', label: 'Praise & Worship', section: 'praise-worship' },
-    { id: 'song-playlist', icon: 'fas fa-compact-disc', label: 'Song Playlist', section: 'song-playlist' },
-    { id: 'lineup', icon: 'fas fa-music', label: 'Assign Lineup', section: 'create-lineup' },
-    { id: 'meetings', icon: 'fas fa-handshake', label: 'Ministry Meetings', section: 'ministry-meetings' },
+    // My Ministry: five pages, one per job (components/paw).
+    { id: 'praise-worship', icon: 'fas fa-sun', label: 'Sundays', section: 'praise-worship' },
+    { id: 'paw-schedule', icon: 'fas fa-calendar-check', label: 'My Schedule', section: 'paw-schedule' },
+    { id: 'lineup', icon: 'fas fa-table-cells-large', label: 'Lineup Planner', section: 'create-lineup' },
+    { id: 'song-playlist', icon: 'fas fa-music', label: 'Songs & Lyrics', section: 'song-playlist' },
+    { id: 'meetings', icon: 'fas fa-handshake', label: 'Meetings', section: 'ministry-meetings' },
     { id: 'events', icon: 'fas fa-calendar-alt', label: 'Events', section: 'events' },
     { id: 'community-events', icon: 'fas fa-calendar-day', label: 'Community Events', section: 'community-events' },
     { id: 'announcements', icon: 'fas fa-bullhorn', label: 'Announcements', section: 'announcements' },
@@ -587,21 +611,35 @@ export const SECTION_ACCESS = {
   'community-hub': { roles: MEMBERS_AND_UP },
   'messages': { roles: MEMBERS_AND_UP },
   'recordings': { roles: MEMBERS_AND_UP },
-  'reports': { roles: MEMBERS_AND_UP },
+  // List of Modules E4 (View reports and attendance): Pastors, Admins and the
+  // Super Admin. Church and Ministry Members have no Reports page.
+  'reports': { roles: [ROLES.PASTOR, ROLES.ADMIN] },
   'weekly-schedule': { roles: MEMBERS_AND_UP },
   // Ministry work: Ministry Members (Praise & Worship / Media for the PAW screens)
   'ministry-meetings': { roles: [ROLES.MINISTRY_MEMBER, ROLES.PASTOR, ROLES.ADMIN] },
   // Pastors upload; every member reads (lib/sermons.js, /api/sermons).
   'sermons': { roles: MEMBERS_AND_UP },
+  // My Ministry (components/paw). Sundays and Songs & Lyrics: the team,
+  // pastors and admins. My Schedule: the people who serve. The Lineup
+  // Planner: Schedule Plotters and admins (Song Leaders add their songs in
+  // Songs & Lyrics now).
   'praise-worship': { roles: [ROLES.PASTOR, ROLES.ADMIN], ministries: PAW_MINISTRIES },
+  'paw-schedule': { ministries: PAW_MINISTRIES },
   'song-playlist': { roles: [ROLES.PASTOR, ROLES.ADMIN], ministries: PAW_MINISTRIES },
-  // Song Leaders add songs there; Schedule Plotters plot the month there.
-  'create-lineup': { modules: [MODULES.CREATE_SONG_LIST, MODULES.PLAN_LINEUP] },
+  'create-lineup': { modules: [MODULES.PLAN_LINEUP] },
   'my-created-events': { eventTypes: true },
   // Pastoral oversight
   'user-events-oversight': { roles: [ROLES.PASTOR] },
   // The Pastors' care desk (lib/joyfulCares.js, /api/cares).
   'joyful-cares': { roles: [ROLES.PASTOR] },
+  // Book a Pastor (lib/bookings.js, /api/bookings). Anyone signed in books a
+  // service and follows it in My bookings; a pastor answers requests and plans
+  // their days; the office (Admin) sees every booking and reassigns.
+  'my-bookings': { roles: EVERYONE },
+  'book-a-service': { roles: EVERYONE },
+  'pastor-bookings': { roles: [ROLES.PASTOR, ROLES.ADMIN] },
+  'my-calendar': { roles: [ROLES.PASTOR] },
+  'my-availability': { roles: [ROLES.PASTOR] },
   // Dashboard > Give: tithes and offerings, donations, My giving (everyone).
   'give': { roles: EVERYONE },
   'isom-inquiries': { roles: [ROLES.PASTOR, ROLES.ADMIN] },
@@ -860,6 +898,7 @@ export const GUEST_BLOCKED_SECTIONS = new Set(['community-hub']);
 export const SIDEBAR_FEATURE_MAP = {
   'weekly-schedule': 'sidebar.schedule',
   'praise-worship': 'sidebar.praise_worship',
+  'paw-schedule': 'sidebar.praise_worship',
   'song-playlist': 'sidebar.song_playlist',
   'create-lineup': 'sidebar.lineup',
   'ministry-meetings': 'sidebar.meetings',

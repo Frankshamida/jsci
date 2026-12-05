@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
-import { findEventActor, isEventManager } from '@/lib/eventCommittee';
+import { findEventActor, isCommitteeMember, isEventManager } from '@/lib/eventCommittee';
 
 // What a committee member DOES on an event, as opposed to which events they
 // may open. The scope lives on users.committee_events; the roles live here,
@@ -76,14 +76,20 @@ async function logAudit(actor, action, resourceId, details) {
 // GET ?actorId=..            -> every assignment, so the Team table can show
 //                               each member's events and roles in one read
 //     &userId=.. | &eventId=..  -> narrowed to one person, or one event's roster
+//
+// A committee volunteer (not a manager) gets their own rows only, whatever
+// they ask for: List of Modules C8, "View event committee roles and tasks".
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    const actor = await requireManager(searchParams.get('actorId'));
-    if (!actor) return NextResponse.json({ success: false, message: 'Access denied. Admins only.' }, { status: 403 });
+    const actor = await findEventActor(searchParams.get('actorId'));
+    const manager = isEventManager(actor);
+    if (!manager && !isCommitteeMember(actor)) {
+      return NextResponse.json({ success: false, message: 'Access denied. Event committee only.' }, { status: 403 });
+    }
 
     let query = supabase.from('committee_assignments').select(COLUMNS);
-    const userId = searchParams.get('userId');
+    const userId = manager ? searchParams.get('userId') : actor.id;
     const eventId = searchParams.get('eventId');
     if (userId) query = query.eq('user_id', userId);
     if (eventId) query = query.eq('event_id', eventId);

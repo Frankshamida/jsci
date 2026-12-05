@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "SanctuaryHub Demo Cards",
+  "version": "2.0.0",
+  "description": "Stripe test cards for demoing card giving in SanctuaryHub: one click fills Stripe's card field. Test mode only, no real money.",
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "action": { "default_title": "SanctuaryHub Demo Cards", "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" } },
+  "side_panel": { "default_path": "panel.html" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage", "sidePanel", "tabs", "scripting", "clipboardWrite"],
+  "host_permissions": [
+    "https://sanctuaryhub.vercel.app/*",
+    "https://*.vercel.app/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://js.stripe.com/*",
+    "https://checkout.stripe.com/*"
+  ]
+}

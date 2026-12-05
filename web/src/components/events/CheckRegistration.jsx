@@ -4,60 +4,31 @@
 // it opens. Somebody who registered without an account finds their
 // registration three ways, all in the window:
 //
-//   Upload QR   a photo or screenshot of their Event Pass, read in the browser
-//   Scan        the camera, pointed at the pass
+//   Upload QR   a photo or screenshot of their Event Pass - or of their
+//               event receipt, which carries the same QR, big
+//   Scan        the camera, pointed at the pass or the receipt
 //   Type code   the code printed on the pass (JSC-7F3K-2P9Q) and their last name
 //
-// and sees where it stands right there (PassStatus). The QR readers load only
-// when they are used, so the button costs the home page nothing.
+// and sees where it stands right there (PassStatus). A paid registration also
+// has its receipt, under Receipt: saved as a picture, or printed. The QR
+// readers load only when they are used, so the button costs the home page
+// nothing.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './eventPass.css';
 import { codePrefix, tokenFromScan } from '@/lib/eventPass';
-import PassStatus from './PassStatus';
+import { readQrImage } from '@/lib/readQrImage';
+import { printReceipt } from '@/lib/printReceipt';
+import { receiptBrand } from '@/lib/receiptKit';
+import { useBranding } from '@/components/BrandingProvider';
+import Receipt from '@/components/receipts/Receipt';
+import PassStatus, { PassBanner } from './PassStatus';
 import { passQr, savePassImage } from './PassCard';
 
-const READER_ID = 'epx-qr-reader';
-const NOT_PASS = "That QR isn't one of our event passes. A GCash or Maya payment QR won't work here.";
-const NO_QR = "We couldn't find a QR in that picture. Try a clearer screenshot of the pass, or type the code instead.";
-
-// Big phone photos are shrunk first: reading a 12-megapixel picture is slow
-// and no more accurate.
-async function shrink(file) {
-  if (typeof createImageBitmap !== 'function') return file;
-  const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  if (scale === 1) { bmp.close?.(); return file; }
-  const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * scale);
-  c.height = Math.round(bmp.height * scale);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  bmp.close?.();
-  const blob = await new Promise((resolve) => { c.toBlob(resolve, 'image/png'); });
-  return blob ? new File([blob], 'pass.png', { type: 'image/png' }) : file;
-}
-
-// The phone's own QR reader when it has one (fast, nothing to load), else html5-qrcode.
-async function readQr(file) {
-  if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
-    try {
-      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-      const bmp = await createImageBitmap(file);
-      try {
-        const found = await detector.detect(bmp);
-        if (found?.[0]?.rawValue) return found[0].rawValue;
-      } finally { bmp.close?.(); }
-    } catch { /* not supported here: the library below */ }
-  }
-  const { Html5Qrcode } = await import('html5-qrcode');
-  const reader = new Html5Qrcode(READER_ID, { verbose: false });
-  try {
-    return await reader.scanFile(await shrink(file), false);
-  } finally {
-    try { reader.clear(); } catch { /* nothing drawn */ }
-  }
-}
+const NOT_PASS = "That QR isn't one of our event passes or receipts. A GCash or Maya payment QR won't work here.";
+const GIFT_QR = "That's a giving receipt. Check it in My giving, or on the donation drive's page.";
+const NO_QR = "We couldn't find a QR in that picture. Try a clearer screenshot of the pass or receipt, or type the code instead.";
 
 function CameraScan({ onText }) {
   const [state, setState] = useState('idle'); // idle | starting | on | error
@@ -114,7 +85,7 @@ function CameraScan({ onText }) {
       {state !== 'on' && (
         <div className="epx-cam-idle">
           <i className="fas fa-camera" aria-hidden="true"></i>
-          <span>{err || 'Point your camera at the QR on your event pass.'}</span>
+          <span>{err || 'Point your camera at the QR on your event pass or receipt.'}</span>
           <button type="button" className="epx-btn" onClick={start} disabled={state === 'starting'} data-autofocus>
             {state === 'starting' ? 'Starting the camera…' : 'Start the camera'}
           </button>
@@ -124,49 +95,146 @@ function CameraScan({ onText }) {
   );
 }
 
-function Found({ pass, onAgain }) {
+// The attendee's event receipt (components/receipts/Receipt), carrying the
+// Event Pass QR big - so a screenshot of it reads back here like the pass.
+function receiptModel(pass, qr) {
+  const rc = pass.receipt;
+  return {
+    kind: 'Event receipt',
+    noun: 'payment',
+    no: rc.no,
+    amount: rc.amount,
+    purpose: rc.purpose,
+    status: 'Paid',
+    tone: 'ok',
+    rows: [
+      { label: 'Date paid', value: rc.paidAt },
+      { label: 'Name', value: pass.name },
+      { label: 'Paid through', value: rc.method, mark: rc.mark },
+      rc.reference ? { label: 'Reference', value: rc.reference, mono: true } : null,
+    ].filter(Boolean),
+    qrBig: true,
+    qrSrc: qr,
+    qrAlt: 'QR code for this event pass and receipt',
+    qrCode: pass.code,
+    qrLabel: 'Your Event Pass and receipt in one. Show it at the desk, or upload this picture in Check my registration.',
+  };
+}
+
+function Found({ pass, view, onView, onAgain }) {
+  const siteBrand = useBranding();
+  const brand = useMemo(() => receiptBrand(siteBrand), [siteBrand]);
   const [qr, setQr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [note, setNote] = useState({ text: '', ok: true });
   useEffect(() => {
     let live = true;
     passQr(pass.path).then((d) => { if (live) setQr(d); }, () => {});
     return () => { live = false; };
   }, [pass.path]);
 
+  const hasReceipt = !!pass.receipt;
+  const showReceipt = hasReceipt && view === 'receipt';
+  const r = hasReceipt ? receiptModel(pass, qr) : null;
+
   const save = async () => {
-    setBusy(true);
-    setNote('');
+    setBusy('pass');
+    setNote({ text: '', ok: true });
     try {
       const how = await savePassImage(pass, qr);
-      if (how === 'downloaded' || how === 'shared') setNote('Saved.');
+      if (how === 'downloaded' || how === 'shared') setNote({ text: 'Saved.', ok: true });
     } catch {
-      setNote('The picture could not be made here. Take a screenshot instead.');
+      setNote({ text: 'The picture could not be made here. Take a screenshot instead.', ok: false });
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
+  const saveReceipt = async () => {
+    if (!r || !qr) return;
+    setBusy('receipt');
+    setNote({ text: '', ok: true });
+    try {
+      const { saveReceiptImage } = await import('@/lib/receiptImage');
+      const how = await saveReceiptImage(r, brand);
+      if (how === 'downloaded' || how === 'shared') setNote({ text: 'Saved. Upload it here any time to check your registration.', ok: true });
+    } catch {
+      setNote({ text: 'The picture could not be made here. Take a screenshot instead.', ok: false });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const print = () => {
+    const el = document.getElementById('epx-receipt');
+    if (el) printReceipt(el, { title: `Event receipt ${pass.receipt?.no || ''}`.trim() });
+  };
+
+  const tab = (id, label) => (
+    <button
+      type="button"
+      role="tab"
+      id={`epx-show-${id}`}
+      aria-selected={(id === 'receipt') === showReceipt}
+      aria-controls="epx-show-panel"
+      className="epx-tab"
+      onClick={() => { onView(id); setNote({ text: '', ok: true }); }}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <>
-      <PassStatus pass={pass} />
-      <div className="epx-mini">
-        {qr ? <img src={qr} alt="" width="48" height="48" /> : <span className="epx-skel" style={{ width: 48, height: 48 }} aria-hidden="true"></span>}
-        <div><span>Your pass</span><code>{pass.code}</code></div>
-        <button type="button" className="epx-btn" onClick={save} disabled={busy}>
-          <i className={`fas ${busy ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden="true"></i>Save
-        </button>
-      </div>
-      {note && <p className="epx-note ok" aria-live="polite">{note}</p>}
-      <div className="epx-actions">
-        <a className="epx-btn epx-soft" href={pass.path}><i className="fas fa-ticket" aria-hidden="true"></i>Open the full pass</a>
-        {pass.event?.contact && (
-          <a className="epx-btn epx-soft" href={`tel:${String(pass.event.contact).replace(/[^\d+]/g, '')}`}>
-            <i className="fas fa-phone" aria-hidden="true"></i>{pass.event.contact}
-          </a>
+      {hasReceipt && (
+        <>
+          <PassBanner status={pass.status} />
+          <div className="epx-tabs is-two" role="tablist" aria-label="Show">
+            {tab('registration', 'Registration')}
+            {tab('receipt', 'Receipt')}
+          </div>
+        </>
+      )}
+      <div id="epx-show-panel" role={hasReceipt ? 'tabpanel' : undefined} aria-labelledby={hasReceipt ? `epx-show-${showReceipt ? 'receipt' : 'registration'}` : undefined} className="epx-show">
+        {showReceipt ? (
+          <>
+            <div className="epx-receipt-wrap">
+              <Receipt id="epx-receipt" r={r} brand={brand} />
+            </div>
+            <div className="epx-actions epx-receipt-acts">
+              <button type="button" className="epx-btn" onClick={saveReceipt} disabled={busy === 'receipt' || !qr}>
+                <i className={`fas ${busy === 'receipt' ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden="true"></i>Save receipt
+              </button>
+              <button type="button" className="epx-btn epx-soft" onClick={print}>
+                <i className="fas fa-print" aria-hidden="true"></i>Print
+              </button>
+            </div>
+            {note.text && <p className={`epx-note ${note.ok ? 'ok' : ''}`} aria-live="polite">{note.text}</p>}
+            <a className="epx-link epx-center" href={pass.path}>Open the full pass</a>
+          </>
+        ) : (
+          <>
+            <PassStatus pass={pass} showBanner={!hasReceipt} />
+            <div className="epx-mini">
+              {qr ? <img src={qr} alt="" width="48" height="48" /> : <span className="epx-skel" style={{ width: 48, height: 48 }} aria-hidden="true"></span>}
+              <div><span>Your pass</span><code>{pass.code}</code></div>
+              <button type="button" className="epx-btn" onClick={save} disabled={busy === 'pass'}>
+                <i className={`fas ${busy === 'pass' ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden="true"></i>Save
+              </button>
+            </div>
+            {note.text && <p className={`epx-note ${note.ok ? 'ok' : ''}`} aria-live="polite">{note.text}</p>}
+            <div className="epx-actions">
+              <a className="epx-btn epx-soft" href={pass.path}><i className="fas fa-ticket" aria-hidden="true"></i>Open the full pass</a>
+              {pass.event?.contact && (
+                <a className="epx-btn epx-soft" href={`tel:${String(pass.event.contact).replace(/[^\d+]/g, '')}`}>
+                  <i className="fas fa-phone" aria-hidden="true"></i>{pass.event.contact}
+                </a>
+              )}
+            </div>
+          </>
         )}
       </div>
-      <button type="button" className="epx-link epx-back" onClick={onAgain}>← Check another pass</button>
+      <button type="button" className="epx-link epx-back" onClick={onAgain}>← Check another</button>
     </>
   );
 }
@@ -177,6 +245,8 @@ function CheckWindow({ onClose }) {
   const [reading, setReading] = useState('');
   const [error, setError] = useState('');
   const [pass, setPass] = useState(null);
+  // What the result shows: the registration, or its receipt.
+  const [view, setView] = useState('registration');
   const [code, setCode] = useState('');
   const [last, setLast] = useState('');
   const [over, setOver] = useState(false);
@@ -228,19 +298,19 @@ function CheckWindow({ onClose }) {
 
   const fromText = (text, label) => {
     const token = tokenFromScan(text);
-    if (!token) { setError(NOT_PASS); setPhase('pick'); return; }
+    if (!token) { setError(/\/giving\/receipt\//.test(String(text || '')) ? GIFT_QR : NOT_PASS); setPhase('pick'); return; }
     lookup(() => fetch(`/api/events/pass?token=${token}`, { cache: 'no-store' }), label);
   };
 
   const onFile = async (file) => {
     if (!file) return;
-    if (file.type && !file.type.startsWith('image/')) { setError('Choose a picture (a photo or screenshot of the pass).'); return; }
+    if (file.type && !file.type.startsWith('image/')) { setError('Choose a picture (a photo or screenshot of the pass or receipt). Got a PDF? Take a screenshot of it.'); return; }
     const my = ++req.current;
     setPhase('reading');
     setReading(file.name || 'Your picture');
     setError('');
     try {
-      const text = await readQr(file);
+      const text = await readQrImage(file);
       if (my !== req.current) return;
       fromText(text, file.name || 'Your picture');
     } catch {
@@ -259,7 +329,7 @@ function CheckWindow({ onClose }) {
     }), code.toUpperCase());
   };
 
-  const again = () => { req.current += 1; setPass(null); setError(''); setPhase('pick'); };
+  const again = () => { req.current += 1; setPass(null); setView('registration'); setError(''); setPhase('pick'); };
   const pickTab = (t) => { setTab(t); setError(''); };
 
   const tabBtn = (id, label) => (
@@ -270,14 +340,14 @@ function CheckWindow({ onClose }) {
 
   return createPortal(
     <div className="epx-modal" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="epx-win" ref={winRef} role="dialog" aria-modal="true" aria-labelledby="epx-title">
+      <div className={`epx-win ${phase === 'result' && pass?.receipt ? 'is-wide' : ''}`} ref={winRef} role="dialog" aria-modal="true" aria-labelledby="epx-title">
         <div className="epx-head">
           <span className="epx-cta-icon"><i className="fas fa-qrcode" aria-hidden="true"></i></span>
           <div><h2 id="epx-title">Check my registration</h2><small>No account needed</small></div>
           <button type="button" className="epx-x" onClick={onClose} aria-label="Close"><i className="fas fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div className="epx-body">
-          {phase === 'result' && pass && <Found pass={pass} onAgain={again} />}
+          {phase === 'result' && pass && <Found pass={pass} view={view} onView={setView} onAgain={again} />}
 
           {phase === 'reading' && (
             <div className="epx-reading" role="status">
@@ -304,8 +374,8 @@ function CheckWindow({ onClose }) {
                     onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer?.files?.[0]); }}
                   >
                     <span className="epx-drop-icon"><i className="fas fa-arrow-up-from-bracket" aria-hidden="true"></i></span>
-                    <b>Drop your event pass here</b>
-                    <small>or choose a photo or screenshot of the QR</small>
+                    <b>Drop your event pass or receipt here</b>
+                    <small>or choose a photo or screenshot of either one</small>
                     <span className="epx-btn">Choose a photo</span>
                     <input
                       type="file"
@@ -331,10 +401,9 @@ function CheckWindow({ onClose }) {
                   </form>
                 )}
               </div>
-              <p className="epx-safe"><i className="fas fa-lock" aria-hidden="true"></i><span>A pass opens only its own registration. Nobody else&apos;s details are ever shown.</span></p>
+              <p className="epx-safe"><i className="fas fa-lock" aria-hidden="true"></i><span>A pass or receipt opens only its own registration. Nobody else&apos;s details are ever shown.</span></p>
             </>
           )}
-          <div id={READER_ID} className="epx-hidden-reader" aria-hidden="true"></div>
         </div>
       </div>
     </div>,
@@ -353,7 +422,7 @@ export default function CheckRegistration({ className = '' }) {
     <>
       <button ref={btn} type="button" className={`epx-cta ${className}`} onClick={() => setOpen(true)} aria-haspopup="dialog">
         <span className="epx-cta-icon"><i className="fas fa-qrcode" aria-hidden="true"></i></span>
-        <span className="epx-cta-text"><b>Check my registration</b><small>Upload or scan your pass</small></span>
+        <span className="epx-cta-text"><b>Check my registration</b><small>Upload or scan your pass or receipt</small></span>
         <i className="fas fa-chevron-right epx-cta-go" aria-hidden="true"></i>
       </button>
       {open && <CheckWindow onClose={close} />}

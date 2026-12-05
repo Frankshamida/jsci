@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
-import { requireMinistryUser, fullNameOf, internalJson } from '@/lib/ministryAuth';
+import { requireMinistryUser, fullNameOf } from '@/lib/ministryAuth';
 import { canPlot, churchDate, addDays } from '@/lib/ministryApp';
 import { lineupParts } from '@/lib/userRoles';
 import { applySwap, shapeSwap, swapProblem } from '@/lib/ministrySwaps';
-import { PUT as updateSub } from '@/app/api/lineup/substitutes/route';
+import { decideExcuse, decideSub } from '@/lib/pawServer';
+import { appActor, appAnswer } from '@/lib/pawApp';
+
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
 
 // ============================================================
 // JSCI Ministry app - what the Schedule Plotter approves
@@ -160,38 +164,13 @@ export async function PUT(request) {
     const adminNote = String(note || '').trim().slice(0, 300) || null;
     const noteLine = adminNote ? ` Note: ${adminNote}` : '';
 
-    // ---- Excuse ----
-    if (kind === 'excuse') {
-      const { data: excuse } = await supabase.from('lineup_excuses').select('*').eq('id', id).maybeSingle();
-      if (!excuse) return bad('Excuse not found. It may have been taken back.', 404);
-      if (excuse.status !== 'Pending') return bad(`This excuse was already ${String(excuse.status).toLowerCase()}.`, 409);
-      // Only while still pending, so two plotters never both decide it.
-      const { data: changed, error } = await supabase.from('lineup_excuses')
-        .update({ status: approve ? 'Approved' : 'Rejected', reviewed_by: reviewer, admin_note: adminNote })
-        .eq('id', id).eq('status', 'Pending').select('id');
-      if (error) throw error;
-      if (!changed?.length) return bad('Somebody else just decided this excuse.', 409);
-      const when = longDate(excuse.excuse_date);
-      await notify([{
-        user_id: excuse.user_id,
-        title: approve ? `✅ Excuse Approved (${excuse.role_type || 'Song Leader'})` : `❌ Excuse Not Approved (${excuse.role_type || 'Song Leader'})`,
-        message: approve
-          ? `Your excuse for ${when} was approved by ${reviewer}.${noteLine}`
-          : `Your excuse for ${when} was not approved by ${reviewer}. Please talk to the Schedule Plotter.${noteLine}`,
-        type: 'lineup',
-        link: 'praise-worship',
-      }]);
-      return NextResponse.json({ success: true, message: approve ? `${first(excuse.user_name)} is excused on ${when}.` : 'Excuse rejected.' });
-    }
-
-    // ---- Substitute request ----
-    if (kind === 'sub') {
-      const { data: sub } = await supabase.from('lineup_substitutes').select('id, status').eq('id', id).maybeSingle();
-      if (!sub) return bad('Request not found. It may have been cancelled.', 404);
-      if (sub.status !== 'Pending Admin') return bad('This request was already decided.', 409);
-      return updateSub(internalJson('/api/lineup/substitutes', 'PUT', {
-        id, action: approve ? 'admin-approve' : 'admin-reject', reviewedBy: reviewer, adminNote,
-      }));
+    // ---- Excuse / substitute request: the shared rules (lib/pawServer.js),
+    // so the member is told, and an empty part reaches the pastors, exactly as
+    // on the website. ----
+    if (kind === 'excuse' || kind === 'sub') {
+      const actor = await appActor(user);
+      if (!actor) return bad('Account not found.');
+      return appAnswer(kind === 'excuse' ? await decideExcuse(actor, id, approve, note) : await decideSub(actor, id, approve, note));
     }
 
     // ---- Swap ----

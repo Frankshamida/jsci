@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { GivingShell, givingMetadata } from '@/components/giving/givingPage';
 import DonationGallery from '@/components/giving/DonationGallery';
 import DonationJar from '@/components/giving/DonationJar';
+import GiftFromPicture from '@/components/giving/GiftFromPicture';
 import { campaignPath } from '@/lib/giving';
 import { publishedCampaigns, safely } from '@/lib/givingServer';
 
@@ -50,6 +51,10 @@ export default async function DrivePage({ params }) {
           )}
           <aside className="gv-drive-side" aria-label="The jar">
             <DonationJar campaign={drive} />
+            {/* Check a gift from its Gift QR or receipt (closed until asked). */}
+            <div className="gv-gfp-slot">
+              <GiftFromPicture startOpen={false} />
+            </div>
           </aside>
           {drive.story && (
             <section className="gv-card gv-drive-story" aria-labelledby="gv-story-title">

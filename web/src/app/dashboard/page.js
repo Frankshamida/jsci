@@ -4,17 +4,20 @@ import { Fragment, useEffect, useLayoutEffect, useState, useRef, useCallback, us
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { ROLES, LEGACY_ROLES, ASSIGNABLE_ROLES, MODULES, hasPermission, hasAnyPermission, getUserRoles, getEffectiveRole, splitSubRole, getSidebarMenu, getDashboardType, FEATURE_CONTROLS, getFeaturesByCategory, getFeatureCategories, isFeatureEnabled, SIDEBAR_FEATURE_MAP, SIDEBAR_ACTION_FEATURES, isSidebarItemEnabled } from '@/lib/permissions';
-import { ROLE_DESCRIPTIONS, MINISTRY_ROLES, PASTOR_TITLES, getMinistryRole, parseMinistryCards, buildMinistryCards, ministryCardsError, ministriesOf, hasMinistryRole, parsePastorTitles, describeRoleDetails, getRoleChangeEffects, getRoleRemovalEffects, getAddableRoles, arrangeRoles, rolesNeedingSetup, canHoldEventPermissions, isLegacyRole, canOpenSection, getUserDashboards, MAIN_DASHBOARD, COMMITTEE_DASHBOARD } from '@/lib/userRoles';
+import { ROLES, LEGACY_ROLES, GIVABLE_ROLES, MODULES, hasPermission, hasAnyPermission, getUserRoles, getEffectiveRole, getSidebarMenu, getDashboardType, FEATURE_CONTROLS, getFeaturesByCategory, getFeatureCategories, isFeatureEnabled, SIDEBAR_FEATURE_MAP, SIDEBAR_ACTION_FEATURES, isSidebarItemEnabled } from '@/lib/permissions';
+import { getMinistryRole, ministriesOf, hasMinistryRole, describeRoleDetails, canOpenSection, getUserDashboards, MAIN_DASHBOARD, COMMITTEE_DASHBOARD } from '@/lib/userRoles';
 import { BED_TYPES, MAX_PAX, ROOM_OCCUPANCY, ROOM_QUEUE_STATUSES, bedsSleep, bedsToText, compareRoomNumbers, occupancyLabel, parseRoomNumbers, reservedLabel, roomEntitlement, roomHold, roomTypeName, accommodationAddons } from '@/lib/rooms';
 import { supabase } from '@/lib/supabase';
 import {
   normalizeUid, isPlausibleUid, formatUid, sameCard, wedgeCapture, WEDGE_IDLE_RESET_MS,
   REPEAT_TAP_MS, serialLineUid, explainSerialError, isPortBusy,
 } from '@/lib/rfid';
-import { sameAddon } from '@/lib/addons';
+import { sameAddon, isStayAddon, stayMapUrl } from '@/lib/addons';
 import { exemptCreditLeft, extraNetFee } from '@/lib/exemption';
 import { receiptOf } from '@/lib/receipt';
+import Receipt from '@/components/receipts/Receipt';
+import { eventReceiptNo, receiptBrand, receiptMoney, receiptWhen, receiptWords } from '@/lib/receiptKit';
+import { printReceipt } from '@/lib/printReceipt';
 import { PH_PROVINCES } from '@/lib/phPlaces';
 import EventsBoard from '@/components/events/EventsBoard';
 import { EventStepRail, EventStepBanner, EventPreviewCard, EventJoyNotes, EventJoyDraft, JoySuggestBtn, JoySuggestRow, JoyMark, EventReview, makeEventPoster, formFeeText, formWhenText } from '@/components/events/EventEditorParts';
@@ -25,6 +28,7 @@ import { announceDeskChange, followDeskChanges } from '@/lib/deskSync';
 import { publishMealsDisplay, MEAL_LINE_BUSY, mealForNow } from '@/lib/mealsDisplay';
 import { checkinTapFrom, publishCheckinDisplay } from '@/lib/checkinDisplay';
 import { POLL_MS, useSmartPoll } from '@/lib/pollingConfig';
+import { dropCommitteeSession } from '@/lib/committeeSession';
 import { printReport, buildPrintHtml, buildXlsx, buildDocx, buildCsv, downloadBlob, safeFilename } from '@/lib/exportDoc';
 import { buildPdf, loadLogoJpeg } from '@/lib/pdfWriter';
 import ChatApp from '@/components/chat/ChatApp';
@@ -34,6 +38,9 @@ import SmartImage from '@/components/SmartImage';
 import AnimatedNumber from '@/components/AnimatedNumber';
 import VerifyFindModal from '@/components/eventDesk/VerifyFindModal';
 import { EventsHeader, EventsBrowse, EventsTickets } from '@/components/events/MemberEvents';
+import EventCardPay from '@/components/events/EventCardPay';
+import EventWalletPay from '@/components/events/EventWalletPay';
+import { QRPH_MARK } from '@/components/giving/PayMarks';
 import BibleReader from '@/components/bible/BibleReader';
 import AgeGroupPicker from '@/components/AgeGroupPicker';
 import GuardianPicker from '@/components/GuardianPicker';
@@ -70,6 +77,12 @@ import BrandLockup from '@/components/sidebar/BrandLockup';
 import { buildSidebar, sidebarLayoutKey, isItemActive } from '@/lib/sidebarLayout';
 import { usePastors } from '@/lib/usePastors';
 import JoyfulCares from '@/components/cares/JoyfulCares';
+import MyBookings from '@/components/bookings/MyBookings';
+import BookAService from '@/components/bookings/BookAService';
+import PastorBookings from '@/components/bookings/PastorBookings';
+import PastorCalendar from '@/components/bookings/PastorCalendar';
+import PastorAvailability from '@/components/bookings/PastorAvailability';
+import '@/components/bookings/bookings.css';
 import DashboardGiving from '@/components/giving/DashboardGiving';
 import DashboardNews from '@/components/news/DashboardNews';
 import { insideStory } from '@/lib/insidePaths';
@@ -87,8 +100,19 @@ import EventPaymentsTab from '@/components/eventDesk/EventPaymentsTab';
 import RoomListImport from '@/components/accommodation/RoomListImport';
 import RoomSheetPanel from '@/components/accommodation/RoomSheetPanel';
 import RoomBoard from '@/components/accommodation/RoomBoard';
-import MonthlyPlanner from '@/components/lineup/MonthlyPlanner';
-import LineupAttendance from '@/components/lineup/LineupAttendance';
+// My Ministry pages (components/paw), loaded when one is opened.
+const pawLoading = () => <div className="paw-lazy" style={{ padding: 48, textAlign: 'center', color: 'var(--text-secondary, #777)' }}><i className="fas fa-spinner fa-spin"></i></div>;
+const SundaysView = dynamic(() => import('@/components/paw/SundaysView'), { ssr: false, loading: pawLoading });
+const MyScheduleView = dynamic(() => import('@/components/paw/MyScheduleView'), { ssr: false, loading: pawLoading });
+const PlannerView = dynamic(() => import('@/components/paw/PlannerView'), { ssr: false, loading: pawLoading });
+const SongsView = dynamic(() => import('@/components/paw/SongsView'), { ssr: false, loading: pawLoading });
+const MeetingsView = dynamic(() => import('@/components/paw/MeetingsView'), { ssr: false, loading: pawLoading });
+// Reports & Logs (components/reportsLogs), loaded when one is opened.
+const ReportsPage = dynamic(() => import('@/components/reportsLogs/ReportsPage'), { ssr: false, loading: pawLoading });
+const AuditLogsPage = dynamic(() => import('@/components/reportsLogs/AuditLogsPage'), { ssr: false, loading: pawLoading });
+const CloudUsagePage = dynamic(() => import('@/components/reportsLogs/CloudUsagePage'), { ssr: false, loading: pawLoading });
+// User Management (components/userManagement): only Admins open it, so only they download it.
+const UserManagement = dynamic(() => import('@/components/userManagement/UserManagement'), { ssr: false, loading: pawLoading });
 import AttendanceDesk from '@/components/attendance/AttendanceDesk';
 import DeskModeTabs, { DESK_MODES } from '@/components/eventDesk/DeskModeTabs';
 import RfidEventsHome from '@/components/rfidPage/RfidEventsHome';
@@ -118,7 +142,7 @@ import { DeskHead, Tabs as DeskTabs } from '@/components/giving/desk';
 import FeaturedGiving from '@/components/giving/FeaturedGiving';
 import { ReactionIcon, ReactionBurst, REACTION_PLAY_MS, preloadReactionIcons, prefersReducedMotion, reactionPlaySrc } from '@/components/community/ReactionIcon';
 import {
-  PAYMENT_CATEGORIES, isCashChannel, isCashPayment, channelTypeLabel, channelTypeIcon,
+  PAYMENT_CATEGORIES, isCashChannel, isCardChannel, isWalletChannel, isCashPayment, channelTypeLabel, channelTypeIcon,
   channelHasAccount, channelNeedsProof, channelNameLabel, channelNamePlaceholder,
   channelNotesLabel, channelNotesPlaceholder, defaultChannelColor, eventTakesCash, isCashMethodName,
 } from '@/lib/paymentChannels';
@@ -402,7 +426,7 @@ const VALID_SECTIONS = new Set([
   'bible-reader', 'cloudinary-usage', 'community-events', 'community-hub', 'create-lineup',
   'daily-quote', 'developers', 'events', 'events-management', 'giving-management', 'isom-management', 'social-media',
   'messages', 'ministry-management', 'ministry-meetings', 'ministry-oversight', 'my-created-events', 'news-management',
-  'my-profile', 'permissions-control', 'praise-worship', 'recordings', 'reports', 'roles-permissions',
+  'my-profile', 'paw-schedule', 'permissions-control', 'praise-worship', 'recordings', 'reports', 'roles-permissions',
   'spiritual-assistant', 'system-config', 'terms-conditions', 'user-events-oversight',
   'user-management', 'weekly-schedule', 'sermons', 'joyful-cares', 'give', 'visit-requests',
   // Dashboard > Church News; a story is /church-news/<slug> (components/news/DashboardNews).
@@ -413,6 +437,11 @@ const VALID_SECTIONS = new Set([
   // Song Playlist, ISOM inquiries and Payment methods open from buttons in the
   // dashboard; without them here a reload of their address went to Home.
   'song-playlist', 'isom-inquiries', 'payment-methods',
+  // Book a Pastor (components/bookings): what this account booked; a pastor's
+  // requests, calendar and open days. The office sees every booking.
+  'my-bookings', 'pastor-bookings', 'my-calendar', 'my-availability',
+  // Church Services > Book a service (/book-a-service, /book-a-service/<slug>).
+  'book-a-service',
 ]);
 // A section whose clean URL is not its own name. /accommodation is the
 // attendees' own Find your room page (src/app/accommodation), so the
@@ -450,13 +479,17 @@ const PATH_SECTIONS = Object.fromEntries(Object.entries(SECTION_PATHS).map(([sec
 // A section's earlier name, from an old link or bookmark: Live & Videos
 // (/live-stream-management) is Social Media (/social-media) now.
 const OLD_SECTIONS = { 'live-stream-management': 'social-media' };
+// My Ministry pages that open on a tab / Sunday from a notice (components/paw).
+const PAW_PAGES = new Set(['praise-worship', 'paw-schedule', 'create-lineup', 'song-playlist', 'ministry-meetings']);
 // Open before an account is verified: what the public pages give anyone.
-const OPEN_BEFORE_VERIFIED = new Set(['home', 'give', 'live', 'church-news']);
+const OPEN_BEFORE_VERIFIED = new Set(['home', 'give', 'live', 'church-news', 'my-bookings', 'book-a-service']);
 const resolveSectionFromPath = () => {
   if (typeof window === 'undefined') return 'home';
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
   // A story in Church News: /church-news/<slug>.
   if (path.startsWith('church-news/')) return 'church-news';
+  // One service's booking form: /book-a-service/<slug>.
+  if (path.startsWith('book-a-service/')) return 'book-a-service';
   const slug = PATH_SECTIONS[path] || OLD_SECTIONS[path] || path;
   if (slug && slug !== 'dashboard' && VALID_SECTIONS.has(slug)) return slug;
   const raw = window.location.hash.replace('#', '');
@@ -605,11 +638,6 @@ const ALL_MINISTRIES = ['Praise And Worship', 'Media', 'Dancers', 'Ashers', 'Pas
 // Event types that admin can enable for users
 const USER_EVENT_TYPES = ['Event', 'Meeting', 'Bible Study', 'Prayer Meeting', 'Fellowship', 'Outreach', 'Workshop', 'Other'];
 
-// User Management form. ministryCards ({ key, positions, head } per ministry
-// role) and pastorTitles are the form's own terms; lib/userRoles.js turns
-// them into the ministry / sub_role columns.
-const EMPTY_USER_FORM = { firstname: '', lastname: '', email: '', password: '', role: ROLES.GUEST, ministryCards: [], plotter: false, pastorTitles: [] };
-
 // Bible version options
 // My Profile's tabs, in order. My ID opens first.
 const PROFILE_TABS = [
@@ -735,8 +763,6 @@ const GATHERINGS = [
   { title: 'ISOM', desc: 'International School of Ministry training for leadership development and ministry equipping', photo: '/assets/isom-training.jpg' },
 ];
 
-// Fallback only - the real allowance comes back from the usage API.
-const CLOUDINARY_FREE_CREDITS = 25; // free plan monthly credits
 
 // Circle-logo fallback for a payment channel: initials of the bank name
 // ("BDO" -> "BDO", "Bank of the Phil. Islands" -> "BP").
@@ -789,6 +815,14 @@ function menuSpotFor(btn) {
 // The circle in front of a method's name: its uploaded logo, the initials drawn
 // on the colour it was given, or a banknote for cash.
 function PayMethodMark({ name, channel }) {
+  // Card (Stripe) without its own logo: a card on Stripe's violet.
+  if (isCardChannel(channel) && !channel?.logo_url) {
+    return <span className="pm-logo pm-logo-sm" style={{ background: channel.logo_color || '#635bff' }}><span><i className="fas fa-credit-card"></i></span></span>;
+  }
+  // GCash · Maya · QR Ph (HitPay) without its own logo: QR Ph's sign on white.
+  if (isWalletChannel(channel) && !channel?.logo_url) {
+    return <span className="pm-logo pm-logo-sm pm-logo-qrph" style={{ background: '#fff' }}><img src={QRPH_MARK} alt="" className="pay-qrph" /></span>;
+  }
   // A cash channel may carry its own uploaded logo; only fall back to the
   // banknote when it has none, so an Admin who set a picture still gets it.
   if (isCashMethod(name, channel) && !channel?.logo_url) {
@@ -804,6 +838,72 @@ function PayMethodMark({ name, channel }) {
         ? <img src={channel.logo_url} alt={name || channel.name} />
         : <span>{getPaymentInitials(name || channel?.name)}</span>}
     </span>
+  );
+}
+
+// ---- Card payment, as the Payment methods page explains it ----
+// What a card channel needs in place of an account: whether Stripe is set up
+// here (never the keys, only whether each one is there), and how it works.
+function CardSetupInfo({ setup, notes }) {
+  const on = !!setup?.ready;
+  const peso = (n) => `₱${Number(n || 0).toLocaleString('en-PH')}`;
+  const row = (ok, yes, no, env) => (
+    <dd className={`pm-card-state ${ok ? 'ok' : 'off'}`}>
+      <i className={`fas ${ok ? 'fa-circle-check' : 'fa-circle-exclamation'}`}></i> {ok ? yes : no}
+      {!ok && env && <small>Set <code>{env}</code> on the server.</small>}
+    </dd>
+  );
+  return (
+    <div className="pm-card-info">
+      {notes && <p className="gd-note">{notes}</p>}
+      <dl className="gd-kv">
+        <div><dt>Stripe</dt>{row(on, setup?.test ? 'Connected · test mode (no real money)' : 'Connected · live', 'Not set up yet', 'STRIPE_SECRET_KEY')}</div>
+        <div><dt>Card form</dt>{row(on && setup?.inWindow, 'Opens inside the window', on ? "Payers go to Stripe's page instead" : 'Off until Stripe is set up', 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY')}</div>
+        {setup && 'webhook' in setup && <div><dt>Webhook</dt>{row(on && setup.webhook, 'Set: payments are confirmed even if the payer closes the page', 'Not set', 'STRIPE_WEBHOOK_SECRET')}</div>}
+        <div><dt>Per payment</dt><dd>{peso(setup?.min || 50)} to {peso(setup?.max || 999999)}</dd></div>
+      </dl>
+      <ul className="pm-card-how">
+        <li><i className="fas fa-list-check"></i> Tick it on an event&apos;s Payment step, like Cash or GCash.</li>
+        <li><i className="fas fa-lock"></i> The payer types their card into Stripe&apos;s own form. The card number never reaches this site.</li>
+        <li><i className="fas fa-circle-check"></i> Paid means Paid: the registration is confirmed on its own, with no receipt to upload or check.</li>
+        <li><i className="fas fa-rotate-left"></i> Refunding a card-paid registration sends the money back to the card.</li>
+      </ul>
+      {on && setup?.test && <p className="pm-card-test"><i className="fas fa-flask"></i> Test mode: use card 4242 4242 4242 4242, any future date and any CVC.</p>}
+    </div>
+  );
+}
+
+// ---- GCash · Maya · QR Ph through HitPay, as the Payment methods page explains it ----
+// Whether HitPay is set up here (never the key or the salt, only whether each
+// one is there), the webhook to register, and how it works.
+function WalletSetupInfo({ setup, notes }) {
+  const on = !!setup?.ready;
+  const peso = (n) => `₱${Number(n || 0).toLocaleString('en-PH')}`;
+  const hook = typeof window === 'undefined' ? '/api/hitpay/webhook' : `${window.location.origin}/api/hitpay/webhook`;
+  const row = (ok, yes, no, env) => (
+    <dd className={`pm-card-state ${ok ? 'ok' : 'off'}`}>
+      <i className={`fas ${ok ? 'fa-circle-check' : 'fa-circle-exclamation'}`}></i> {ok ? yes : no}
+      {!ok && env && <small>Set <code>{env}</code> on the server.</small>}
+    </dd>
+  );
+  return (
+    <div className="pm-card-info">
+      {notes && <p className="gd-note">{notes}</p>}
+      <dl className="gd-kv">
+        <div><dt>HitPay</dt>{row(on, setup?.test ? 'Connected · sandbox (no real money)' : 'Connected · live', 'Not set up yet', 'HITPAY_API_KEY')}</div>
+        {setup && 'webhook' in setup && <div><dt>Webhook</dt>{row(on && setup.webhook, 'Salt set: payments are confirmed even if the payer closes the page', 'No salt yet', 'HITPAY_SALT')}</div>}
+        {setup && 'webhook' in setup && <div><dt>Webhook URL</dt><dd><code>{hook}</code><small>Add it in HitPay &gt; Developers &gt; Webhook Endpoints, for payment_request.completed.</small></dd></div>}
+        {setup?.methods && <div><dt>Shown on HitPay</dt><dd>{setup.methods.length ? setup.methods.join(', ') : 'Every way the account has (sandbox)'}</dd></div>}
+        <div><dt>Per payment</dt><dd>{peso(setup?.min || 20)} to {peso(setup?.max || 999999)}</dd></div>
+      </dl>
+      <ul className="pm-card-how">
+        <li><i className="fas fa-list-check"></i> Tick it on an event&apos;s Payment step, like Cash or Card. It is also in the Give window and on Book a Pastor.</li>
+        <li><i className="fas fa-qrcode"></i> The payer goes to HitPay&apos;s own page: GCash in the GCash app, or Maya and any bank app by scanning the QR Ph code.</li>
+        <li><i className="fas fa-circle-check"></i> Paid means Paid: the registration is confirmed on its own, with no receipt to upload or check.</li>
+        <li><i className="fas fa-rotate-left"></i> Refunds go back through HitPay for GCash. QR Ph cannot be refunded there: send it back by hand.</li>
+      </ul>
+      {on && setup?.test && <p className="pm-card-test"><i className="fas fa-flask"></i> Sandbox: the sandbox has no GCash or QR Ph, so HitPay shows its own test ways to pay. Use a live Philippine HitPay account for the real thing.</p>}
+    </div>
   );
 }
 
@@ -1452,9 +1552,6 @@ export default function DashboardPage() {
   }, []);
   const [isVerified, setIsVerified] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
-  const [cloudUsage, setCloudUsage] = useState(null);
-  const [cloudUsageLoading, setCloudUsageLoading] = useState(false);
-  const [cloudUsageError, setCloudUsageError] = useState('');
 
   // Pastors carousel
   const [pastorCarouselIndex, setPastorCarouselIndex] = useState(0);
@@ -1482,6 +1579,8 @@ export default function DashboardPage() {
   const [lineupSelectedDate, setLineupSelectedDate] = useState(null);
   const [lineupCalendarMonth, setLineupCalendarMonth] = useState(new Date());
   const [lineupTab, setLineupTab] = useState('assign'); // 'assign' | 'all' | 'paw-logs'
+  // My Ministry: where a tapped notice asked to go ({ section, tab, date, at }).
+  const [pawNav, setPawNav] = useState(null);
   const [lineupSpotifyPick, setLineupSpotifyPick] = useState(null); // { type, i } while the Spotify picker is open
 
   // PAW Logs
@@ -1634,6 +1733,9 @@ export default function DashboardPage() {
     hasFee: false, registrationFee: DEFAULT_EVENT_FEE, earlyBirdPrice: '', earlyBirdDeadline: '',
     // Optional paid questions, e.g. "Do you want accommodation?" +200
     addons: [],
+    // Where attendees stay (the Accommodation tab). The price is the
+    // accommodation extra in `addons` above (lib/addons isStayAddon).
+    accommodationHotel: '', accommodationAddress: '', accommodationLat: null, accommodationLng: null,
     // Age-based prices, e.g. Adults 300 / 6-10 yrs 100 / 5 and below free.
     // Empty means the event has ONE price - registrationFee above - which is
     // how every event worked before age groups existed.
@@ -2226,8 +2328,6 @@ export default function DashboardPage() {
   const [allUserEventsForPastor, setAllUserEventsForPastor] = useState([]);
   const [pastorViewingEvent, setPastorViewingEvent] = useState(null);
   const [pastorEventRsvps, setPastorEventRsvps] = useState(null);
-  const [eventPermissionsUser, setEventPermissionsUser] = useState(null); // user being edited for event perms
-  const [eventPermissionsForm, setEventPermissionsForm] = useState([]); // array of selected types
   const [browseUserEvents, setBrowseUserEvents] = useState([]); // all user events (for browsing/RSVP)
   const [myEventsTab, setMyEventsTab] = useState('mine'); // 'mine' or 'browse'
 
@@ -2680,32 +2780,13 @@ export default function DashboardPage() {
   // Reports
   const [reportData, setReportData] = useState(null);
 
-  // Admin: Users Management
+  // Admin: Users Management (the page itself is components/userManagement)
   const [adminUsers, setAdminUsers] = useState([]);
-  const [showUserForm, setShowUserForm] = useState(false);
-  const [userForm, setUserForm] = useState(EMPTY_USER_FORM);
-  const [editingUser, setEditingUser] = useState(null);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [userSearch, setUserSearch] = useState('');
-  const [userPage, setUserPage] = useState(1);
-  const [userFilterRole, setUserFilterRole] = useState('');
-  const [userFilterMinistry, setUserFilterMinistry] = useState('');
-  const [userFilterStatus, setUserFilterStatus] = useState('');
-  const [userActionMenu, setUserActionMenu] = useState(null);
-  // The users table's floating menus: where to draw them (see floatingMenuStyle).
-  const [userActionMenuStyle, setUserActionMenuStyle] = useState(null);
-  const [roleMenu, setRoleMenu] = useState(null); // { userId, style } - first-role picker
-  const [ministryPopover, setMinistryPopover] = useState(null); // { group, style } - positions on hover
-  const [roleDialog, setRoleDialog] = useState(null); // { mode: 'add' | 'change', user, selected }
-  // Giving Ministry Member / Pastor: { action, user, newRole, rolesBefore, rolesAfter, removed, needs }
-  const [roleSetup, setRoleSetup] = useState(null);
-  const [discardRoleSetup, setDiscardRoleSetup] = useState(false);
-  const [confirmAction, setConfirmAction] = useState(null);
-  const [showResetPwModal, setShowResetPwModal] = useState(null);
-  const [resetPwForm, setResetPwForm] = useState({ newPassword: '', confirmPassword: '' });
-  const [showResetPw, setShowResetPw] = useState({ new: false, confirm: false });
-  const [userFormSaving, setUserFormSaving] = useState(false);
-  const [ministryPickerOpen, setMinistryPickerOpen] = useState(false);
+  // A notice that opens User Management on one account: { q, at }.
+  const [umNav, setUmNav] = useState(null);
+  // User Management mounts the first time it is opened and then stays, so
+  // coming back keeps its filters and open panel.
+  const umSeenRef = useRef(false);
 
   // Admin: Ministry Management
   const [ministriesList, setMinistriesList] = useState([]);
@@ -2715,8 +2796,6 @@ export default function DashboardPage() {
   // Super Admin: Roles
   const [rolesList, setRolesList] = useState([]);
 
-  // Super Admin: Audit Logs
-  const [auditLogs, setAuditLogs] = useState([]);
 
   // Super Admin: System Settings
   const [systemSettings, setSystemSettings] = useState({});
@@ -2764,6 +2843,11 @@ export default function DashboardPage() {
   // The payer-facing subset (is_active only), used by the event stepper and the
   // register / pay-now modals.
   const [activePaymentMethods, setActivePaymentMethods] = useState([]);
+  // Can card payment (Stripe) work here? From /api/payment-methods - never the keys.
+  const [cardSetupInfo, setCardSetupInfo] = useState(null);
+  const [walletSetupInfo, setWalletSetupInfo] = useState(null);
+  // The card-payment window: { registrationId, passToken, eventTitle, amount, note }
+  const [cardPay, setCardPay] = useState(null);
   const [paymentMethodSaving, setPaymentMethodSaving] = useState(false);
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('all');
   const [paymentMethodEditingId, setPaymentMethodEditingId] = useState(null);
@@ -2803,9 +2887,6 @@ export default function DashboardPage() {
     const t = setTimeout(() => setPermissionsLoaded(true), 9000);
     return () => clearTimeout(t);
   }, []);
-
-  // Reset user-table pagination whenever a filter/search changes
-  useEffect(() => { setUserPage(1); }, [userSearch, userFilterRole, userFilterMinistry, userFilterStatus]);
   const [permCtrlLoading, setPermCtrlLoading] = useState(false);
   const [permCtrlRole, setPermCtrlRole] = useState('Guest');
   const [permCtrlSearch, setPermCtrlSearch] = useState('');
@@ -3283,9 +3364,11 @@ export default function DashboardPage() {
 
     // Load permission overrides & subscribe to real-time changes
     loadPermissionOverrides();
-    // Check admin access password status for admin/super admin
-    if (['Admin', 'Super Admin'].includes(getEffectiveRole(stored))) {
-      checkAdminAccessPassword();
+    // Access password status: it guards Permissions Control, which is the
+    // Super Admin's alone (List of Modules G1, G2).
+    // `userData` is not set yet on this first run, so the id goes in directly.
+    if (getEffectiveRole(stored) === 'Super Admin') {
+      checkAdminAccessPassword(stored.id);
     }
     let permChannel;
     if (supabase) {
@@ -3411,13 +3494,19 @@ export default function DashboardPage() {
   const OWN_ACCOUNT_FIELDS = ['firstname', 'lastname', 'role', 'additional_roles', 'status', 'is_active', 'ministry', 'sub_role', 'birthdate', 'life_verse', 'profile_picture'];
   const syncOwnAccount = async () => {
     if (!userData?.id || accountDeleted) return;
-    const res = await fetch(`/api/profile/me?userId=${encodeURIComponent(userData.id)}`, { cache: 'no-store' });
+    const res = await fetch(`/api/profile/me?userId=${encodeURIComponent(userData.id)}`, {
+      cache: 'no-store',
+      // The e-mail this browser signed in with: if the account now has another
+      // one, it was handed to a new person and this browser signs out.
+      headers: userData.email ? { 'x-account-email': userData.email } : undefined,
+    });
     const data = await res.json().catch(() => ({}));
     if (!data.success) throw new Error(data.message || 'The account could not be checked.');
-    if (!data.exists) {
-      // Account was deleted by admin
-      setAccountDeleted(true);
+    if (!data.exists || data.signedOut) {
+      // Deleted by an admin, or reset for a new person ('handed-over').
+      setAccountDeleted(data.signedOut ? 'handed-over' : true);
       sessionStorage.removeItem(`sh-joy:convo:${userData.id}`);
+      dropCommitteeSession();
       sessionStorage.removeItem('userData');
       localStorage.removeItem('userData');
       return;
@@ -3447,9 +3536,9 @@ export default function DashboardPage() {
       const effective = getEffectiveRole({ ...userData, ...updated });
       if (effective !== userRole) {
         setUserRole(effective);
-        // Re-check admin access password if promoted to admin
-        if (['Admin', 'Super Admin'].includes(effective)) {
-          checkAdminAccessPassword();
+        // Re-check the access password if made the Super Admin
+        if (effective === 'Super Admin') {
+          checkAdminAccessPassword(updated.id || userData?.id);
         }
       }
     }
@@ -3641,6 +3730,7 @@ export default function DashboardPage() {
     // Load data on section visit
     if (sectionId === 'daily-quote') fetchDailyQuote();
     if (sectionId === 'church-news') setNewsNav((n) => n + 1);
+    if (sectionId === 'book-a-service') setBookSvcNav((n) => n + 1);
     if (sectionId === 'events' || sectionId === 'events-management') { loadEvents(); loadMyRegistrations(); }
     if (sectionId === 'announcements' || sectionId === 'announcements-management') loadAnnouncements();
     if (sectionId === 'recordings') { loadRecordings(); loadPracticeRecordingsListing(); }
@@ -3648,10 +3738,8 @@ export default function DashboardPage() {
     // Its card lists load from an effect once the account is known (see loadRfidRegs).
     if (sectionId === 'rfid-reader') { loadAdminUsers(); loadEvents(); }
     if (sectionId === 'reports') loadReports();
-    if (sectionId === 'user-management') loadAdminUsers();
     if (sectionId === 'ministry-management' || sectionId === 'ministry-oversight') loadMinistries();
     if (sectionId === 'roles-permissions') loadRoles();
-    if (sectionId === 'audit-logs') loadAuditLogs();
     if (sectionId === 'system-config') loadSystemSettings();
     if (sectionId === 'terms-conditions') loadTermsConditions();
     if (sectionId === 'isom-management') loadIsomContent();
@@ -3662,14 +3750,9 @@ export default function DashboardPage() {
     if (sectionId === 'accommodation') loadEvents();
     if (['events', 'events-management', 'my-created-events', 'community-events'].includes(sectionId)) loadActivePaymentMethods();
     if (sectionId === 'permissions-control') { loadPermissionOverrides(); } else { setPermCtrlUnlocked(false); setPermCtrlPasswordInput(''); setPermCtrlPasswordError(''); }
-    if (sectionId === 'create-lineup') {
-      loadScheduleData(); loadLineupExcuses(); loadSubRequests(); loadPawMembers();
-      if (userRole === 'Admin' || userRole === 'Super Admin') { loadBackupSingers(); loadSongLeaders(); }
-      // Plotters (and Admins) start on the Monthly Planner.
-      if (hasPermission(getUserRoles(userData), MODULES.PLAN_LINEUP, userData?.sub_role)) setLineupTab('planner');
-    }
+    // create-lineup (Lineup Planner) loads its own month: components/paw/PlannerView.
     if (sectionId === 'my-lineups') loadScheduleData();
-    if (sectionId === 'praise-worship') { loadPawSchedules(); loadPawMySchedules(); loadPawNotifications(); loadSubRequests(); loadLineupExcuses(); loadPracticeRecordings(); const subRole = userData?.sub_role || ''; const ministry = userData?.ministry || ''; let roleLabel = subRole || ministry || 'Worship Team Member'; fetchPawBibleVerse(roleLabel); if ((ministry === 'Media') || hasMinistryRole(userData, 'media') || (subRole || '').includes('Multimedia') || (subRole || '').includes('Lyrics') || userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN) { loadLyricsLibrary(); loadMultimediaLineupNotifs(); } }
+    // praise-worship (Sundays) loads its own month: components/paw/SundaysView.
     if (sectionId === 'my-created-events') { loadUserEvents(); loadBrowseUserEvents(); }
     if (sectionId === 'community-events') loadBrowseUserEvents();
     if (sectionId === 'user-events-oversight') loadAllUserEventsForPastor();
@@ -3711,6 +3794,8 @@ export default function DashboardPage() {
   // Church News, on one story (the Community Hub's "Read the story") or the
   // list. DashboardNews reads the address; `newsNav` tells it to look again.
   const [newsNav, setNewsNav] = useState(0);
+  // Book a service reads its address the same way (components/bookings/BookAService).
+  const [bookSvcNav, setBookSvcNav] = useState(0);
   const openNews = (slug) => {
     if (!canGoTo('church-news')) return;
     showSection('church-news');
@@ -3748,6 +3833,25 @@ export default function DashboardPage() {
     if (!res.ok || !json.success) throw new Error(json.message || 'Pending gifts could not be counted.');
     setGivingPending(Number(json.pending) || 0);
   }, POLL_MS.givingPending, { enabled: canSeeGifts });
+
+  // Book a Pastor: the sidebar's numbers (My bookings that wait for this
+  // account; requests waiting for this pastor or for the office), and the
+  // booking a notice or My Calendar asks to open.
+  const [bookCounts, setBookCounts] = useState({ mine: 0, pastor: 0, office: 0 });
+  useSmartPoll(async () => {
+    const res = await fetch(`/api/bookings/counts?actorId=${encodeURIComponent(userData.id)}`, { cache: 'no-store' });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) throw new Error('Booking counts could not be read.');
+    setBookCounts({ mine: Number(json.mine) || 0, pastor: Number(json.pastor) || 0, office: Number(json.office) || 0 });
+  }, POLL_MS.notifications, { enabled: !!userData?.id });
+  const [bookNav, setBookNav] = useState(null);
+  const openBookingSection = (section, focus) => {
+    if (focus?.id || focus?.tab) setBookNav({ id: focus.id || null, tab: focus.tab || null, at: Date.now() });
+    showSection(section);
+  };
+  const bookingRoles = getUserRoles(userData || {});
+  const bookingIsPastor = bookingRoles.includes(ROLES.PASTOR);
+  const bookingIsOffice = bookingRoles.includes(ROLES.ADMIN) || bookingRoles.includes(ROLES.SUPER_ADMIN);
 
   // A draft (from Joyful Cares) waits in the message box, to edit and send.
   const openChatWith = (targetUserId, draft) => {
@@ -3958,10 +4062,45 @@ export default function DashboardPage() {
     let id = fromQuery ? fromQuery[1] : raw.replace(/^\/+|\/+$/g, '').split(/[?#]/)[0];
     id = PATH_SECTIONS[id] || OLD_SECTIONS[id] || id;
     if (!id || id === 'dashboard') { showSection('home'); return; }
+    // My Ministry notices carry the tab and Sunday to open (?tab=, ?date=).
+    // Older notices point at tabs that moved to their own pages.
+    if (PAW_PAGES.has(id) || id === 'lineup' || id === 'meetings') {
+      const q = new URLSearchParams((raw.split('?')[1] || '').split('#')[0]);
+      let tab = q.get('tab');
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : null;
+      if (id === 'lineup') id = 'create-lineup';
+      if (id === 'meetings') id = 'ministry-meetings';
+      if (id === 'praise-worship' && tab) {
+        const moved = { 'my-schedule': ['paw-schedule', 'calendar'], practice: ['song-playlist', 'practice'], 'lyrics-library': ['song-playlist', 'lyrics'] }[tab];
+        if (moved) [id, tab] = moved; else tab = null;
+      }
+      if (id === 'create-lineup' && tab) tab = tab === 'paw-logs' || tab === 'requests' ? 'requests' : 'month';
+      setPawNav({ section: id, tab: tab || null, date, at: Date.now() });
+    }
+    // A member request notice names the account (?q=its member id): open
+    // User Management on that account.
+    if (id === 'user-management') {
+      const q = new URLSearchParams((raw.split('?')[1] || '').split('#')[0]).get('q');
+      if (q) setUmNav({ q, at: Date.now() });
+    }
+    // A booking notice names the booking (?b=): open that one.
+    if (id === 'my-bookings' || id === 'pastor-bookings') {
+      const b = new URLSearchParams((raw.split('?')[1] || '').split('#')[0]).get('b');
+      if (b) setBookNav({ id: b, at: Date.now() });
+    }
     if (VALID_SECTIONS.has(id)) { showSection(id); return; }
     if (raw.startsWith('/') && !raw.startsWith('//')) { window.location.assign(raw); return; }
     showToast('ℹ️ That page is no longer in the dashboard', 'info');
   };
+
+  // The notice target for a My Ministry page, only while that page is open.
+  const pawNavFor = (section) => (pawNav && pawNav.section === section ? pawNav : null);
+  // Reading a notice in a My Ministry bell updates the main bell too.
+  const refreshBell = () => { if (userData?.id) loadNotifications(userData.id); };
+  useEffect(() => {
+    if (pawNav && activeSection !== pawNav.section) setPawNav(null);
+    if (bookNav && activeSection !== 'my-bookings' && activeSection !== 'pastor-bookings') setBookNav(null);
+  }, [activeSection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleMarkAllNotificationsRead = async () => {
     if (!userData?.id) return;
@@ -4365,7 +4504,7 @@ export default function DashboardPage() {
 
     try {
       if (editingRecording && !recordingFile) {
-        const res = await fetch('/api/recordings', {
+        const res = await fetch('/api/recordings', asActor({
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -4377,7 +4516,7 @@ export default function DashboardPage() {
             tags: recordingForm.tags ? recordingForm.tags.split(',').map(t => t.trim()).filter(Boolean) : [],
             is_public: recordingForm.is_public,
           }),
-        });
+        }));
         const data = await res.json();
         if (data.success) {
           showToast('Recording updated!', 'success');
@@ -4403,7 +4542,7 @@ export default function DashboardPage() {
           setRecordingUploadProgress(prev => prev < 90 ? prev + 5 : prev);
         }, 500);
 
-        const res = await fetch('/api/recordings', { method: 'POST', body: formData });
+        const res = await fetch('/api/recordings', asActor({ method: 'POST', body: formData }));
         clearInterval(progressInterval);
         setRecordingUploadProgress(100);
 
@@ -4429,7 +4568,7 @@ export default function DashboardPage() {
   const handleDeleteRecording = async (rec) => {
     askConfirm(`Delete "${rec.title}"? This will also remove the file from Cloudinary.`, async () => {
       try {
-        const res = await fetch(`/api/recordings?id=${rec.id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/recordings?id=${rec.id}`, asActor({ method: 'DELETE' }));
         let data;
         const text = await res.text();
         try { data = JSON.parse(text); } catch { data = { success: res.ok, message: text || 'Unknown error' }; }
@@ -4529,11 +4668,6 @@ export default function DashboardPage() {
     return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
   };
 
-  const formatCredits = (credits) => {
-    if (credits === null || credits === undefined) return 'Unknown';
-    return `${credits.toFixed(2)} credits`;
-  };
-
   const formatDuration = (seconds) => {
     if (!seconds) return '';
     const hrs = Math.floor(seconds / 3600);
@@ -4542,34 +4676,6 @@ export default function DashboardPage() {
     if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     return `${mins}:${String(secs).padStart(2, '0')}`;
   };
-
-  const usagePercent = (used, limit) => {
-    if (!limit || used <= 0) return 0;
-    return Math.min(100, (used / limit) * 100);
-  };
-
-  const usageBarColor = (percent) => {
-    if (percent >= 90) return '#d32f2f';
-    if (percent >= 75) return '#f9a825';
-    return '#2e7d32';
-  };
-
-  const fetchCloudUsage = useCallback(async (showSpinner = false) => {
-    if (userRole !== ROLES.SUPER_ADMIN) return;
-    if (showSpinner) setCloudUsageLoading(true);
-    try {
-      const res = await fetch('/api/cloudinary/usage');
-      if (!res.ok) throw new Error(`Service unavailable (HTTP ${res.status}). Try refreshing.`);
-      const json = await res.json().catch(() => { throw new Error('Unexpected response from server.'); });
-      if (!json.success) throw new Error(json.message || 'Failed to load Cloudinary usage');
-      setCloudUsage(json.data || null);
-      setCloudUsageError('');
-    } catch (err) {
-      setCloudUsageError(err.message || 'Error loading Cloudinary usage');
-    } finally {
-      setCloudUsageLoading(false);
-    }
-  }, [userRole]);
 
   useEffect(() => {
     if (!userData?.id) return;
@@ -4580,19 +4686,6 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe again only for a new user; loadRecordings is new every render
   }, [userData?.id]);
 
-  // Poll Cloudinary usage for Super Admin.
-  // The Cloudinary Admin API allows only ~500 calls/hour on the free plan, so this
-  // is deliberately slow; the route also caches server-side so extra open tabs are free.
-  useEffect(() => {
-    if (userRole !== ROLES.SUPER_ADMIN) return;
-    fetchCloudUsage(true);
-  }, [userRole, fetchCloudUsage]);
-
-  useSmartPoll(
-    () => fetchCloudUsage(false),
-    POLL_MS.cloudinaryUsage,
-    { enabled: userRole === ROLES.SUPER_ADMIN, immediate: false }
-  );
 
   // Presence heartbeat. Each tick is a DB WRITE, so this is the most quota-expensive
   // background task in the app — keep the interval long and skip it entirely for
@@ -4657,12 +4750,12 @@ export default function DashboardPage() {
   };
   loadAttendanceRef.current = loadAttendance;
 
+  // A member's own attendance. Staff see components/reportsLogs/ReportsPage,
+  // which reads its own numbers.
   const loadReports = async () => {
+    if (getDashboardType(userRole) !== 'ministry') return;
     try {
-      const dashType = getDashboardType(userRole);
-      const type = dashType === 'ministry' ? 'personal' : 'overview';
-      const url = type === 'personal' ? `/api/reports?type=personal&userId=${userData?.id}` : '/api/reports?type=overview';
-      const res = await fetch(url);
+      const res = await fetch(`/api/reports?type=personal&userId=${userData?.id}`);
       const data = await res.json();
       if (data.success) setReportData(data.data);
     } catch { /* silent */ }
@@ -4700,14 +4793,6 @@ export default function DashboardPage() {
       const res = await fetch('/api/admin/roles', asActor());
       const data = await res.json();
       if (data.success) setRolesList(data.data);
-    } catch { /* silent */ }
-  };
-
-  const loadAuditLogs = async () => {
-    try {
-      const res = await fetch('/api/admin/audit-logs', asActor());
-      const data = await res.json();
-      if (data.success) setAuditLogs(data.data);
     } catch { /* silent */ }
   };
 
@@ -4992,7 +5077,7 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`/api/payment-methods?actorId=${userData.id}`);
       const data = await res.json();
-      if (data.success) setPaymentMethods(data.data || []);
+      if (data.success) { setPaymentMethods(data.data || []); if (data.card) setCardSetupInfo(data.card); if (data.wallet) setWalletSetupInfo(data.wallet); }
       else showToast(data.message || 'Unable to load payment methods', 'warning');
     } catch { /* silent */ }
     finally { setPaymentMethodsLoading(false); }
@@ -5003,7 +5088,11 @@ export default function DashboardPage() {
     try {
       const res = await fetch('/api/payment-methods');
       const data = await res.json();
-      if (data.success) setActivePaymentMethods(data.data || []);
+      if (data.success) {
+        setActivePaymentMethods(data.data || []);
+        setCardSetupInfo((cur) => (cur && 'webhook' in cur ? cur : data.card || null));
+        setWalletSetupInfo((cur) => (cur && 'webhook' in cur ? cur : data.wallet || null));
+      }
     } catch { /* silent - the stepper just shows the empty state */ }
   };
 
@@ -5039,7 +5128,11 @@ export default function DashboardPage() {
     if (!paymentMethodForm.name.trim()) {
       showToast(paymentMethodForm.category === 'cash'
         ? 'Give this cash option a name, e.g. "Cash on the day"'
-        : 'Bank / channel name is required', 'warning');
+        : paymentMethodForm.category === 'card'
+          ? 'Give card payment a name payers will see, e.g. "Credit / Debit Card"'
+          : paymentMethodForm.category === 'hitpay'
+            ? 'Give it a name payers will see, e.g. "GCash · Maya · QR Ph"'
+            : 'Bank / channel name is required', 'warning');
       return;
     }
     // A cash entry with no instructions tells the payer nothing at all - not
@@ -5488,11 +5581,14 @@ export default function DashboardPage() {
     }
   };
 
-  // Admin Access Password: Check if set
-  const checkAdminAccessPassword = async () => {
-    if (!userData?.id) return;
+  // Admin Access Password: Check if set. Pass the id when `userData` may not be
+  // set yet (the first load): without it the check used to be skipped, so after
+  // signing in again Permissions Control said "No access password set" and hid
+  // the password box, although the password was saved.
+  const checkAdminAccessPassword = async (id = userData?.id) => {
+    if (!id) return;
     try {
-      const res = await fetch(`/api/profile/admin-password?userId=${userData.id}`, asActor());
+      const res = await fetch(`/api/profile/admin-password?userId=${encodeURIComponent(id)}`, asActor());
       const data = await res.json();
       if (data.success) setHasAdminAccessPassword(data.hasPassword);
     } catch { /* silent */ }
@@ -5534,6 +5630,13 @@ export default function DashboardPage() {
       setAdminPasswordSaving(false);
     }
   };
+
+  // Opening Permissions Control or My Profile asks the server again, so the
+  // gate never relies on an earlier check (or on none at all).
+  useEffect(() => {
+    if (userRole !== 'Super Admin' || !userData?.id) return;
+    if (activeSection === 'permissions-control' || activeSection === 'my-profile') checkAdminAccessPassword(userData.id);
+  }, [activeSection, userRole, userData?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Toggle category expand/collapse in Permission Control
   const togglePermCtrlCategory = (cat) => {
@@ -5690,8 +5793,18 @@ export default function DashboardPage() {
   // Check if user can record for a given schedule
   const canRecordPractice = (schedule) => {
     if (userRole === 'Admin' || userRole === 'Super Admin') return true;
-    const isLeader = schedule?.songLeader?.toLowerCase() === userFullName.toLowerCase() || schedule?.song_leader?.toLowerCase() === userFullName.toLowerCase();
-    if (isLeader) return true;
+    if (hasPermission(getUserRoles(userData), MODULES.PLAN_LINEUP, userData?.sub_role)) return true;
+    // Everyone on that Sunday's lineup, in any part, may record its practice.
+    const me = userFullName.trim().replace(/\s+/g, ' ').toLowerCase();
+    const flat = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v).flat() : v ? [v] : []);
+    const onLineup = [
+      schedule?.songLeader ?? schedule?.song_leader,
+      ...flat(schedule?.backupSingers ?? schedule?.backup_singers),
+      ...flat(schedule?.musicians),
+      ...flat(schedule?.dancers),
+      ...flat(schedule?.media),
+    ].some((n) => String(n || '').trim().replace(/\s+/g, ' ').toLowerCase() === me);
+    if (onLineup) return true;
     // Check if user is in allowed_recorders of any recording for this schedule
     const schedRecs = practiceRecordings.filter(r => r.schedule_id === (schedule?.scheduleId || schedule?.schedule_id));
     const isAllowed = schedRecs.some(r => (r.allowed_recorders || []).some(a => a.id === userData?.id || a.name?.toLowerCase() === userFullName.toLowerCase()));
@@ -5704,6 +5817,45 @@ export default function DashboardPage() {
     if (rec.recorded_by === userData?.id) return true;
     return false;
   };
+
+  // Songs & Lyrics > Practice: the saved recordings of one song type.
+  const renderPracticeRecs = (recs) => (recs.length ? (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {recs.map((rec) => (
+        <div key={rec.id} style={{ padding: '12px 16px', borderRadius: 10, background: 'rgba(0,0,0,0.02)', border: '1px solid rgba(0,0,0,0.06)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: 150 }}>
+            <p style={{ margin: '0 0 2px', fontSize: 14, fontWeight: 600 }}>{rec.title}</p>
+            <div style={{ display: 'flex', gap: 10, fontSize: 11, color: '#999' }}>
+              <span><i className="fas fa-user"></i> {rec.recorded_by_name}</span>
+              <span><i className="fas fa-clock"></i> {new Date(rec.created_at).toLocaleDateString()}</span>
+              {rec.file_size_bytes && <span><i className="fas fa-hdd"></i> {formatFileSize(rec.file_size_bytes)}</span>}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {practicePlayingId === rec.id ? (
+              <button style={{ padding: '6px 14px', borderRadius: 16, background: '#333', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 12 }} onClick={() => setPracticePlayingId(null)}>
+                <i className="fas fa-stop"></i> Stop
+              </button>
+            ) : (
+              <button style={{ padding: '6px 14px', borderRadius: 16, background: '#1565c0', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 12 }} onClick={() => setPracticePlayingId(rec.id)}>
+                <i className="fas fa-play"></i> Play
+              </button>
+            )}
+            {canManagePracticeRecording(rec) && (
+              <button style={{ padding: '6px 14px', borderRadius: 16, background: 'rgba(220,53,69,0.1)', color: '#dc3545', border: 'none', cursor: 'pointer', fontSize: 12 }} onClick={() => deletePracticeRecording(rec)}>
+                <i className="fas fa-trash"></i>
+              </button>
+            )}
+          </div>
+          {practicePlayingId === rec.id && rec.google_drive_file_id && (
+            <div style={{ width: '100%', marginTop: 6 }}>
+              <audio controls autoPlay preload="none" src={`/api/recordings/stream?fileId=${rec.google_drive_file_id}&profile=audio-lite`} style={{ width: '100%', borderRadius: 10 }} onEnded={() => setPracticePlayingId(null)} />
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  ) : null);
 
   const loadPracticeRecordings = async () => {
     setPracticeRecordingsLoading(true);
@@ -5830,7 +5982,7 @@ export default function DashboardPage() {
   const deletePracticeRecording = async (rec) => {
     askConfirm(`Delete "${rec.title}"?`, async () => {
       try {
-        const res = await fetch(`/api/practice-recordings?id=${rec.id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/practice-recordings?id=${encodeURIComponent(rec.id)}&actorId=${encodeURIComponent(userData?.id || '')}`, { method: 'DELETE' });
         const text = await res.text();
         let data;
         try { data = JSON.parse(text); } catch { data = { success: res.ok, message: text }; }
@@ -6363,6 +6515,21 @@ export default function DashboardPage() {
     setEventForm((f) => ({ ...f, addons: (f.addons || []).filter((_, i) => i !== index) }));
   };
 
+  // ---- Accommodation -----------------------------------------------------
+  // Its own tab beside Add-On Questions. The price is still an extra (that is
+  // what the registration total, the receipts and the room desk all read), so
+  // turning it on adds one named "Accommodation", flagged `stay` (the flag is
+  // the form's own and is never sent: on loading, the first extra worded like
+  // accommodation gets it). The hotel, address and pin are the event's own
+  // accommodation_* columns.
+  const [evtExtrasTab, setEvtExtrasTab] = useState('questions'); // 'questions' | 'accommodation'
+  const addEventStay = () => {
+    setEventForm((f) => ((f.addons || []).some((a) => a.stay) ? f : {
+      ...f,
+      addons: [...(f.addons || []), { question: 'Accommodation', description: '', details: '', fee: '', isRequired: false, stay: true }],
+    }));
+  };
+
   // ---- Age-based prices ------------------------------------------------
   // "ADULTS 300 - 6-10 YRS OLD 100 - KIDS (5 BELOW) FREE" off the poster.
   // No groups means the event has one price, and nothing about it changes.
@@ -6717,6 +6884,8 @@ export default function DashboardPage() {
           })
         : [sessionFromSpan(evt.event_date?.slice(0, 16), evt.end_date?.slice(0, 16))],
       latitude: evt.latitude ?? null, longitude: evt.longitude ?? null,
+      accommodationHotel: evt.accommodation_hotel || '', accommodationAddress: evt.accommodation_address || '',
+      accommodationLat: evt.accommodation_latitude ?? null, accommodationLng: evt.accommodation_longitude ?? null,
       loc_country: evt.loc_country || '', loc_region: evt.loc_region || '', loc_province: evt.loc_province || '', loc_city: evt.loc_city || '', loc_barangay: evt.loc_barangay || '',
       audience: (evt.allowed_roles && evt.allowed_roles.length) ? 'specific' : 'all', allowedRoles: evt.allowed_roles || [], isPublished: evt.is_published !== false,
       registrationRequired: evt.registration_required !== false, maxParticipants: evt.max_participants ?? '',
@@ -6727,11 +6896,13 @@ export default function DashboardPage() {
       paymentDeadline: evt.payment_deadline?.slice(0, 16) || '', paymentInstructions: evt.payment_instructions || '', refundPolicy: evt.refund_policy || '',
       addons: (Array.isArray(evt.event_addons) ? evt.event_addons : [])
         .slice().sort((a, b) => (a.position || 0) - (b.position || 0))
-        .map((a) => ({
+        .map((a, i, all) => ({
           question: a.question || '', description: a.description || '', details: a.details || '',
           fee: a.fee ?? '', isRequired: !!a.is_required,
           // { "6-10 yrs old": 100 } - what this extra costs each age group
           tierFees: (a.tier_fees && typeof a.tier_fees === 'object') ? { ...a.tier_fees } : {},
+          // The Accommodation tab's extra: the first one worded like it.
+          stay: isStayAddon(a) && all.findIndex(isStayAddon) === i,
         })),
       priceTiers: (Array.isArray(evt.event_price_tiers) ? evt.event_price_tiers : [])
         .slice().sort((a, b) => (a.position || 0) - (b.position || 0))
@@ -6835,6 +7006,10 @@ export default function DashboardPage() {
       fd.append('locProvince', f.loc_province || '');
       fd.append('locCity', f.loc_city || '');
       fd.append('locBarangay', f.loc_barangay || '');
+      fd.append('accommodationHotel', f.accommodationHotel || '');
+      fd.append('accommodationAddress', f.accommodationAddress || '');
+      fd.append('accommodationLatitude', f.accommodationLat ?? '');
+      fd.append('accommodationLongitude', f.accommodationLng ?? '');
       fd.append('allowedRoles', f.audience === 'all' ? '' : (f.allowedRoles || []).join(','));
       fd.append('isPublished', String(f.isPublished));
       fd.append('registrationRequired', String(f.registrationRequired));
@@ -6854,6 +7029,8 @@ export default function DashboardPage() {
       fd.append('paymentDeadline', f.registrationDeadline || '');
       fd.append('addons', JSON.stringify(
         (f.addons || [])
+          // Accommodation with its name cleared is still accommodation.
+          .map((a) => (a.stay && !(a.question || '').trim() ? { ...a, question: 'Accommodation' } : a))
           .filter((a) => (a.question || '').trim())
           .map((a) => ({
             question: a.question.trim(),
@@ -6927,7 +7104,12 @@ export default function DashboardPage() {
 
       const res = await fetch('/api/events', { method, body: fd });
       const data = await res.json();
-      if (data.success) { showToast(data.message, 'success'); resetEventForm(); loadEvents(); }
+      if (data.success) {
+        showToast(data.message, 'success');
+        // Saved, but something rode along that was not (a migration not run yet).
+        if (data.warning) setTimeout(() => showToast(data.warning, 'warning'), 600);
+        resetEventForm(); loadEvents();
+      }
       else showToast(data.message, 'danger');
     } catch (e) { showToast('Error: ' + e.message, 'danger'); }
     finally { setEventSaving(false); }
@@ -10395,6 +10577,9 @@ export default function DashboardPage() {
     // has to be traceable back to this registration.
     const picked = eventPaymentChannels(registerModal).find((c) => c.id === regPayChannel);
     if (isCashPayment(picked, registerForm.paymentMethod)) return errs;
+    // Card is paid right after this, in Stripe's window; GCash, Maya and QR Ph
+    // on HitPay's page: nothing to type here.
+    if (isCardChannel(picked) || isWalletChannel(picked)) return errs;
     if (!registerForm.paymentReference.trim()) errs.paymentReference = 'Reference number is required.';
     if (!registerProofFile) errs.proof = 'Proof of payment is required.';
     return errs;
@@ -10524,10 +10709,27 @@ export default function DashboardPage() {
         fd.append('paymentReference', registerForm.paymentReference || '');
         if (registerProofFile) fd.append('proof', registerProofFile);
       }
+      // Card: saved as waiting for payment, then paid at once in Stripe's window.
+      // GCash · Maya · QR Ph: the same, on HitPay's page.
+      const pickedChannel = eventPaymentChannels(registerModal).find((c) => c.id === regPayChannel);
+      const payByCard = registerTotalAmount(registerModal) > 0 && isCardChannel(pickedChannel);
+      const payByWallet = registerTotalAmount(registerModal) > 0 && isWalletChannel(pickedChannel);
       const res = await fetch('/api/events/registrations', { method: 'POST', body: fd });
       const data = await res.json();
       if (data.success) {
-        showToast(data.message, 'success');
+        const firstRow = Array.isArray(data.data) ? data.data[0] : data.data;
+        if ((payByCard || payByWallet) && firstRow?.id) {
+          setCardPay({
+            kind: payByWallet ? 'wallet' : 'card',
+            registrationId: firstRow.id,
+            passToken: firstRow.pass_token || '',
+            eventTitle: registerModal.title || '',
+            amount: registerTotalAmount(registerModal),
+            note: "You're registered. Pay now to confirm your place.",
+          });
+        }
+        showToast(payByCard && firstRow?.id ? 'Registered. Now pay by card to confirm.'
+          : payByWallet && firstRow?.id ? 'Registered. Now pay by GCash, Maya or QR Ph to confirm.' : data.message, 'success');
         // Saved, but without the column that ties the group to this account -
         // said out loud rather than left looking like the booking vanished.
         if (data.warning) showToast(data.warning, 'danger');
@@ -10776,6 +10978,81 @@ export default function DashboardPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events]);
+
+  // Back from paying for an event by card (/api/events/stripe/return adds
+  // ?card=paid|processing|refunded|open) or through HitPay (?wallet=..): say
+  // how it went, once, and show the registration in My Registrations. Not
+  // paid through HitPay: its window opens again for that registration
+  // (walletRetry), so trying once more is one tap; Pay later closes it.
+  const loadRegsRef = useRef(loadMyRegistrations);
+  loadRegsRef.current = loadMyRegistrations;
+  const [walletRetry, setWalletRetry] = useState('');
+  const retryLooks = useRef(0);
+  useEffect(() => {
+    if (!walletRetry || !userData?.id) return;
+    const r = myRegistrations.find((x) => String(x.id) === String(walletRetry));
+    if (!r) {
+      // Not in the list yet: load it, twice at most.
+      if (retryLooks.current < 2) { retryLooks.current += 1; loadMyRegistrations(); } else setWalletRetry('');
+      return;
+    }
+    setWalletRetry('');
+    // Paid in the meantime (the webhook): nothing to try again.
+    if (!['pending_payment', 'pending_cash'].includes(r.status) || !(Number(r.amount) > 0)) return;
+    setCardPay({
+      kind: 'wallet',
+      registrationId: r.id,
+      passToken: r.pass_token || '',
+      eventTitle: r.event?.title || events.find((e) => e.id === r.event_id)?.title || '',
+      amount: Number(r.amount || 0),
+      note: 'The payment was not finished, so nothing was taken. Try again now, or choose Pay later and pay from My Registrations.',
+      noteTone: 'warn',
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletRetry, myRegistrations, userData?.id]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const q = new URLSearchParams(window.location.search);
+    // A booking's payment comes back with ?b= to My bookings, and a gift's with
+    // ?give= to the page it was given from, which say how it went themselves
+    // (components/bookings/MyBookings, components/giving/GiveModal
+    // useGiveReturn): not an event's.
+    if (q.has('b') || q.has('give')) return;
+    // ?wallet=: back from HitPay (GCash, Maya, QR Ph), through /api/hitpay/return.
+    const wallet = q.get('wallet');
+    const card = q.get('card');
+    const reg = q.get('reg') || '';
+    if (!card && !wallet) return;
+    q.delete('card');
+    q.delete('wallet');
+    q.delete('reg');
+    const rest = q.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+    const said = wallet ? ({
+      paid: ['Paid through HitPay. Your registration is confirmed.', 'success'],
+      processing: ['Your payment is still going through. It will show as Paid in a moment.', 'warning'],
+      refunded: ['This booking was already settled, so your payment was given back through HitPay.', 'warning'],
+      manual: ['This booking was already settled. The church office will send your QR Ph payment back.', 'warning'],
+    }[wallet] || ['The payment was not finished, so nothing was taken. You can try again now.', 'warning']) : ({
+      paid: ['Paid by card. Your registration is confirmed.', 'success'],
+      processing: ['Your card payment is still going through. It will show as Paid in a moment.', 'warning'],
+      refunded: ['This booking was already settled, so the card payment was given back to your card.', 'warning'],
+    }[card] || ['The card payment was not finished. You can pay by card from My Registrations.', 'warning']);
+    const notPaid = !!wallet && !['paid', 'processing', 'refunded', 'manual'].includes(wallet);
+    setTimeout(() => {
+      showToast(said[0], said[1]);
+      showSection('events');
+      setEventsTab('mine');
+      loadRegsRef.current();
+      if (notPaid && reg) { retryLooks.current = 0; setWalletRetry(reg); }
+      // Still going through: look again in a few seconds, and once more.
+      if ((wallet || card) === 'processing') {
+        setTimeout(() => loadRegsRef.current(), 5000);
+        setTimeout(() => loadRegsRef.current(), 15000);
+      }
+    }, 700);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // After a public sign-up, auto-open the register modal for the pending event.
   // Consumed once (removed from storage immediately) so it never reappears on later logins —
@@ -11083,29 +11360,6 @@ export default function DashboardPage() {
         loadBrowseUserEvents();
         if (activeSection === 'user-events-oversight') loadAllUserEventsForPastor();
       }
-    } catch (e) { showToast('Error: ' + e.message, 'danger'); }
-  };
-
-  const handleUpdateEventPermissions = async (userId, allowedTypes) => {
-    try {
-      const res = await fetch('/api/admin/users', asActor({
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: userId, action: 'update-event-permissions', allowed_event_types: allowedTypes }),
-      }));
-      const data = await res.json();
-      if (data.success) {
-        showToast('Event permissions updated!', 'success');
-        setEventPermissionsUser(null);
-        loadAdminUsers();
-        // If admin updated their own permissions, refresh local session
-        if (userId === userData?.id) {
-          const updated = { ...userData, allowed_event_types: allowedTypes };
-          setUserData(updated);
-          sessionStorage.setItem('userData', JSON.stringify(updated));
-          localStorage.setItem('userData', JSON.stringify(updated));
-        }
-      } else showToast(data.message, 'danger');
     } catch (e) { showToast('Error: ' + e.message, 'danger'); }
   };
 
@@ -11614,504 +11868,19 @@ export default function DashboardPage() {
 
 
   // -- Admin: User Management --
-  const closeUserForms = () => {
-    setShowUserForm(false);
-    setShowEditModal(false);
-    setEditingUser(null);
-    setUserForm(EMPTY_USER_FORM);
-    setMinistryPickerOpen(false);
-  };
-
-  // Did the ministry cards change from what `existingUser` has saved?
-  const ministryCardsChanged = (existingUser) => {
-    const saved = parseMinistryCards(existingUser?.ministry, existingUser?.sub_role);
-    const before = buildMinistryCards(saved.cards, { plotter: saved.plotter });
-    const after = buildMinistryCards(userForm.ministryCards, { plotter: userForm.plotter });
-    return before.ministry !== after.ministry || before.sub_role !== after.sub_role;
-  };
-
-  // The ministry / sub_role to send for an account holding `roles`, or
-  // { error }. A Ministry Member's ministry cards and a Pastor's titles share
-  // sub_role, so both are sent together. Unchanged cards are sent back exactly
-  // as saved, so opening and saving an account never wipes older ministry
-  // data the form has no place for. `required` are roles being given right
-  // now (rolesNeedingSetup): their details must be filled in. Cards or titles
-  // that were changed must not be left empty either - a Ministry Member
-  // always has a ministry role, a Pastor always a title.
-  const userFormRoleDetails = (roles, existingUser, required = []) => {
-    const ministryMember = roles.includes(ROLES.MINISTRY_MEMBER);
-    const pastor = roles.includes(ROLES.PASTOR);
-    if (!ministryMember && !pastor) return {};
-    const titlesChanged = pastor && PASTOR_TITLES.some((t) => userForm.pastorTitles.includes(t) !== parsePastorTitles(existingUser?.sub_role).includes(t));
-    if (pastor && (required.includes(ROLES.PASTOR) || titlesChanged) && userForm.pastorTitles.length === 0) {
-      return { error: 'Pick at least one pastor title.' };
-    }
-    let ministry = null;
-    let ministryTokens = [];
-    if (ministryMember) {
-      if (required.includes(ROLES.MINISTRY_MEMBER) || ministryCardsChanged(existingUser)) {
-        if (userForm.ministryCards.length === 0) return { error: 'Add at least one ministry role.' };
-        const error = ministryCardsError(userForm.ministryCards);
-        if (error) return { error };
-        const built = buildMinistryCards(userForm.ministryCards, { plotter: userForm.plotter });
-        ministry = built.ministry;
-        ministryTokens = splitSubRole(built.sub_role);
-      } else {
-        ministry = existingUser?.ministry || null;
-        ministryTokens = splitSubRole(existingUser?.sub_role).filter((t) => !PASTOR_TITLES.includes(t));
-      }
-    }
-    const titles = pastor ? PASTOR_TITLES.filter((t) => userForm.pastorTitles.includes(t)) : [];
-    return { ministry, sub_role: [...ministryTokens, ...titles].join(', ') || null };
-  };
-
-  const handleCreateUser = async () => {
-    const { firstname, lastname, email, password, role } = userForm;
-    if (!firstname.trim() || !lastname.trim() || !email.trim() || !password) { showToast('Fill in every field marked *', 'warning'); return; }
-    const { error, ...details } = userFormRoleDetails([role], null, rolesNeedingSetup(null, [role]));
-    if (error) { showToast(error, 'warning'); return; }
-    setUserFormSaving(true);
-    try {
-      const res = await fetch('/api/admin/users', asActor({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firstname, lastname, email, password, role, ...details }) }));
-      const data = await res.json();
-      if (data.success) { showToast(data.message, 'success'); closeUserForms(); loadAdminUsers(); }
-      else showToast(data.message, 'danger');
-    } catch (e) { showToast('Error: ' + e.message, 'danger'); }
-    finally { setUserFormSaving(false); }
-  };
-
-  const handleEditUser = (user) => {
-    setEditingUser(user);
-    setUserForm({
-      ...EMPTY_USER_FORM,
-      firstname: user.firstname || '', lastname: user.lastname || '', email: user.email || '', role: user.role || ROLES.GUEST,
-      ministryCards: parseMinistryCards(user.ministry, user.sub_role).cards,
-      plotter: parseMinistryCards(user.ministry, user.sub_role).plotter,
-      pastorTitles: parsePastorTitles(user.sub_role),
-    });
-    // Someone just made a Ministry Member with nothing yet: open the picker for them.
-    setMinistryPickerOpen(getUserRoles(user).includes(ROLES.MINISTRY_MEMBER) && parseMinistryCards(user.ministry, user.sub_role).cards.length === 0);
-    setShowEditModal(true);
-  };
-
-  const handleUpdateUser = async () => {
-    const { firstname, lastname, email } = userForm;
-    if (!firstname.trim() || !lastname.trim() || !email.trim()) { showToast('First name, last name and email are required', 'warning'); return; }
-    const { error, ...details } = userFormRoleDetails(getUserRoles(editingUser), editingUser);
-    if (error) { showToast(error, 'warning'); return; }
-    setUserFormSaving(true);
-    try {
-      const updates = { id: editingUser.id, firstname, lastname, email, ...details };
-      const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updates) }));
-      const data = await res.json();
-      if (data.success) { showToast('User updated successfully!', 'success'); closeUserForms(); loadAdminUsers(); }
-      else showToast(data.message, 'danger');
-    } catch (e) { showToast('Error: ' + e.message, 'danger'); }
-    finally { setUserFormSaving(false); }
-  };
-
-  // Role changes → confirmation → save. Changing the main role or taking an
-  // added role away deletes what no remaining role owns (ministry, pastor
-  // titles, event permissions), and the confirmation lists exactly that
-  // before anything is touched. Adding a role deletes nothing.
-  // Giving Ministry Member or Pastor goes through the role setup instead:
-  // the role is only saved together with its ministry roles / titles.
-  const requestRoleChange = (user, newRole) => {
-    if (!newRole || newRole === user.role) return;
-    const effects = getRoleChangeEffects(user, newRole);
-    const change = {
-      action: 'assign-role', user, newRole, userName: `${user.firstname} ${user.lastname}`,
-      rolesBefore: getUserRoles(user), rolesAfter: effects.roles, removed: effects.removed,
-    };
-    const needs = rolesNeedingSetup(user, effects.roles);
-    if (needs.length) { openRoleSetup({ ...change, needs }); return; }
-    setConfirmAction({ ...change, type: 'assign-role', userId: user.id });
-  };
-
-  const requestRoleAdd = (user, role) => {
-    setRoleDialog(null);
-    const next = arrangeRoles([...getUserRoles(user), role]);
-    const rolesAfter = [next.role, ...next.additional_roles];
-    const needs = rolesNeedingSetup(user, rolesAfter);
-    if (!needs.length) { saveRoleAction(user, 'add-role', role); return; }
-    openRoleSetup({
-      action: 'add-role', user, newRole: role, userName: `${user.firstname} ${user.lastname}`,
-      rolesBefore: getUserRoles(user), rolesAfter, removed: [], needs,
+  // The page is components/userManagement. Editing your own account there
+  // also updates the signed-in copy here and in storage.
+  const updateOwnAccount = (patch) => {
+    setUserData((cur) => {
+      if (!cur) return cur;
+      const next = { ...cur, ...patch };
+      try {
+        sessionStorage.setItem('userData', JSON.stringify(next));
+        localStorage.setItem('userData', JSON.stringify(next));
+      } catch { /* storage blocked: the session still has it */ }
+      return next;
     });
   };
-
-  // ---- Role setup: the role and its details, saved together or not at all ----
-  const openRoleSetup = (setup) => {
-    const { user } = setup;
-    setUserForm({
-      ...EMPTY_USER_FORM,
-      firstname: user.firstname || '', lastname: user.lastname || '', email: user.email || '', role: user.role,
-      ministryCards: parseMinistryCards(user.ministry, user.sub_role).cards,
-      plotter: parseMinistryCards(user.ministry, user.sub_role).plotter,
-      pastorTitles: parsePastorTitles(user.sub_role),
-    });
-    setMinistryPickerOpen(setup.needs.includes(ROLES.MINISTRY_MEMBER) && parseMinistryCards(user.ministry, user.sub_role).cards.length === 0);
-    setDiscardRoleSetup(false);
-    setRoleSetup(setup);
-  };
-
-  const closeRoleSetup = () => {
-    setRoleSetup(null);
-    setDiscardRoleSetup(false);
-    setUserForm(EMPTY_USER_FORM);
-    setMinistryPickerOpen(false);
-  };
-
-  const saveRoleSetup = async () => {
-    const { action, user, newRole, rolesAfter, needs } = roleSetup;
-    const { error, ...details } = userFormRoleDetails(rolesAfter, user, needs);
-    if (error) { showToast(error, 'warning'); return; }
-    setUserFormSaving(true);
-    try {
-      const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: user.id, action, role: newRole, ...details }) }));
-      const data = await res.json();
-      showToast(data.message, data.success ? 'success' : 'danger');
-      if (data.success) { closeRoleSetup(); loadAdminUsers(); }
-    } catch (e) { showToast('Error: ' + e.message, 'danger'); }
-    finally { setUserFormSaving(false); }
-  };
-
-  const requestRoleRemoval = (user, role) => {
-    const effects = getRoleRemovalEffects(user, role);
-    setConfirmAction({
-      type: 'remove-role', userId: user.id, userName: `${user.firstname} ${user.lastname}`,
-      user, newRole: role, rolesBefore: getUserRoles(user), rolesAfter: effects.roles, removed: effects.removed,
-    });
-  };
-
-  // add-role / assign-role / remove-role for roles with nothing to set up
-  // (the others go through saveRoleSetup).
-  const saveRoleAction = async (user, action, role) => {
-    try {
-      const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: user.id, action, role }) }));
-      const data = await res.json();
-      showToast(data.message, data.success ? 'success' : 'danger');
-      if (data.success) loadAdminUsers();
-    } catch (e) { showToast('Error: ' + e.message, 'danger'); }
-    finally { setConfirmAction(null); setRoleDialog(null); }
-  };
-
-  // Menus in the users table are drawn fixed to the window, through a portal,
-  // so the table's sideways scroll box cannot clip them. They open upward
-  // when there is no room below the button.
-  const floatingMenuStyle = (rect, height) => {
-    const roomBelow = window.innerHeight - rect.bottom;
-    const up = roomBelow < height + 12 && rect.top > roomBelow;
-    return {
-      right: Math.max(8, window.innerWidth - rect.right),
-      ...(up ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
-    };
-  };
-
-  // The positions behind a ministry pill, shown above it on hover / focus.
-  const showMinistryPopover = (e, group) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const height = 52 + group.chips.length * 30;
-    const above = r.top > height + 12;
-    setMinistryPopover({
-      group,
-      style: { left: Math.min(r.left, window.innerWidth - 248), ...(above ? { bottom: window.innerHeight - r.top + 8 } : { top: r.bottom + 8 }) },
-    });
-  };
-
-  const toggleIn = (list, value) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
-
-  const renderCheckChip = (key, label, on, onToggle) => (
-    <label key={key} className={`um-check-chip ${on ? 'on' : ''}`}>
-      <input type="checkbox" checked={on} onChange={onToggle} />
-      <i className={`fas ${on ? 'fa-check-square' : 'fa-square'}`}></i>
-      <span>{label}</span>
-    </label>
-  );
-
-  // The part of the Create / Edit User form that changes with the roles held:
-  // a Ministry Member's ministry roles and positions, a Pastor's titles - both
-  // for someone who is both. `existingUser` is the account being edited
-  // (null when creating).
-  const renderRoleDetailsFields = (existingUser) => {
-    const roles = existingUser ? getUserRoles(existingUser) : [userForm.role];
-    const retired = roles.find(isLegacyRole);
-    if (retired) {
-      return (
-        <div className="um-role-note warn">
-          <i className="fas fa-exclamation-triangle"></i>
-          <span>This account still has the retired role <strong>{retired}</strong>. Run the <code>user_roles_restructure.sql</code> migration, or change its main role from Manage.</span>
-        </div>
-      );
-    }
-    return (
-      <>
-        {roles.includes(ROLES.MINISTRY_MEMBER) && renderMinistryCardsField(existingUser)}
-        {roles.includes(ROLES.PASTOR) && renderPastorTitlesField()}
-      </>
-    );
-  };
-
-  const renderPastorTitlesField = () => (
-    <div className="form-group">
-      <label>Pastor Title <span className="um-label-hint">at least one</span></label>
-      <div className="um-check-grid">
-        {PASTOR_TITLES.map((t) => renderCheckChip(t, t, userForm.pastorTitles.includes(t),
-          () => setUserForm((f) => ({ ...f, pastorTitles: toggleIn(f.pastorTitles, t) }))))}
-      </div>
-    </div>
-  );
-
-  // A Ministry Member's ministry roles: one card each, added from a picker.
-  const renderMinistryCardsField = (existingUser) => {
-    const cards = userForm.ministryCards;
-    const saved = parseMinistryCards(existingUser?.ministry, existingUser?.sub_role);
-    const changed = ministryCardsChanged(existingUser);
-    const available = MINISTRY_ROLES.filter((mr) => !cards.some((c) => c.key === mr.key));
-
-    // Before saving, say what the save will throw away.
-    const notes = [];
-    const unknown = saved.leftover.length ? saved.leftover.join(', ') : (saved.cards.length === 0 && existingUser?.ministry) || '';
-    if (unknown) {
-      notes.push(changed
-        ? { kind: 'warn', text: `"${unknown}" is not in the new list and will be removed when you save.` }
-        : { kind: 'info', text: `"${unknown}" is not in the new list. It stays as it is unless you change the ministry roles.` });
-    }
-    const dropped = saved.cards.filter((s) => !cards.some((c) => c.key === s.key)).map((s) => getMinistryRole(s.key).label);
-    if (dropped.length) notes.push({ kind: 'warn', text: `${dropped.join(' and ')} will be removed from this account when you save.` });
-
-    const updateCard = (key, change) => setUserForm((f) => ({
-      ...f,
-      ministryCards: f.ministryCards.map((c) => (c.key === key ? { ...c, ...change(c) } : c)),
-    }));
-    const addCard = (key) => {
-      // Adding back a ministry role they already had brings its saved positions back.
-      const before = saved.cards.find((c) => c.key === key);
-      setUserForm((f) => ({ ...f, ministryCards: [...f.ministryCards, before || { key, positions: [], head: false }] }));
-      setMinistryPickerOpen(false);
-    };
-    const removeCard = (key) => setUserForm((f) => ({ ...f, ministryCards: f.ministryCards.filter((c) => c.key !== key) }));
-
-    return (
-      <div className="form-group um-ministry-section">
-        <label>Ministry Roles {cards.length > 0 && <span className="um-label-hint">{cards.length} added</span>}</label>
-
-        {cards.length === 0 && !ministryPickerOpen && (
-          <div className="um-ministry-empty"><i className="fas fa-church"></i> No ministry role yet. Add where they serve.</div>
-        )}
-
-        <div className="um-ministry-cards">
-          {cards.map((card) => {
-            const mr = getMinistryRole(card.key);
-            const unfinished = mr.kind === 'multi' && card.positions.length === 0;
-            const status = mr.kind === 'toggle' ? (card.head ? mr.headToken : mr.memberLabel)
-              : unfinished ? 'Pick at least one position'
-              : `${card.positions.length} position${card.positions.length === 1 ? '' : 's'}`;
-            return (
-              <div key={card.key} className={`um-ministry-card ${unfinished ? 'unfinished' : ''}`}>
-                <div className="um-ministry-card-head">
-                  <span className="um-ministry-card-icon"><i className={`fas ${mr.icon}`}></i></span>
-                  <span className="um-ministry-card-title">
-                    <strong>{mr.label}</strong>
-                    <small>{status}</small>
-                  </span>
-                  <button type="button" className="um-ministry-card-remove" onClick={() => removeCard(card.key)} title={`Remove ${mr.label}`} aria-label={`Remove ${mr.label}`}>
-                    <i className="fas fa-trash-alt"></i>
-                  </button>
-                </div>
-                <div className="um-ministry-card-body">
-                  {mr.kind === 'multi' ? mr.positions.map((p) => renderCheckChip(p.token, p.label, card.positions.includes(p.token),
-                    () => updateCard(card.key, (c) => ({ positions: toggleIn(c.positions, p.token) })))) : (
-                    <button type="button" role="switch" aria-checked={card.head} className={`um-switch-row ${card.head ? 'on' : ''}`}
-                      onClick={() => updateCard(card.key, (c) => ({ head: !c.head }))}>
-                      <span className="um-switch-text">
-                        <strong>{mr.headToken}</strong>
-                        <small>{card.head ? mr.headHint : `Off: ${mr.memberLabel.toLowerCase()}`}</small>
-                      </span>
-                      <span className="um-switch"><span className="um-switch-knob"></span></span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {available.length > 0 && (ministryPickerOpen ? (
-          <div className="um-ministry-picker">
-            <div className="um-ministry-picker-head">
-              <span>Choose a ministry role to add</span>
-              <button type="button" className="um-ministry-picker-close" onClick={() => setMinistryPickerOpen(false)} aria-label="Close"><i className="fas fa-times"></i></button>
-            </div>
-            <div className="um-ministry-picker-options">
-              {available.map((mr) => (
-                <button type="button" key={mr.key} className="um-ministry-option" onClick={() => addCard(mr.key)}>
-                  <i className={`fas ${mr.icon}`}></i> {mr.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <button type="button" className="um-ministry-add-btn" onClick={() => setMinistryPickerOpen(true)}>
-            <i className="fas fa-plus"></i> Add Ministry Role
-          </button>
-        ))}
-
-        {/* A duty on top of where they serve: plots who leads and who sings
-            backup each Sunday (Assign Lineup > Monthly Planner). */}
-        <button type="button" role="switch" aria-checked={userForm.plotter}
-          className={`um-plotter-toggle ${userForm.plotter ? 'on' : ''}`}
-          onClick={() => setUserForm((f) => ({ ...f, plotter: !f.plotter }))}>
-          <span className="um-plotter-icon"><i className="fas fa-calendar-check"></i></span>
-          <span className="um-switch-text">
-            <strong>Schedule Plotter</strong>
-            <small>{userForm.plotter
-              ? 'Plans the monthly lineup: who leads and who sings backup each Sunday'
-              : 'Off: cannot plan the lineup'}</small>
-          </span>
-          <span className="um-switch"><span className="um-switch-knob"></span></span>
-        </button>
-
-        {notes.map((n) => (
-          <div key={n.text} className={`um-role-note ${n.kind}`}>
-            <i className={`fas ${n.kind === 'warn' ? 'fa-exclamation-triangle' : 'fa-info-circle'}`}></i>
-            <span>{n.text}</span>
-          </div>
-        ))}
-      </div>
-    );
-  };
-
-  // The Manage menu on a user row. What it offers depends on the account's
-  // role (only Ministry Members and Pastors take event permissions) and on
-  // what the signed-in user is allowed to do.
-  const renderManageMenu = (u) => {
-    const name = `${u.firstname} ${u.lastname}`;
-    const isSelf = u.id === userData?.id;
-    const roles = getUserRoles(u);
-    const ask = (type, label) => { setConfirmAction({ type, userId: u.id, userName: name, label }); setUserActionMenu(null); };
-    const open = (fn) => () => { fn(); setUserActionMenu(null); };
-    const canEdit = featureOn('users.edit');
-    const canEventPerms = canHoldEventPermissions(roles);
-    // Roles are a Super Admin's to give, once the account is verified and has
-    // its first role (a Guest gets that from the Role column).
-    const canRole = canManage(MODULES.ASSIGN_USER_ROLES) && !isSelf && u.status === 'Verified' && u.role !== ROLES.GUEST;
-    const canAddRole = canRole && getAddableRoles(u).length > 0;
-    // Only a Super Admin manages a Super Admin's account.
-    const locked = roles.includes(ROLES.SUPER_ADMIN) && userRole !== ROLES.SUPER_ADMIN;
-
-    return (
-      <div className="um-dropdown um-manage-menu um-floating" style={userActionMenuStyle || undefined} role="menu" onClick={(e) => e.stopPropagation()}>
-        <div className="um-manage-head">
-          <span className="um-manage-name">{name}</span>
-          <span className="um-manage-meta">{roles.join(' · ')} · {u.status}</span>
-        </div>
-        {locked ? (
-          <div className="um-manage-empty"><i className="fas fa-lock"></i> Only a Super Admin can manage this account.</div>
-        ) : (
-          <>
-            {canEdit && (
-              <button className="um-dropdown-item" role="menuitem" onClick={open(() => handleEditUser(u))}>
-                <i className="fas fa-user-edit"></i> Edit User
-              </button>
-            )}
-            {canEventPerms && (
-              <button className="um-dropdown-item" role="menuitem" onClick={open(() => { setEventPermissionsUser(u); setEventPermissionsForm(u.allowed_event_types || []); })}>
-                <i className="fas fa-calendar-check"></i> Event Permissions
-              </button>
-            )}
-            {canAddRole && (
-              <button className="um-dropdown-item um-item-accent" role="menuitem" onClick={open(() => setRoleDialog({ mode: 'add', user: u, selected: null }))}>
-                <i className="fas fa-user-plus"></i> Add Role
-              </button>
-            )}
-            {canRole && (
-              <button className="um-dropdown-item" role="menuitem" onClick={open(() => setRoleDialog({ mode: 'change', user: u, selected: null }))}>
-                <i className="fas fa-user-tag"></i> Change Main Role
-              </button>
-            )}
-            {(canEdit || canEventPerms || canRole) && <div className="um-dropdown-divider"></div>}
-            {u.status === 'Unverified' && (
-              <button className="um-dropdown-item um-item-success" role="menuitem" onClick={() => ask('verify', 'verify this user')}>
-                <i className="fas fa-check-circle"></i> Verify User
-              </button>
-            )}
-            {featureOn('users.deactivate') && !isSelf && (u.is_active === false ? (
-              <button className="um-dropdown-item um-item-success" role="menuitem" onClick={() => ask('activate', 'activate this user')}>
-                <i className="fas fa-check-circle"></i> Activate
-              </button>
-            ) : (
-              <button className="um-dropdown-item um-item-warning" role="menuitem" onClick={() => ask('deactivate', 'deactivate this user')}>
-                <i className="fas fa-ban"></i> Deactivate
-              </button>
-            ))}
-            {featureOn('users.reset_password') && (
-              <button className="um-dropdown-item" role="menuitem" onClick={open(() => { setShowResetPwModal(u); setResetPwForm({ newPassword: '', confirmPassword: '' }); })}>
-                <i className="fas fa-key"></i> Reset Password
-              </button>
-            )}
-            {canManage(MODULES.DELETE_USERS) && !isSelf && (
-              <>
-                <div className="um-dropdown-divider"></div>
-                <button className="um-dropdown-item um-item-danger" role="menuitem" onClick={() => ask('delete', 'permanently delete this user')}>
-                  <i className="fas fa-trash-alt"></i> Delete User
-                </button>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    );
-  };
-
-  const handleUserAction = async (userId, action, extra = {}) => {
-    const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: userId, action, ...extra }) }));
-    const data = await res.json();
-    showToast(data.message, data.success ? 'success' : 'danger');
-    if (data.success) loadAdminUsers();
-    setConfirmAction(null);
-  };
-
-  const handleDeleteUser = async (userId) => {
-    const res = await fetch(`/api/admin/users?id=${userId}`, asActor({ method: 'DELETE' }));
-    const data = await res.json();
-    showToast(data.message, data.success ? 'success' : 'danger');
-    if (data.success) loadAdminUsers();
-    setConfirmAction(null);
-  };
-
-  const handleAdminResetPassword = async (userId) => {
-    if (!resetPwForm.newPassword || resetPwForm.newPassword.length < 8) {
-      showToast('Password must be at least 8 characters', 'danger'); return;
-    }
-    if (resetPwForm.newPassword !== resetPwForm.confirmPassword) {
-      showToast('Passwords do not match', 'danger'); return;
-    }
-    const res = await fetch('/api/admin/users', asActor({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: userId, action: 'reset-password', newPassword: resetPwForm.newPassword }) }));
-    const data = await res.json();
-    showToast(data.message, data.success ? 'success' : 'danger');
-    if (data.success) { setShowResetPwModal(null); setResetPwForm({ newPassword: '', confirmPassword: '' }); }
-  };
-
-  const filteredAdminUsers = adminUsers.filter(u => {
-    const searchLower = userSearch.toLowerCase();
-    const matchesSearch = !userSearch || 
-      `${u.firstname} ${u.lastname}`.toLowerCase().includes(searchLower) ||
-      u.email?.toLowerCase().includes(searchLower) ||
-      u.member_id?.toLowerCase().includes(searchLower);
-    const matchesRole = !userFilterRole || getUserRoles(u).includes(userFilterRole);
-    const matchesMinistry = !userFilterMinistry || ministriesOf(u.ministry, u.sub_role).includes(userFilterMinistry);
-    const matchesStatus = !userFilterStatus || u.status === userFilterStatus;
-    return matchesSearch && matchesRole && matchesMinistry && matchesStatus;
-  });
-  // Any retired role still on an account stays filterable until the migration clears it.
-  const userRoleFilterOptions = [...new Set([...ASSIGNABLE_ROLES, ...adminUsers.flatMap((u) => getUserRoles(u))])];
-
-  // -- User table pagination (15 per page) --
-  const USERS_PER_PAGE = 15;
-  const totalUserPages = Math.max(1, Math.ceil(filteredAdminUsers.length / USERS_PER_PAGE));
-  const currentUserPage = Math.min(userPage, totalUserPages);
-  const pagedAdminUsers = filteredAdminUsers.slice((currentUserPage - 1) * USERS_PER_PAGE, currentUserPage * USERS_PER_PAGE);
 
   // -- Admin: Ministry Management --
   const handleMinistrySubmit = async () => {
@@ -13293,29 +13062,6 @@ Examples:
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showAvatarMenu]);
 
-  // Close the users table's menus when clicking outside them
-  useEffect(() => {
-    if (!userActionMenu && !roleMenu) return;
-    const handleClickOutsideMenu = (e) => {
-      if (!e.target.closest('.um-manage-btn, .um-role-trigger, .um-dropdown')) {
-        setUserActionMenu(null);
-        setRoleMenu(null);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutsideMenu);
-    return () => document.removeEventListener('mousedown', handleClickOutsideMenu);
-  }, [userActionMenu, roleMenu]);
-
-  // ...and when anything scrolls or the window resizes: they are drawn fixed
-  // to the window, so they would otherwise float away from their row.
-  useEffect(() => {
-    if (!userActionMenu && !roleMenu && !ministryPopover) return;
-    const close = () => { setUserActionMenu(null); setRoleMenu(null); setMinistryPopover(null); };
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
-    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
-  }, [userActionMenu, roleMenu, ministryPopover]);
-
   // Handle profile picture file selection
   const handleProfilePicSelect = (e) => {
     const file = e.target.files[0];
@@ -13561,6 +13307,8 @@ Examples:
     sessionStorage.removeItem(`dashboardStarted:${userData?.id}`);
     // Joy's conversation lasts until you sign out (components/joy/JoyGuide).
     sessionStorage.removeItem(`sh-joy:convo:${userData?.id}`);
+    // The Event Committee portal's session is this account's too (lib/committeeSession).
+    dropCommitteeSession();
     sessionStorage.removeItem('userData'); localStorage.removeItem('userData'); router.replace('/login');
   };
 
@@ -16960,7 +16708,8 @@ Examples:
   // ---- Paying at the desk ----
   const deskOnlineMethods = (() => {
     const picked = eventPaymentChannels(eventRegsModal);
-    return (picked.length ? picked : activePaymentMethods).filter((m) => m.category !== 'cash' && m.is_active !== false);
+    // Card is paid in Stripe's window, HitPay on HitPay's page: never handed in at the desk.
+    return (picked.length ? picked : activePaymentMethods).filter((m) => !['cash', 'card', 'hitpay'].includes(m.category) && m.is_active !== false);
   })();
   // A minimised payment holds the people being paid for; a minimised attendee
   // popup holds the whole booking (so any card from it brings it back), and
@@ -17301,107 +17050,105 @@ Examples:
     };
   };
   const pesoText = (n) => `${n < 0 ? '−' : ''}₱${Math.abs(Number(n) || 0).toLocaleString()}`;
-  const receiptStamp = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 
-  // The same receipt on its own page, for the printer.
-  const printChangeReceipt = (c) => {
-    const rc = changeReceiptOf(c);
-    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const row = (label, amount, cls = '') => `<tr class="${cls}"><td>${esc(label)}</td><td class="amt">${esc(pesoText(amount))}</td></tr>`;
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Receipt - ${esc(c.attendee_names)}</title>
-<style>
-  body { font-family: Arial, sans-serif; color: #222; max-width: 420px; margin: 24px auto; padding: 0 16px; font-size: 13px; }
-  h1 { font-size: 17px; margin: 0; } .sub { color: #666; margin: 2px 0 14px; }
-  h2 { font-size: 13px; margin: 14px 0 3px; }
-  .tags { margin: 0 0 4px; } .tag { display: inline-block; margin: 0 4px 3px 0; padding: 1px 7px; border: 1px solid #999; border-radius: 9px; font-size: 10px; font-weight: bold; }
-  .tag.exempt { border-color: #1d5f9c; color: #1d5f9c; } .tag.free { border-color: #15803d; color: #15803d; } .tag.discount { border-color: #b45309; color: #b45309; }
-  table { width: 100%; border-collapse: collapse; } td { padding: 3px 0; } .amt { text-align: right; white-space: nowrap; }
-  .note { color: #15803d; font-size: 11px; } .deduct td { color: #15803d; }
-  .sub-total td { border-top: 1px dashed #bbb; font-weight: bold; color: #222; } .grand td { border-top: 2px solid #222; font-size: 14px; font-weight: bold; padding-top: 6px; }
-  .change td { font-size: 15px; font-weight: bold; } .muted { color: #777; font-size: 11px; margin-top: 12px; }
-</style></head><body>
-<h1>${esc(verifyEventName)}</h1>
-<div class="sub">Receipt · ${esc(receiptStamp(c.created_at))} · by ${esc(formatPersonName(c.taken_by_name))}</div>
-${rc.people.map((p) => `<h2>${esc(p.name)}</h2>${p.tags.length ? `<div class="tags">${p.tags.map((t) => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}</div>` : ''}<table>${p.lines.map((l) => `<tr class="${l.deduct ? 'deduct' : ''}"><td>${esc(l.label)}${l.tag ? ` <span class="note">(${esc(l.tag)})</span>` : ''}</td><td class="amt">${esc(pesoText(l.amount))}</td></tr>`).join('')}${row('Subtotal', p.subtotal, 'sub-total')}</table>`).join('')}
-<table style="margin-top:14px">
-${rc.before > 0 ? row('Paid before', -rc.before) : ''}
-${row('Total', rc.total, 'grand')}
-${row('Cash received', rc.cash)}
-${row('Change', rc.change, 'change')}
-</table>
-<div class="muted">${c.given_at ? `Change given by ${esc(formatPersonName(c.given_by_name))} · ${esc(receiptStamp(c.given_at))}` : 'Change not given yet.'}</div>
-</body></html>`;
-    const w = window.open('', '_blank', 'width=520,height=720');
-    if (!w) { showToast('Allow pop-ups to print the receipt', 'warning'); return; }
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    setTimeout(() => w.print(), 250);
-  };
+  // The receipt itself (components/receipts/Receipt), as every receipt in the
+  // app is drawn: the cash taken, in words too; who it covered; then Total,
+  // Cash received and the change. Its number comes from the row (E-...), so
+  // it never changes. Printed on its own, with no pop-up.
+  const changeReceiptModel = (c, rc) => ({
+    kind: 'Cash receipt',
+    noun: 'payment',
+    no: eventReceiptNo(c.id, c.created_at),
+    amount: receiptMoney(rc.total),
+    words: receiptWords(rc.total),
+    purpose: verifyEventName,
+    status: c.given_at ? 'Change given' : 'Change owed',
+    tone: c.given_at ? 'ok' : 'wait',
+    rows: [
+      { label: 'Date', value: receiptWhen(c.created_at) },
+      { label: 'Paid through', value: 'Cash', mark: 'cash' },
+      c.given_at ? { label: 'Change given by', value: `${formatPersonName(c.given_by_name)} · ${receiptWhen(c.given_at)}` } : null,
+    ].filter(Boolean),
+    itemsTitle: 'Paid for',
+    items: rc.people.map((p) => ({
+      name: p.name,
+      sub: p.missing ? '' : p.tags.map((t) => t.text).join(' · '),
+      amount: p.missing ? '—' : receiptMoney(p.subtotal),
+    })),
+    totals: [
+      rc.before > 0 ? { label: 'Paid before', value: receiptMoney(-rc.before) } : null,
+      { label: 'Total', value: receiptMoney(rc.total), strong: true },
+      { label: 'Cash received', value: receiptMoney(rc.cash) },
+      { label: c.given_at ? 'Change given' : 'Change owed', value: receiptMoney(rc.change) },
+    ].filter(Boolean),
+    notes: rc.changedSince ? ['A registration here has changed since this payment. The names show it as it is now; the total, cash and change are as taken.'] : [],
+    seal: 'sign',
+    signer: formatPersonName(c.taken_by_name) || '',
+    signerRole: 'Received by',
+  });
 
   const renderChangeReceipt = () => {
     const c = changeReceipt;
     if (!c) return null;
     const rc = changeReceiptOf(c);
     const close = () => setChangeReceipt(null);
+    const elementId = `change-receipt-${c.id}`;
+    const r = changeReceiptModel(c, rc);
     return createPortal(
       <div className="evt-modal-overlay" onClick={close}>
         <div className="evt-modal evt-receipt-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
           <div className="evt-modal-head">
             <div>
               <h3><i className="fas fa-receipt"></i> Receipt</h3>
-              <p>{verifyEventName} · {receiptStamp(c.created_at)}</p>
+              <p>{verifyEventName} · {receiptWhen(c.created_at)}</p>
             </div>
             <button type="button" className="evt-modal-close" onClick={close} aria-label="Close"><i className="fas fa-times"></i></button>
           </div>
           <div className="evt-modal-body">
-            <p className="evt-receipt-by"><i className="fas fa-user-shield"></i> Taken by <b>{formatPersonName(c.taken_by_name)}</b></p>
-            {rc.people.map((p) => (
-              <div key={p.id} className={`evt-receipt-person ${p.missing ? 'is-missing' : ''}`}>
-                <div className="evt-receipt-name">
-                  <b>{p.name}</b>
+            <Receipt id={elementId} r={r} brand={receiptBrand(siteBrand)} />
+            {/* For the desk, not the printout: each person's fees line by
+                line, as their registration reads now. */}
+            <details className="evt-receipt-more">
+              <summary>Each person&apos;s fees</summary>
+              {rc.people.map((p) => (
+                <div key={p.id} className={`evt-receipt-person ${p.missing ? 'is-missing' : ''}`}>
+                  <div className="evt-receipt-name">
+                    <b>{p.name}</b>
+                  </div>
+                  {/* Exempted, free, discounted, a substitute - at a glance. */}
+                  {p.tags.length > 0 && (
+                    <div className="evt-receipt-tags">
+                      {p.tags.map((t) => (
+                        <span key={t.text} className={`evt-receipt-tag is-${t.tone}`}>
+                          <i className={`fas ${{ exempt: 'fa-id-badge', free: 'fa-gift', discount: 'fa-tag', info: 'fa-user-pen' }[t.tone] || 'fa-circle-info'}`}></i> {t.text}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {p.lines.map((l, i) => (
+                    // eslint-disable-next-line react/no-array-index-key
+                    <div key={i} className={`evt-receipt-line ${l.deduct ? 'is-minus' : ''}`}>
+                      <span>{l.label}{l.tag && <small> · {l.tag}</small>}</span>
+                      <b>{pesoText(l.amount)}</b>
+                    </div>
+                  ))}
+                  {!p.missing && (
+                    <div className="evt-receipt-line is-sub"><span>Subtotal</span><b>{pesoText(p.subtotal)}</b></div>
+                  )}
                 </div>
-                {/* Exempted, free, discounted, a substitute - at a glance. */}
-                {p.tags.length > 0 && (
-                  <div className="evt-receipt-tags">
-                    {p.tags.map((t) => (
-                      <span key={t.text} className={`evt-receipt-tag is-${t.tone}`}>
-                        <i className={`fas ${{ exempt: 'fa-id-badge', free: 'fa-gift', discount: 'fa-tag', info: 'fa-user-pen' }[t.tone] || 'fa-circle-info'}`}></i> {t.text}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {p.lines.map((l, i) => (
-                  <div key={i} className={`evt-receipt-line ${l.deduct ? 'is-minus' : ''}`}>
-                    <span>{l.label}{l.tag && <small> · {l.tag}</small>}</span>
-                    <b>{pesoText(l.amount)}</b>
-                  </div>
-                ))}
-                {!p.missing && (
-                  <div className="evt-receipt-line is-sub"><span>Subtotal</span><b>{pesoText(p.subtotal)}</b></div>
-                )}
-              </div>
-            ))}
-            <div className="evt-receipt-totals">
-              {rc.before > 0 && <div className="evt-receipt-line is-minus"><span>Paid before</span><b>{pesoText(-rc.before)}</b></div>}
-              <div className="evt-receipt-line is-total"><span>Total</span><b>{pesoText(rc.total)}</b></div>
-              <div className="evt-receipt-line"><span>Cash received</span><b>{pesoText(rc.cash)}</b></div>
-              <div className="evt-receipt-line is-change"><span>Change</span><b>{pesoText(rc.change)}</b></div>
-            </div>
-            {rc.changedSince && (
-              <p className="evt-muted evt-receipt-note">
-                <i className="fas fa-circle-info"></i> A registration here has changed since this payment - the lines show it as it is now; the total, cash and change are as taken.
-              </p>
-            )}
-            <p className={`evt-receipt-status ${c.given_at ? 'is-given' : ''}`}>
-              {c.given_at
-                ? <><i className="fas fa-circle-check"></i> Change given by <b>{formatPersonName(c.given_by_name)}</b> · {receiptStamp(c.given_at)}</>
-                : <><i className="fas fa-hourglass-half"></i> Change not given yet</>}
-            </p>
+              ))}
+            </details>
           </div>
           <div className="evt-modal-foot">
             <button type="button" className="evt-pill-btn evt-pill-ghost" onClick={close}>Close</button>
-            <button type="button" className="evt-pill-btn evt-pill-gold" onClick={() => printChangeReceipt(c)}>
+            <button
+              type="button"
+              className="evt-pill-btn evt-pill-gold"
+              onClick={() => {
+                const el = document.getElementById(elementId);
+                if (el) printReceipt(el, { title: `Receipt ${r.no}` });
+              }}
+            >
               <i className="fas fa-print"></i> Print
             </button>
           </div>
@@ -23369,7 +23116,10 @@ ${row('Change', rc.change, 'change')}
     : sidebarMenu;
   const sidebarEntries = buildSidebar(sidebarLayoutKey(userData, userRole), fullMenu);
   // Counts a closed dropdown still shows on its heading.
-  const sidebarBadges = { messages: chatBadge, events: eventsBellCount, 'giving:gifts': givingPending, 'joy-ai': joyOpenQs };
+  const sidebarBadges = {
+    messages: chatBadge, events: eventsBellCount, 'giving:gifts': givingPending, 'joy-ai': joyOpenQs,
+    'my-bookings': bookCounts.mine, 'pastor-bookings': bookCounts.pastor + bookCounts.office,
+  };
 
   // Any role the account holds will do (a Pastor who is also a Song Leader
   // still runs the lineup).
@@ -23378,6 +23128,8 @@ ${row('Change', rc.change, 'change')}
   // (Schedule Plotters, Admins) are separate permissions.
   const canWriteSongs = canManage(MODULES.CREATE_SONG_LIST);
   const canPlanLineup = canManage(MODULES.PLAN_LINEUP);
+  const inPawTeam = canPlanLineup || ministriesOf(userData?.ministry, userData?.sub_role).some((m) => /praise|media/i.test(m))
+    || /song leader|backup singer|keyboard|guitar|bass|drum|dancer|lyrics|media live|technical/i.test(userData?.sub_role || '');
 
   // ---- Giving a card to a member ----
   const assignRfidCard = async () => {
@@ -23539,6 +23291,478 @@ ${row('Change', rc.change, 'change')}
       : { ok: false, why: `Tick the meal being served before moving on \u2014 nothing is recorded for Day ${Number(evtCheckinDay) || 1} yet.` };
   })();
 
+  // Songs & Lyrics > Practice and > Lyrics still use the dashboard's own
+  // practice-recording and lyrics-library blocks (their state lives here).
+  const renderLegacyPractice = () => (
+    <div>
+      <div style={{ marginBottom: 24 }}>
+        <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700 }}><i className="fas fa-microphone" style={{ color: '#e53935', marginRight: 8 }}></i>Practice Recordings</h3>
+        <p style={{ margin: 0, fontSize: 13, color: '#888' }}>Record practice for upcoming Sundays. Everyone on that Sunday&apos;s lineup can record. A recording can be removed by whoever made it, or an admin.</p>
+      </div>
+
+      {practiceRecordingsLoading ? (
+        <div style={{ textAlign: 'center', padding: 40, color: '#888' }}><i className="fas fa-spinner fa-spin" style={{ fontSize: 24 }}></i><p>Loading...</p></div>
+      ) : (
+        <div>
+          {getUpcomingPracticeSchedules().length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 50, color: '#888' }}>
+              <i className="fas fa-calendar-times" style={{ fontSize: 48, opacity: 0.3, marginBottom: 15 }}></i>
+              <h4 style={{ margin: '0 0 8px' }}>No upcoming schedules</h4>
+              <p style={{ margin: 0 }}>Practice recordings will appear here when there are upcoming Sunday lineups.</p>
+            </div>
+          ) : (
+            getUpcomingPracticeSchedules().map((schedule) => {
+              const schedId = schedule.scheduleId || schedule.schedule_id;
+              const schedDate = schedule.scheduleDate || schedule.schedule_date;
+              const practiceDate = schedule.practiceDate || schedule.practice_date;
+              const slowSongs = schedule.slowSongs || schedule.slow_songs || [];
+              const fastSongs = schedule.fastSongs || schedule.fast_songs || [];
+              const leader = schedule.songLeader || schedule.song_leader || 'Unknown';
+              const backups = schedule.backupSingers || schedule.backup_singers || [];
+              const schedRecs = getPracticeRecordingsForSchedule(schedId);
+              const slowRecs = schedRecs.filter(r => r.song_type === 'Slow Song');
+              const fastRecs = schedRecs.filter(r => r.song_type === 'Fast Song');
+              const canRecord = canRecordPractice(schedule);
+
+              return (
+                <div key={schedId} className="sched-card-v2">
+                  {/* Schedule Header */}
+                  <div className="sched-card-header">
+                    <div className="sched-header-main">
+                      <div className="sched-date-group">
+                        <span className="sched-church-icon">⛪</span>
+                        <div className="sched-date-info">
+                          <h3 className="sched-date-text">
+                            Sunday {new Date(schedDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                          </h3>
+                          {practiceDate && (
+                            <p className="sched-practice-text">
+                              <i className="fas fa-calendar-check"></i> Practice: {new Date(practiceDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="sched-header-badges">
+                        <span className="sched-badge leader">
+                          <i className="fas fa-microphone"></i> {leader}
+                        </span>
+                        {backups.length > 0 && (
+                          <span className="sched-badge backups">
+                            <i className="fas fa-users"></i> {backups.length}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sched-card-body">
+                    {/* ====== FAST SONG SECTION ====== */}
+                    <div className="sched-song-section fast">
+                      <div className="sched-section-header">
+                        <h4 className="sched-section-title">
+                          <i className="fas fa-bolt"></i> Fast Song{fastSongs.length > 1 ? 's' : ''}
+                        </h4>
+                        {canRecord && !practiceIsRecording && (
+                          <button className="sched-btn-record fast" onClick={() => startPracticeRecording(schedule, 'Fast Song')}>
+                            <i className="fas fa-microphone"></i> Record
+                          </button>
+                        )}
+                      </div>
+
+                      {fastSongs.length > 0 ? (
+                        <div className="sched-song-list">
+                          {fastSongs.map((song, i) => (
+                            <div key={i} className="sched-song-pill fast">
+                              <span className="sched-song-title">{song.title || `Song ${i + 1}`}</span>
+                              {song.link && <a href={song.link} target="_blank" rel="noopener noreferrer" className="sched-song-link"><i className="fas fa-external-link-alt"></i></a>}
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="sched-empty-text">No fast songs assigned yet</p>}
+
+                      {/* Fast song recorder UI */}
+                      {practiceIsRecording && practiceRecordingSongType === 'Fast Song' && practiceRecordingSchedule?.scheduleId === schedId && (
+                        <div className="sched-recording-ui fast">
+                          <div className="sched-rec-visual">
+                            <div className="sched-rec-dot"></div>
+                            <span className="sched-rec-timer">{formatRecordingTime(practiceRecordingTime)}</span>
+                          </div>
+                          <button className="sched-btn-stop" onClick={stopPracticeRecording}>
+                            <i className="fas fa-stop"></i> Stop
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Fast song preview */}
+                      {!practiceIsRecording && practiceAudioPreview && practiceRecordingSongType === 'Fast Song' && practiceRecordingSchedule?.scheduleId === schedId && (
+                        <div className="sched-preview-ui">
+                          <p className="sched-preview-status"><i className="fas fa-check"></i> Recording Complete ({formatRecordingTime(practiceRecordingTime)})</p>
+                          <audio controls src={practiceAudioPreview} className="sched-audio-player" />
+                          {practiceRecordingUploading && (
+                            <div className="sched-upload-progress">
+                              <div className="sched-progress-info"><span>Saving...</span><span>{practiceRecordingProgress}%</span></div>
+                              <div className="sched-progress-bar"><div className="sched-progress-fill" style={{ width: `${practiceRecordingProgress}%` }}></div></div>
+                            </div>
+                          )}
+                          <div className="sched-preview-actions">
+                            <button className="sched-btn-save" onClick={() => savePracticeRecording()} disabled={practiceRecordingUploading}>
+                              {practiceRecordingUploading ? <><i className="fas fa-spinner fa-spin"></i> Saving</> : <><i className="fas fa-save"></i> Save</>}
+                            </button>
+                            <button className="sched-btn-discard" onClick={() => { setPracticeAudioPreview(null); setPracticeRecordingProgress(0); }} disabled={practiceRecordingUploading}>Discard</button>
+                          </div>
+                        </div>
+                      )}
+
+                      {renderPracticeRecs(fastRecs)}
+                    </div>
+
+                    <div className="sched-divider"></div>
+
+                    {/* ====== SLOW SONG SECTION ====== */}
+                    <div className="sched-song-section slow">
+                      <div className="sched-section-header">
+                        <h4 className="sched-section-title">
+                          <i className="fas fa-dove"></i> Slow Song{slowSongs.length > 1 ? 's' : ''}
+                        </h4>
+                        {canRecord && !practiceIsRecording && (
+                          <button className="sched-btn-record slow" onClick={() => startPracticeRecording(schedule, 'Slow Song')}>
+                            <i className="fas fa-microphone"></i> Record
+                          </button>
+                        )}
+                      </div>
+
+                      {slowSongs.length > 0 ? (
+                        <div className="sched-song-list">
+                          {slowSongs.map((song, i) => (
+                            <div key={i} className="sched-song-pill slow">
+                              <span className="sched-song-title">{song.title || `Song ${i + 1}`}</span>
+                              {song.link && <a href={song.link} target="_blank" rel="noopener noreferrer" className="sched-song-link"><i className="fas fa-external-link-alt"></i></a>}
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="sched-empty-text">No slow songs assigned yet</p>}
+
+                      {/* Slow song recorder UI */}
+                      {practiceIsRecording && practiceRecordingSongType === 'Slow Song' && practiceRecordingSchedule?.scheduleId === schedId && (
+                        <div className="sched-recording-ui slow">
+                          <div className="sched-rec-visual">
+                            <div className="sched-rec-dot"></div>
+                            <span className="sched-rec-timer">{formatRecordingTime(practiceRecordingTime)}</span>
+                          </div>
+                          <button className="sched-btn-stop" onClick={stopPracticeRecording}>
+                            <i className="fas fa-stop"></i> Stop
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Slow song preview */}
+                      {!practiceIsRecording && practiceAudioPreview && practiceRecordingSongType === 'Slow Song' && practiceRecordingSchedule?.scheduleId === schedId && (
+                        <div className="sched-preview-ui">
+                          <p className="sched-preview-status"><i className="fas fa-check"></i> Recording Complete ({formatRecordingTime(practiceRecordingTime)})</p>
+                          <audio controls src={practiceAudioPreview} className="sched-audio-player" />
+                          {practiceRecordingUploading && (
+                            <div className="sched-upload-progress">
+                              <div className="sched-progress-info"><span>Saving...</span><span>{practiceRecordingProgress}%</span></div>
+                              <div className="sched-progress-bar"><div className="sched-progress-fill" style={{ width: `${practiceRecordingProgress}%` }}></div></div>
+                            </div>
+                          )}
+                          <div className="sched-preview-actions">
+                            <button className="sched-btn-save" onClick={() => savePracticeRecording()} disabled={practiceRecordingUploading}>
+                              {practiceRecordingUploading ? <><i className="fas fa-spinner fa-spin"></i> Saving</> : <><i className="fas fa-save"></i> Save</>}
+                            </button>
+                            <button className="sched-btn-discard" onClick={() => { setPracticeAudioPreview(null); setPracticeRecordingProgress(0); }} disabled={practiceRecordingUploading}>Discard</button>
+                          </div>
+                        </div>
+                      )}
+
+                      {renderPracticeRecs(slowRecs)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+  const renderLegacyLyrics = () => (isMultimediaUser || userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN ? (
+    <div className="lyrics-lib-container">
+      {/* Lyrics Editor Modal */}
+      {lyricsEditorOpen && (
+        <div className="um-modal-overlay" onClick={() => setLyricsEditorOpen(false)}>
+          <div className="lyrics-editor-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="lyrics-editor-header">
+              <h3><i className="fas fa-pen-fancy"></i> {lyricsEditorData ? 'Edit Lyrics' : 'Create Lyrics'}</h3>
+              <button className="modal-close-btn" onClick={() => setLyricsEditorOpen(false)}><i className="fas fa-times"></i></button>
+            </div>
+            <div className="lyrics-editor-body">
+              {/* YouTube Link + AI Auto-fill */}
+              <div className="lyrics-editor-yt-row">
+                <div className="lyrics-editor-field" style={{ flex: 1 }}>
+                  <label><i className="fab fa-youtube" style={{ color: '#ff0000' }}></i> YouTube Link</label>
+                  <input type="text" className="form-control" placeholder="https://youtube.com/watch?v=..." value={lyricsEditorForm.youtube_link} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, youtube_link: e.target.value }))} />
+                </div>
+                <button className="lyrics-ai-btn" onClick={handleLyricsAiAutofill} disabled={lyricsAiLoading || !lyricsEditorForm.youtube_link}>
+                  {lyricsAiLoading ? <><i className="fas fa-spinner fa-spin"></i> AI Working...</> : <><i className="fas fa-magic"></i> AI Auto-Fill</>}
+                </button>
+              </div>
+
+              {/* Title, Artist, Language */}
+              <div className="lyrics-editor-meta-row">
+                <div className="lyrics-editor-field">
+                  <label>Song Title *</label>
+                  <input type="text" className="form-control" placeholder="Song title" value={lyricsEditorForm.title} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, title: e.target.value }))} />
+                </div>
+                <div className="lyrics-editor-field">
+                  <label>Artist</label>
+                  <input type="text" className="form-control" placeholder="Artist name" value={lyricsEditorForm.artist} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, artist: e.target.value }))} />
+                </div>
+                <div className="lyrics-editor-field" style={{ maxWidth: 160 }}>
+                  <label>Language</label>
+                  <select className="form-control" value={lyricsEditorForm.language} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, language: e.target.value }))}>
+                    <option value="English">English</option>
+                    <option value="Tagalog">Tagalog</option>
+                    <option value="Bisaya">Bisaya</option>
+                    <option value="Mixed">Mixed</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Paste & AI Format Section */}
+              <div className="lyrics-editor-paste-section">
+                <label><i className="fas fa-paste"></i> Paste Lyrics (AI will auto-format into sections)</label>
+                <textarea className="form-control lyrics-paste-area" rows={5} placeholder="Paste raw lyrics here from any website... AI will detect Verse 1, Chorus, Bridge etc." value={lyricsPasteText} onChange={(e) => setLyricsPasteText(e.target.value)} />
+                <button className="lyrics-format-btn" onClick={handleLyricsAiFormat} disabled={lyricsFormatLoading || !lyricsPasteText.trim()}>
+                  {lyricsFormatLoading ? <><i className="fas fa-spinner fa-spin"></i> Formatting...</> : <><i className="fas fa-wand-magic-sparkles"></i> AI Format into Sections</>}
+                </button>
+              </div>
+
+              {/* Section Editor */}
+              <div className="lyrics-sections-editor">
+                <div className="lyrics-sections-header">
+                  <h4><i className="fas fa-layer-group"></i> Lyrics Sections</h4>
+                  <button className="lyrics-add-section-btn" onClick={addLyricsSection}><i className="fas fa-plus"></i> Add Section</button>
+                </div>
+                {lyricsEditorForm.sections.length === 0 && (
+                  <div className="lyrics-no-sections">
+                    <i className="fas fa-music"></i>
+                    <p>No sections yet. Use AI Auto-Fill, paste lyrics above, or add sections manually.</p>
+                  </div>
+                )}
+                {lyricsEditorForm.sections.map((section, idx) => (
+                  <div key={idx} className="lyrics-section-card">
+                    <div className="lyrics-section-card-header">
+                      <select className="lyrics-section-label-select" value={section.label} onChange={(e) => updateLyricsSection(idx, 'label', e.target.value)}>
+                        <option value="Intro">Intro</option>
+                        <option value="Verse 1">Verse 1</option>
+                        <option value="Verse 2">Verse 2</option>
+                        <option value="Verse 3">Verse 3</option>
+                        <option value="Verse 4">Verse 4</option>
+                        <option value="Pre-Chorus">Pre-Chorus</option>
+                        <option value="Chorus">Chorus</option>
+                        <option value="Chorus 2">Chorus 2</option>
+                        <option value="Bridge">Bridge</option>
+                        <option value="Bridge 2">Bridge 2</option>
+                        <option value="Interlude">Interlude</option>
+                        <option value="Outro">Outro</option>
+                        <option value="Tag">Tag</option>
+                        <option value="Refrain">Refrain</option>
+                        <option value="Ad-lib">Ad-lib</option>
+                      </select>
+                      <div className="lyrics-section-actions">
+                        <button onClick={() => moveLyricsSection(idx, -1)} disabled={idx === 0} title="Move up"><i className="fas fa-arrow-up"></i></button>
+                        <button onClick={() => moveLyricsSection(idx, 1)} disabled={idx === lyricsEditorForm.sections.length - 1} title="Move down"><i className="fas fa-arrow-down"></i></button>
+                        <button onClick={() => removeLyricsSection(idx)} className="lyrics-section-delete" title="Remove"><i className="fas fa-trash"></i></button>
+                      </div>
+                    </div>
+                    <textarea className="form-control lyrics-section-textarea" rows={4} placeholder="Enter lyrics for this section..." value={section.content} onChange={(e) => updateLyricsSection(idx, 'content', e.target.value)} />
+                  </div>
+                ))}
+              </div>
+
+              {/* Preview */}
+              {lyricsEditorForm.sections.length > 0 && (
+                <div className="lyrics-preview-section">
+                  <h4><i className="fas fa-eye"></i> Preview</h4>
+                  <div className="lyrics-preview-card">
+                    {lyricsEditorForm.title && <h3 className="lyrics-preview-title">{lyricsEditorForm.title}</h3>}
+                    {lyricsEditorForm.artist && <p className="lyrics-preview-artist">{lyricsEditorForm.artist}</p>}
+                    {lyricsEditorForm.sections.map((section, idx) => (
+                      <div key={idx} className="lyrics-preview-section-block">
+                        <span className="lyrics-preview-label">[{section.label}]</span>
+                        <pre className="lyrics-preview-content">{section.content}</pre>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="lyrics-editor-footer">
+              <button className="btn-secondary" onClick={() => setLyricsEditorOpen(false)}>Cancel</button>
+              <button className="btn-primary" onClick={handleLyricsSave} disabled={lyricsEditorLoading || !lyricsEditorForm.title.trim()}>
+                {lyricsEditorLoading ? <><i className="fas fa-spinner fa-spin"></i> Saving...</> : <><i className="fas fa-save"></i> {lyricsEditorData ? 'Update Lyrics' : 'Save to Library'}</>}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Link to Schedule Modal */}
+      {lyricsLinkModal && (
+        <div className="um-modal-overlay" onClick={() => setLyricsLinkModal(null)}>
+          <div className="lyrics-link-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="lyrics-editor-header">
+              <h3><i className="fas fa-link"></i> Link to Schedule</h3>
+              <button className="modal-close-btn" onClick={() => setLyricsLinkModal(null)}><i className="fas fa-times"></i></button>
+            </div>
+            <div className="lyrics-link-body">
+              <p className="lyrics-link-desc"><i className="fas fa-info-circle"></i> Select a schedule date to link <strong>&quot;{lyricsLinkModal.lyricsTitle}&quot;</strong> to. Other ministry members will then see &quot;Prepared by Multimedia Team&quot; when viewing the lyrics.</p>
+              <div className="lyrics-link-schedule-list">
+                {multimediaLineupNotifs.length === 0 ? (
+                  <div className="lyrics-no-sections"><i className="fas fa-calendar-xmark"></i><p>No upcoming schedules with songs found.</p></div>
+                ) : (
+                  multimediaLineupNotifs.map((sched, idx) => (
+                    <div key={idx} className="lyrics-link-schedule-card" onClick={() => handleLyricsLinkToSchedule(lyricsLinkModal.lyricsId, sched.scheduleDate)}>
+                      <div className="lyrics-link-sched-date">
+                        <span className="lyrics-link-day">{new Date(sched.scheduleDate + 'T00:00:00').getDate()}</span>
+                        <span className="lyrics-link-month">{new Date(sched.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
+                      </div>
+                      <div className="lyrics-link-sched-info">
+                        <strong>{sched.songLeader}</strong>
+                        <span>{[...(sched.slowSongs || []), ...(sched.fastSongs || [])].filter(s => s.title).map(s => s.title).join(', ')}</span>
+                      </div>
+                      <i className="fas fa-arrow-right" style={{ color: '#90caf9' }}></i>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Multimedia Lineup Notifications Banner */}
+      {multimediaLineupNotifs.length > 0 && (
+        <div className="lyrics-lineup-banner">
+          <div className="lyrics-lineup-banner-header">
+            <i className="fas fa-music"></i>
+            <h4>Songs Needing Lyrics <span className="lyrics-lineup-count">{multimediaLineupNotifs.reduce((acc, s) => acc + [...(s.slowSongs || []), ...(s.fastSongs || [])].filter(ss => ss.title).length, 0)}</span></h4>
+          </div>
+          <p className="lyrics-lineup-banner-desc">Song Leaders have added songs to upcoming lineups. Prepare lyrics for the worship team!</p>
+          <div className="lyrics-lineup-items">
+            {multimediaLineupNotifs.map((sched, idx) => {
+              const allSongs = [...(sched.slowSongs || []), ...(sched.fastSongs || [])].filter(s => s.title);
+              return (
+                <div key={idx} className="lyrics-lineup-item">
+                  <div className="lyrics-lineup-item-date">
+                    <span className="lyrics-lineup-item-day">{new Date(sched.scheduleDate + 'T00:00:00').getDate()}</span>
+                    <span className="lyrics-lineup-item-month">{new Date(sched.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
+                  </div>
+                  <div className="lyrics-lineup-item-songs">
+                    <strong>{sched.songLeader}</strong>
+                    <div className="lyrics-lineup-song-chips">
+                      {allSongs.map((song, si) => (
+                        <span key={si} className="lyrics-lineup-song-chip" onClick={() => {
+                          openLyricsEditor();
+                          // Split "TITLE - ARTIST" format into separate fields
+                          const songTitleRaw = song.title || '';
+                          let sTitle = songTitleRaw;
+                          let sArtist = '';
+                          if (songTitleRaw.includes(' - ')) {
+                            const parts = songTitleRaw.split(' - ');
+                            sTitle = parts[0].trim();
+                            sArtist = parts.slice(1).join(' - ').trim();
+                          }
+                          setLyricsEditorForm(prev => ({
+                            ...prev,
+                            title: sTitle,
+                            artist: sArtist,
+                            youtube_link: song.link || '',
+                          }));
+                        }}>
+                          <i className="fas fa-music"></i> {song.title}
+                          <i className="fas fa-plus" style={{ marginLeft: 6, fontSize: '0.65rem' }}></i>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Search & Filter Bar */}
+      <div className="lyrics-lib-toolbar">
+        <button className="lyrics-create-btn" onClick={() => openLyricsEditor()}>
+          <i className="fas fa-plus"></i> Create Lyrics
+        </button>
+        <div className="lyrics-search-bar">
+          <i className="fas fa-search"></i>
+          <input type="text" placeholder="Search by title or artist..." value={lyricsSearch} onChange={(e) => setLyricsSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadLyricsLibrary()} />
+        </div>
+        <select className="lyrics-lang-filter" value={lyricsLangFilter} onChange={(e) => { setLyricsLangFilter(e.target.value); setTimeout(loadLyricsLibrary, 100); }}>
+          <option value="All">All Languages</option>
+          <option value="English">🇺🇸 English</option>
+          <option value="Tagalog">🇵🇭 Tagalog</option>
+          <option value="Bisaya">🏝️ Bisaya</option>
+          <option value="Mixed">🌐 Mixed</option>
+        </select>
+      </div>
+
+      {/* Lyrics Library Grid */}
+      <div className="lyrics-lib-grid">
+        {lyricsLibrary.length === 0 ? (
+          <div className="paw-empty-state">
+            <i className="fas fa-file-audio"></i>
+            <p>No lyrics in library yet.</p>
+            <span>Create your first lyrics entry using the button above!</span>
+          </div>
+        ) : (
+          lyricsLibrary.map((item) => (
+            <div key={item.id} className="lyrics-lib-card">
+              <div className="lyrics-lib-card-header">
+                <div className="lyrics-lib-card-lang" data-lang={item.language}>
+                  {item.language === 'English' ? '🇺🇸' : item.language === 'Tagalog' ? '🇵🇭' : item.language === 'Bisaya' ? '🏝️' : '🌐'} {item.language}
+                </div>
+                {item.youtube_link && (
+                  <a href={item.youtube_link} target="_blank" rel="noopener noreferrer" className="lyrics-lib-yt-link" onClick={(e) => e.stopPropagation()}>
+                    <i className="fab fa-youtube"></i>
+                  </a>
+                )}
+              </div>
+              <div className="lyrics-lib-card-body">
+                <h4 className="lyrics-lib-card-title">{item.title}</h4>
+                {item.artist && <p className="lyrics-lib-card-artist"><i className="fas fa-user"></i> {item.artist}</p>}
+                <p className="lyrics-lib-card-preview">{item.lyrics_plain ? item.lyrics_plain.substring(0, 100) + '...' : 'No lyrics content'}</p>
+              </div>
+              <div className="lyrics-lib-card-meta">
+                <span><i className="fas fa-user-pen"></i> {item.prepared_by_name || 'Unknown'}</span>
+                <span><i className="fas fa-clock"></i> {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+              </div>
+              <div className="lyrics-lib-card-actions">
+                <button className="lyrics-lib-btn edit" onClick={() => openLyricsEditor(item)} title="Edit"><i className="fas fa-edit"></i></button>
+                <button className="lyrics-lib-btn link" onClick={() => setLyricsLinkModal({ lyricsId: item.id, lyricsTitle: item.title })} title="Link to Schedule"><i className="fas fa-link"></i></button>
+                <button className="lyrics-lib-btn view" onClick={() => setPawLyricsModal({ title: item.title, lyrics: item.lyrics_plain, artist: item.artist, loading: false, source: 'multimedia', preparedBy: item.prepared_by_name })} title="View"><i className="fas fa-eye"></i></button>
+                <button className="lyrics-lib-btn delete" onClick={() => handleLyricsDelete(item.id)} title="Delete"><i className="fas fa-trash"></i></button>
+              </div>
+              {item.linked_schedule_dates?.length > 0 && (
+                <div className="lyrics-lib-linked-dates">
+                  <i className="fas fa-calendar-check"></i>
+                  {item.linked_schedule_dates.map((d, i) => (
+                    <span key={i} className="lyrics-lib-linked-chip">{new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  ) : null);
+
   // ============================================
   // RENDER
   // ============================================
@@ -23576,11 +23800,23 @@ ${row('Change', rc.change, 'change')}
                 <path className="account-deleted-heart-path" d="M32 56S8 40 8 22a12 12 0 0 1 24-2 12 12 0 0 1 24 2c0 18-24 34-24 34z" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
-            <h1 className="account-deleted-title">Account Not Found</h1>
-            <p className="account-deleted-message">
-              It seems your account is no longer active. But remember, God&apos;s love for you never changes.
-              You are always welcome in His arms.
-            </p>
+            {accountDeleted === 'handed-over' ? (
+              <>
+                <h1 className="account-deleted-title">You Have Been Signed Out</h1>
+                <p className="account-deleted-message">
+                  This account&apos;s sign-in details were changed, so this browser was signed out.
+                  If it is still yours, sign in again with the new details.
+                </p>
+              </>
+            ) : (
+              <>
+                <h1 className="account-deleted-title">Account Not Found</h1>
+                <p className="account-deleted-message">
+                  It seems your account is no longer active. But remember, God&apos;s love for you never changes.
+                  You are always welcome in His arms.
+                </p>
+              </>
+            )}
             <div className="account-deleted-verse-card">
               <div className="account-deleted-verse-glow"></div>
               <span className="account-deleted-quote-icon">✦</span>
@@ -23595,8 +23831,8 @@ ${row('Change', rc.change, 'change')}
             <p className="account-deleted-subtext">
               If you believe this is a mistake, please contact the church administration.
             </p>
-            <button type="button" className="account-deleted-btn" onClick={() => { router.replace('/'); }}>
-              <i className="fas fa-home"></i> Return Home
+            <button type="button" className="account-deleted-btn" onClick={() => { router.replace(accountDeleted === 'handed-over' ? '/login' : '/'); }}>
+              <i className={`fas ${accountDeleted === 'handed-over' ? 'fa-right-to-bracket' : 'fa-home'}`}></i> {accountDeleted === 'handed-over' ? 'Sign In' : 'Return Home'}
             </button>
           </div>
         </div>
@@ -23882,6 +24118,12 @@ ${row('Change', rc.change, 'change')}
                     )}
                     {item.id === 'giving:gifts' && givingPending > 0 && (
                       <span className="notification-badge" title="Gifts waiting to be confirmed">{givingPending > 99 ? '99+' : givingPending}</span>
+                    )}
+                    {item.id === 'my-bookings' && bookCounts.mine > 0 && (
+                      <span className="notification-badge" title="Bookings that need you">{bookCounts.mine}</span>
+                    )}
+                    {item.id === 'pastor-bookings' && bookCounts.pastor + bookCounts.office > 0 && (
+                      <span className="notification-badge" title="Booking requests waiting for an answer">{bookCounts.pastor + bookCounts.office}</span>
                     )}
                     {item.id === 'events' && eventsBellCount > 0 && (
                       <span className="notification-badge menu-bell-badge" title={unseenRegAlerts.length > 0 ? 'New registrations / payments awaiting verification' : 'Events need your attention'}>
@@ -26486,7 +26728,7 @@ ${row('Change', rc.change, 'change')}
                       // money for an event is not always sent where it asked.
                       channels={[
                         ...deskOnlineMethods,
-                        ...activePaymentMethods.filter((m) => m.category !== 'cash' && m.is_active !== false
+                        ...activePaymentMethods.filter((m) => !['cash', 'card', 'hitpay'].includes(m.category) && m.is_active !== false
                           && !deskOnlineMethods.some((d) => d.id === m.id)),
                       ]}
                       showToast={showToast}
@@ -28751,12 +28993,16 @@ ${row('Change', rc.change, 'change')}
                                   return (
                                     <label key={m.id} className={`evt-pick-card ${on ? 'on' : ''}`}>
                                       <input type="checkbox" checked={on} onChange={() => toggleEventPaymentChannel(m)} />
-                                      <span className={`pm-logo pm-logo-sm ${isCashChannel(m) && !m.logo_url ? 'pm-logo-cash' : ''}`} style={{ background: m.logo_url ? 'transparent' : (m.logo_color || '#1e3a8a') }}>
+                                      <span className={`pm-logo pm-logo-sm ${isCashChannel(m) && !m.logo_url ? 'pm-logo-cash' : ''} ${isWalletChannel(m) && !m.logo_url ? 'pm-logo-qrph' : ''}`} style={{ background: m.logo_url ? 'transparent' : isWalletChannel(m) ? '#fff' : (m.logo_color || '#1e3a8a') }}>
                                         {m.logo_url
                                           ? <img src={m.logo_url} alt={m.name} />
                                           : isCashChannel(m)
                                             ? <span><i className="fas fa-money-bill-wave"></i></span>
-                                            : <span>{getPaymentInitials(m.name)}</span>}
+                                            : isCardChannel(m)
+                                              ? <span><i className="fas fa-credit-card"></i></span>
+                                              : isWalletChannel(m)
+                                                ? <img src={QRPH_MARK} alt="" className="pay-qrph" />
+                                                : <span>{getPaymentInitials(m.name)}</span>}
                                       </span>
                                       <span className="evt-pick-info">
                                         <strong>{m.name}</strong>
@@ -28766,7 +29012,27 @@ ${row('Change', rc.change, 'change')}
                                         </span>
                                         {/* Cash shows its instructions where the others
                                             show an account - that IS its detail. */}
-                                        {isCashChannel(m) ? (
+                                        {isCardChannel(m) ? (
+                                          <>
+                                            <span className="evt-pick-line evt-pick-cash"><span className="v">Paid in the window through Stripe. Marked paid on its own.</span></span>
+                                            {cardSetupInfo && !cardSetupInfo.ready && (
+                                              <span className="evt-pick-line evt-pick-warn"><span className="v"><i className="fas fa-triangle-exclamation"></i> Stripe is not set up yet, so payers cannot pay by card.</span></span>
+                                            )}
+                                            {cardSetupInfo?.ready && cardSetupInfo.test && (
+                                              <span className="evt-pick-qr"><i className="fas fa-flask"></i> Test mode: no real money</span>
+                                            )}
+                                          </>
+                                        ) : isWalletChannel(m) ? (
+                                          <>
+                                            <span className="evt-pick-line evt-pick-cash"><span className="v">Paid on HitPay&apos;s page by GCash, Maya or QR Ph. Marked paid on its own.</span></span>
+                                            {walletSetupInfo && !walletSetupInfo.ready && (
+                                              <span className="evt-pick-line evt-pick-warn"><span className="v"><i className="fas fa-triangle-exclamation"></i> HitPay is not set up yet, so payers cannot pay this way.</span></span>
+                                            )}
+                                            {walletSetupInfo?.ready && walletSetupInfo.test && (
+                                              <span className="evt-pick-qr"><i className="fas fa-flask"></i> Sandbox: no real money</span>
+                                            )}
+                                          </>
+                                        ) : isCashChannel(m) ? (
                                           m.notes && <span className="evt-pick-line evt-pick-cash"><span className="v">{m.notes}</span></span>
                                         ) : (
                                           <>
@@ -28808,7 +29074,10 @@ ${row('Change', rc.change, 'change')}
                                 // nothing - so the chip steps aside when a channel covers it.
                                 const cashChannelPicked = (eventForm.paymentMethodIds || [])
                                   .some((id) => isCashChannel(activePaymentMethods.find((m) => m.id === id)));
+                                // Card is a real channel now (ticked above); the old
+                                // label stays only on an event that already had it.
                                 return ['Cash', 'Pay at Church', 'Credit/Debit Card', 'Other']
+                                  .filter((m) => m !== 'Credit/Debit Card' || eventForm.paymentMethods.includes(m))
                                   .filter((m) => !(cashChannelPicked && m === 'Cash'))
                                   .map(m => (
                                     <label key={m} className={`evt-method-chip ${eventForm.paymentMethods.includes(m) ? 'on' : ''}`}>
@@ -28823,104 +29092,236 @@ ${row('Change', rc.change, 'change')}
                         </>
                       )}
 
-                      {/* Optional paid questions. These work on a free event too -
-                          picking one simply makes that attendee's total non-zero. */}
-                      <div className="evt-config-title" style={{ marginTop: 18 }}><i className="fas fa-circle-question"></i> Add-On Questions</div>
-                      <div data-evk="addons">{evtMsg('addons')}{joyMark('addons')}</div>
-                      <p className="evt-muted" style={{ marginTop: -4, marginBottom: 12, fontSize: '0.85rem' }}>
-                        Ask something extra that costs extra &mdash; e.g. <em>&quot;Do you want accommodation?&quot;</em> for ₱200.
-                        Attendees tick the ones they want while registering and the fees are added to their total.
-                      </p>
-
-                      {(eventForm.addons || []).length === 0 && (
-                        <p className="evt-muted" style={{ fontSize: '0.82rem', marginBottom: 10 }}>
-                          <i className="fas fa-info-circle"></i> No add-ons &mdash; everyone pays the same registration fee.
-                        </p>
-                      )}
-
-                      <div className="evt-addon-list">
-                        {(eventForm.addons || []).map((a, i) => (
-                          <div className="evt-addon-row" key={i}>
-                            <div className="evt-addon-fields">
-                              <label className="evt-day-field evt-addon-q">
-                                <span>Question</span>
-                                <input
-                                  type="text"
-                                  className="form-control"
-                                  placeholder="e.g. Do you want accommodation?"
-                                  value={a.question}
-                                  onChange={(e) => updateEventAddon(i, { question: e.target.value })}
-                                />
-                              </label>
-                              <label className="evt-day-field">
-                                <span>Additional Fee (PHP)</span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  className="form-control"
-                                  placeholder="200"
-                                  value={a.fee}
-                                  onChange={(e) => updateEventAddon(i, { fee: e.target.value })}
-                                />
-                              </label>
-                              <button type="button" className="evt-session-remove" onClick={() => removeEventAddon(i)} aria-label="Remove this question">
-                                <i className="fas fa-trash"></i>
+                      {/* Extras, in two tabs. Add-On Questions: anything optional
+                          that costs extra; these work on a free event too -
+                          picking one simply makes that attendee's total non-zero.
+                          Accommodation: the place to stay, kept apart - its hotel,
+                          its pin on the map, and its price (still an extra, the
+                          one flagged `stay`, so totals, receipts and the room
+                          desk read it like before). */}
+                      {(() => {
+                        const stayIndex = (eventForm.addons || []).findIndex((a) => a.stay);
+                        const questionCount = (eventForm.addons || []).filter((a) => !a.stay).length;
+                        // What one extra costs each age group; blank = its fee above.
+                        const tierPrices = (a, i) => eventFormHasTiers() && (
+                          <div className="evt-addon-tiers">
+                            <span className="evt-addon-tiers-label">
+                              <i className="fas fa-user-group"></i> Price per age group
+                              <em>blank = &#8369;{Number(a.fee) || 0} for that group</em>
+                            </span>
+                            <div className="evt-addon-tier-grid">
+                              {eventFormTiers().map((t) => (
+                                <label className="evt-day-field" key={t.label}>
+                                  <span>{t.label}</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    className="form-control"
+                                    placeholder={String(Number(a.fee) || 0)}
+                                    value={(a.tierFees || {})[tierKey(t.label)] ?? ''}
+                                    onChange={(e) => setAddonTierFee(i, t.label, e.target.value)}
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                        return (
+                          <>
+                            <div className="evt-xtabs" role="tablist" aria-label="Extras" style={{ marginTop: 18 }}>
+                              <button type="button" role="tab" aria-selected={evtExtrasTab === 'questions'} className={`evt-xtab ${evtExtrasTab === 'questions' ? 'on' : ''}`} onClick={() => setEvtExtrasTab('questions')}>
+                                <i className="fas fa-circle-question"></i> Add-On Questions
+                                {questionCount > 0 && <span className="evt-xtab-n">{questionCount}</span>}
+                              </button>
+                              <button type="button" role="tab" aria-selected={evtExtrasTab === 'accommodation'} className={`evt-xtab ${evtExtrasTab === 'accommodation' ? 'on' : ''}`} onClick={() => setEvtExtrasTab('accommodation')}>
+                                <i className="fas fa-hotel"></i> Accommodation
+                                {stayIndex >= 0 && <span className="evt-xtab-n" aria-label="offered"><i className="fas fa-check"></i></span>}
                               </button>
                             </div>
-                            <input
-                              type="text"
-                              className="form-control evt-addon-desc"
-                              placeholder="Short note shown under the question (optional) — e.g. Includes 2 nights, room shared"
-                              value={a.description}
-                              onChange={(e) => updateEventAddon(i, { description: e.target.value })}
-                            />
-                            <textarea
-                              className="form-control evt-addon-desc"
-                              rows={2}
-                              placeholder="View Details text (optional) — explain why this add-on exists, what it covers, and anything attendees should know before ticking it."
-                              value={a.details}
-                              onChange={(e) => updateEventAddon(i, { details: e.target.value })}
-                            />
-                            {/* An extra can cost a different amount per age group -
-                                accommodation is 200 for an adult and 100 for a
-                                child on the same poster. Left blank, a group pays
-                                the fee above, so an event that prices its extras
-                                the same for everybody never fills this in. */}
-                            {eventFormHasTiers() && (
-                              <div className="evt-addon-tiers">
-                                <span className="evt-addon-tiers-label">
-                                  <i className="fas fa-user-group"></i> Price per age group
-                                  <em>blank = &#8369;{Number(a.fee) || 0} for that group</em>
-                                </span>
-                                <div className="evt-addon-tier-grid">
-                                  {eventFormTiers().map((t) => (
-                                    <label className="evt-day-field" key={t.label}>
-                                      <span>{t.label}</span>
+                            <div data-evk="addons">{evtMsg('addons')}{joyMark('addons')}</div>
+
+                            {evtExtrasTab === 'questions' && (
+                              <div role="tabpanel" aria-label="Add-On Questions">
+                                <p className="evt-muted" style={{ marginTop: 2, marginBottom: 12, fontSize: '0.85rem' }}>
+                                  Ask something extra that costs extra &mdash; e.g. <em>&quot;Do you want a packed lunch?&quot;</em> for ₱150.
+                                  Attendees tick the ones they want while registering and the fees are added to their total.
+                                  A place to stay goes under <button type="button" className="evt-xtab-link" onClick={() => setEvtExtrasTab('accommodation')}>Accommodation</button>.
+                                </p>
+
+                                {questionCount === 0 && (
+                                  <p className="evt-muted" style={{ fontSize: '0.82rem', marginBottom: 10 }}>
+                                    <i className="fas fa-info-circle"></i> No add-ons &mdash; everyone pays the same registration fee.
+                                  </p>
+                                )}
+
+                                <div className="evt-addon-list">
+                                  {(eventForm.addons || []).map((a, i) => (a.stay ? null : (
+                                    <div className="evt-addon-row" key={i}>
+                                      <div className="evt-addon-fields">
+                                        <label className="evt-day-field evt-addon-q">
+                                          <span>Question</span>
+                                          <input
+                                            type="text"
+                                            className="form-control"
+                                            placeholder="e.g. Do you want a packed lunch?"
+                                            value={a.question}
+                                            onChange={(e) => updateEventAddon(i, { question: e.target.value })}
+                                          />
+                                        </label>
+                                        <label className="evt-day-field">
+                                          <span>Additional Fee (PHP)</span>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            className="form-control"
+                                            placeholder="200"
+                                            value={a.fee}
+                                            onChange={(e) => updateEventAddon(i, { fee: e.target.value })}
+                                          />
+                                        </label>
+                                        <button type="button" className="evt-session-remove" onClick={() => removeEventAddon(i)} aria-label="Remove this question">
+                                          <i className="fas fa-trash"></i>
+                                        </button>
+                                      </div>
+                                      {/* A question typed as accommodation belongs in the
+                                          other tab, where it gets a hotel and a map. */}
+                                      {isStayAddon(a) && stayIndex < 0 && (
+                                        <p className="evt-xtab-move">
+                                          <i className="fas fa-hotel"></i> This looks like accommodation.
+                                          <button type="button" onClick={() => { updateEventAddon(i, { stay: true }); setEvtExtrasTab('accommodation'); }}>Move it to the Accommodation tab</button>
+                                        </p>
+                                      )}
                                       <input
-                                        type="number"
-                                        min="0"
-                                        className="form-control"
-                                        placeholder={String(Number(a.fee) || 0)}
-                                        value={(a.tierFees || {})[tierKey(t.label)] ?? ''}
-                                        onChange={(e) => setAddonTierFee(i, t.label, e.target.value)}
+                                        type="text"
+                                        className="form-control evt-addon-desc"
+                                        placeholder="Short note shown under the question (optional) — e.g. Rice meal and a drink"
+                                        value={a.description}
+                                        onChange={(e) => updateEventAddon(i, { description: e.target.value })}
                                       />
-                                    </label>
-                                  ))}
+                                      <textarea
+                                        className="form-control evt-addon-desc"
+                                        rows={2}
+                                        placeholder="View Details text (optional) — explain why this add-on exists, what it covers, and anything attendees should know before ticking it."
+                                        value={a.details}
+                                        onChange={(e) => updateEventAddon(i, { details: e.target.value })}
+                                      />
+                                      {tierPrices(a, i)}
+                                      <label className="evt-addon-required">
+                                        <input type="checkbox" checked={!!a.isRequired} onChange={(e) => updateEventAddon(i, { isRequired: e.target.checked })} />
+                                        <span>Required &mdash; always charged, attendees can&apos;t opt out</span>
+                                      </label>
+                                    </div>
+                                  )))}
                                 </div>
+
+                                <button type="button" className="evt-session-add" onClick={addEventAddon}>
+                                  <i className="fas fa-plus"></i> Add Question
+                                </button>
                               </div>
                             )}
 
-                            <label className="evt-addon-required">
-                              <input type="checkbox" checked={!!a.isRequired} onChange={(e) => updateEventAddon(i, { isRequired: e.target.checked })} />
-                              <span>Required &mdash; always charged, attendees can&apos;t opt out</span>
-                            </label>
-                          </div>
-                        ))}
-                      </div>
+                            {evtExtrasTab === 'accommodation' && (
+                              <div role="tabpanel" aria-label="Accommodation">
+                                {stayIndex < 0 ? (
+                                  <div className="evt-stay-empty">
+                                    <span className="evt-stay-empty-ic"><i className="fas fa-hotel"></i></span>
+                                    <div className="evt-stay-empty-text">
+                                      <strong>No accommodation for this event</strong>
+                                      <span>Offer a place to stay: name the hotel, pin it on the map and set its price. Attendees tick it while registering and it is added to their total.</span>
+                                    </div>
+                                    <button type="button" className="evt-session-add" onClick={addEventStay}>
+                                      <i className="fas fa-plus"></i> Offer accommodation
+                                    </button>
+                                  </div>
+                                ) : (() => {
+                                  const a = eventForm.addons[stayIndex];
+                                  const mapUrl = stayMapUrl({
+                                    accommodation_latitude: eventForm.accommodationLat, accommodation_longitude: eventForm.accommodationLng,
+                                    accommodation_hotel: eventForm.accommodationHotel, accommodation_address: eventForm.accommodationAddress,
+                                  });
+                                  const pinned = eventForm.accommodationLat != null && eventForm.accommodationLng != null;
+                                  return (
+                                    <div className="evt-stay">
+                                      <div className="evt-stay-sec"><span>1</span> Where they stay</div>
+                                      <div className="evt-loc-split">
+                                        <div className="evt-loc-map-col">
+                                          <EventLocationPicker
+                                            value={{ latitude: eventForm.accommodationLat, longitude: eventForm.accommodationLng }}
+                                            onChange={(loc) => setEventForm((f) => ({
+                                              ...f,
+                                              accommodationLat: loc.latitude ?? f.accommodationLat,
+                                              accommodationLng: loc.longitude ?? f.accommodationLng,
+                                              // The pin is the truth: its address replaces the old one,
+                                              // and can still be edited after.
+                                              accommodationAddress: loc.address || f.accommodationAddress,
+                                              // A hotel found by search names itself, when no name is typed yet.
+                                              accommodationHotel: f.accommodationHotel || (loc.address ? String(loc.address).split(',')[0].trim() : ''),
+                                            }))}
+                                          />
+                                        </div>
+                                        <div className="evt-loc-side">
+                                          <div className="form-group">
+                                            <label htmlFor="evt-stay-hotel">Hotel or place name</label>
+                                            <input id="evt-stay-hotel" className="form-control" style={{ padding: '10px 15px' }} value={eventForm.accommodationHotel} maxLength={160}
+                                              onChange={(e) => setEventForm((f) => ({ ...f, accommodationHotel: e.target.value }))} placeholder="e.g. Bai Hotel Cebu" />
+                                          </div>
+                                          <div className="form-group">
+                                            <label htmlFor="evt-stay-address">Address shown to attendees</label>
+                                            <textarea id="evt-stay-address" className="form-control" rows={3} value={eventForm.accommodationAddress} maxLength={300}
+                                              onChange={(e) => setEventForm((f) => ({ ...f, accommodationAddress: e.target.value }))} placeholder="Search the hotel on the map, or click its spot - the address fills in here." />
+                                          </div>
+                                          {pinned ? (
+                                            <p className="evt-stay-pin">
+                                              <i className="fas fa-location-dot"></i> Pinned on the map.
+                                              {mapUrl && <> <a href={mapUrl} target="_blank" rel="noreferrer">Check it on Google Maps</a></>}
+                                            </p>
+                                          ) : (
+                                            <p className="evt-stay-pin off"><i className="fas fa-hand-pointer"></i> No pin yet &mdash; search the hotel on the map or click its spot.</p>
+                                          )}
+                                        </div>
+                                      </div>
 
-                      <button type="button" className="evt-session-add" onClick={addEventAddon}>
-                        <i className="fas fa-plus"></i> Add Question
-                      </button>
+                                      <div className="evt-stay-sec"><span>2</span> Price</div>
+                                      <div className="evt-addon-row">
+                                        <div className="evt-addon-fields evt-stay-fields">
+                                          <label className="evt-day-field evt-addon-q">
+                                            <span>Name on the registration form</span>
+                                            <input type="text" className="form-control" placeholder="Accommodation" value={a.question}
+                                              onChange={(e) => updateEventAddon(stayIndex, { question: e.target.value })} />
+                                          </label>
+                                          <label className="evt-day-field">
+                                            <span>Price per person (PHP)</span>
+                                            <input type="number" min="0" className="form-control" placeholder="200" value={a.fee}
+                                              onChange={(e) => updateEventAddon(stayIndex, { fee: e.target.value })} />
+                                          </label>
+                                        </div>
+                                        <input type="text" className="form-control evt-addon-desc" value={a.description}
+                                          placeholder="What is included (optional) — e.g. 2 nights, shared room, breakfast"
+                                          onChange={(e) => updateEventAddon(stayIndex, { description: e.target.value })} />
+                                        <textarea className="form-control evt-addon-desc" rows={2} value={a.details}
+                                          placeholder="More details (optional) — check-in time, what to bring, who shares a room."
+                                          onChange={(e) => updateEventAddon(stayIndex, { details: e.target.value })} />
+                                        {tierPrices(a, stayIndex)}
+                                        <label className="evt-addon-required">
+                                          <input type="checkbox" checked={!!a.isRequired} onChange={(e) => updateEventAddon(stayIndex, { isRequired: e.target.checked })} />
+                                          <span>Required &mdash; everyone stays, attendees can&apos;t opt out</span>
+                                        </label>
+                                      </div>
+
+                                      <div className="evt-stay-foot">
+                                        <span className="evt-muted"><i className="fas fa-bed"></i> Rooms, and who sleeps where, are set after saving: the event&apos;s Manage &rsaquo; Accommodation tab.</span>
+                                        <button type="button" className="evt-stay-remove" onClick={() => removeEventAddon(stayIndex)}>
+                                          <i className="fas fa-trash"></i> Stop offering accommodation
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
 
                       {(eventForm.addons || []).some((a) => Number(a.fee) > 0) && (
                         <div className="evt-addon-total">
@@ -29141,6 +29542,23 @@ ${row('Change', rc.change, 'change')}
                 formatDateTime={formatDateTime}
                 formatEventDateTime={formatEventDateTime}
                 onPay={openPayNowModal}
+                canPayCard={(r) => ['pending_payment', 'pending_cash'].includes(r.status) && Number(r.amount || 0) > 0
+                  && eventPaymentChannels(events.find((e) => e.id === r.event_id) || r.event).some(isCardChannel)}
+                onPayCard={(r, evt) => setCardPay({
+                  registrationId: r.id,
+                  passToken: r.pass_token || '',
+                  eventTitle: evt?.title || r.event?.title || '',
+                  amount: Number(r.amount || 0),
+                })}
+                canPayWallet={(r) => ['pending_payment', 'pending_cash'].includes(r.status) && Number(r.amount || 0) > 0
+                  && eventPaymentChannels(events.find((e) => e.id === r.event_id) || r.event).some(isWalletChannel)}
+                onPayWallet={(r, evt) => setCardPay({
+                  kind: 'wallet',
+                  registrationId: r.id,
+                  passToken: r.pass_token || '',
+                  eventTitle: evt?.title || r.event?.title || '',
+                  amount: Number(r.amount || 0),
+                })}
                 onCancel={openCancelRequest}
                 onWithdraw={withdrawCancelRequest}
                 onDetails={setEventDetail}
@@ -33422,7 +33840,25 @@ ${row('Change', rc.change, 'change')}
                                     {/* Cash is settled in person, so there is nothing to
                                         confirm here - no reference, no receipt. What the
                                         payer needs instead is to know they are done. */}
-                                    {isCashChannel(picked) ? (
+                                    {isCardChannel(picked) ? (
+                                      <p className="evt-pay-cash-note evt-pay-card-note">
+                                        <i className="fas fa-credit-card"></i>
+                                        <span>
+                                          <strong>Nothing to upload.</strong> Tap <strong>Submit Registration</strong>, then
+                                          type your card into Stripe&apos;s secure form. You&apos;re marked paid as soon
+                                          as it goes through.
+                                        </span>
+                                      </p>
+                                    ) : isWalletChannel(picked) ? (
+                                      <p className="evt-pay-cash-note evt-pay-card-note">
+                                        <i className="fas fa-qrcode"></i>
+                                        <span>
+                                          <strong>Nothing to upload.</strong> Tap <strong>Submit Registration</strong>, then
+                                          pay on HitPay&apos;s page with GCash, or scan the QR Ph code with Maya or any bank
+                                          app. You&apos;re marked paid as soon as it goes through.
+                                        </span>
+                                      </p>
+                                    ) : isCashChannel(picked) ? (
                                       <p className="evt-pay-cash-note">
                                         <i className="fas fa-money-bill-wave"></i>
                                         <span>
@@ -33511,7 +33947,11 @@ ${row('Change', rc.change, 'change')}
                         )}
                         <p className="evt-pay-note">
                           <i className="fas fa-shield-halved"></i>
-                          <span>Your registration is confirmed once an admin verifies your payment.</span>
+                          <span>{isCardChannel(eventPaymentChannels(registerModal).find((c) => c.id === regPayChannel))
+                            ? 'Your registration is confirmed as soon as the card payment goes through.'
+                            : isWalletChannel(eventPaymentChannels(registerModal).find((c) => c.id === regPayChannel))
+                              ? 'Your registration is confirmed as soon as your GCash, Maya or QR Ph payment goes through.'
+                              : 'Your registration is confirmed once an admin verifies your payment.'}</span>
                         </p>
                         <button className="btn-primary" style={{ width: '100%', marginTop: 8 }} onClick={submitRegistration} disabled={registerSubmitting}>
                           <i className={`fas ${registerSubmitting ? 'fa-spinner fa-spin' : 'fa-check'}`}></i> {registerSubmitting ? 'Submitting…' : 'Submit Registration'}
@@ -33618,6 +34058,20 @@ ${row('Change', rc.change, 'change')}
             )}
 
             {/* ---- Pay Now: complete payment for a registration that became fee-required ---- */}
+            {cardPay && cardPay.kind !== 'wallet' && (
+              <EventCardPay
+                {...cardPay}
+                userId={userData?.id || ''}
+                onClose={() => { setCardPay(null); setEventsTab('mine'); loadMyRegistrations(); }}
+              />
+            )}
+            {cardPay?.kind === 'wallet' && (
+              <EventWalletPay
+                {...cardPay}
+                userId={userData?.id || ''}
+                onClose={() => { setCardPay(null); setEventsTab('mine'); loadMyRegistrations(); }}
+              />
+            )}
             {payNowModal && (() => {
               const evt = payNowModal.event;
               return (
@@ -33960,7 +34414,9 @@ ${row('Change', rc.change, 'change')}
 
           {/* ========== MINISTRY MEETINGS ========== */}
           <section className={`content-section ${activeSection === 'ministry-meetings' ? 'active' : ''}`}>
-            <MinistryMeetings userData={userData} active={activeSection === 'ministry-meetings'} onToast={showToast} onConfirm={askConfirm} />
+            {inPawTeam
+              ? <MeetingsView userData={userData} active={activeSection === 'ministry-meetings'} onOpen={openNotificationLink} onBellChanged={refreshBell} showToast={showToast} confirm={askConfirm} />
+              : <MinistryMeetings userData={userData} active={activeSection === 'ministry-meetings'} onToast={showToast} onConfirm={askConfirm} />}
           </section>
 
           {/* ========== COMMUNITY HUB (components/hub/CommunityHub): the church family's news feed ========== */}
@@ -34021,12 +34477,16 @@ ${row('Change', rc.change, 'change')}
             </p>
 
             <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+              {/* Manage recordings is the Admin's and the Super Admin's (List of
+                  Modules F5); everyone else listens and downloads. */}
+              {canManage(MODULES.UPLOAD_RECORDINGS) && (<>
               <button className="btn-primary" style={{ borderRadius: 22, padding: '10px 24px' }} onClick={() => openRecordingEditor()}>
                 <i className="fas fa-upload"></i> Upload File
               </button>
               <button className="btn-primary" style={{ borderRadius: 22, padding: '10px 24px', background: 'linear-gradient(135deg, #e53935, #d32f2f)' }} onClick={() => { setShowAudioRecorder(true); setRecordingFile(null); setAudioPreviewUrl(null); setRecordingTime(0); setRecordingForm({ title: '', description: '', category: 'Worship', recording_date: new Date().toISOString().split('T')[0], tags: '', is_public: true }); }}>
                 <i className="fas fa-microphone"></i> Record Audio
               </button>
+              </>)}
               <div style={{ flex: 1, minWidth: 200 }}>
                 <input className="form-control" style={{ padding: '10px 15px', borderRadius: 22 }} placeholder="🔍 Search recordings..." value={recordingsSearch} onChange={(e) => setRecordingsSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadRecordings(); }} />
               </div>
@@ -34247,7 +34707,7 @@ ${row('Change', rc.change, 'change')}
                             formData.append('uploaded_by_name', `${userData?.firstname || ''} ${userData?.lastname || ''}`.trim());
                             formData.append('is_public', recordingForm.is_public);
                             const progressInterval = setInterval(() => { setRecordingUploadProgress(prev => prev < 90 ? prev + 5 : prev); }, 500);
-                            const res = await fetch('/api/recordings', { method: 'POST', body: formData });
+                            const res = await fetch('/api/recordings', asActor({ method: 'POST', body: formData }));
                             clearInterval(progressInterval); setRecordingUploadProgress(100);
                             const data = await res.json();
                             if (data.success) {
@@ -34348,12 +34808,14 @@ ${row('Change', rc.change, 'change')}
                             <i className="fas fa-download"></i> Download
                           </a>
                         )}
+                        {canManage(MODULES.EDIT_RECORDINGS) && (<>
                         <button className="btn-small btn-secondary" style={{ borderRadius: 16, fontSize: 12 }} onClick={() => openRecordingEditor(rec)}>
                           <i className="fas fa-edit"></i> Edit
                         </button>
                         <button className="btn-small btn-danger" style={{ borderRadius: 16, fontSize: 12 }} onClick={() => handleDeleteRecording(rec)}>
                           <i className="fas fa-trash"></i>
                         </button>
+                        </>)}
                       </div>
                     </div>
                   </div>
@@ -35041,6 +35503,38 @@ ${row('Change', rc.change, 'change')}
             )}
           </section>
 
+          {/* Book a Pastor (components/bookings, /api/bookings) */}
+          <section className={`content-section bk-fit-section ${activeSection === 'book-a-service' ? 'active' : ''}`}>
+            {activeSection === 'book-a-service' && canGoTo('book-a-service') && (
+              <BookAService userData={userData} nav={bookSvcNav} showToast={showToast} onGo={showSection}
+                onOpenBooking={(id) => { if (id) setBookNav({ id, at: Date.now() }); showSection('my-bookings'); }} />
+            )}
+          </section>
+          <section className={`content-section bk-fit-section ${activeSection === 'my-bookings' ? 'active' : ''}`}>
+            {activeSection === 'my-bookings' && canGoTo('my-bookings') && (
+              <MyBookings userData={userData} active focus={bookNav} showToast={showToast} onGive={openGive} isOffice={bookingIsOffice}
+                onBook={(slug) => { if (slug) window.history.pushState(null, '', `/book-a-service/${encodeURIComponent(slug)}`); showSection('book-a-service', { keepPath: !!slug }); }}
+                canMessage={canGoTo('messages')} onMessage={openChatWith} />
+            )}
+          </section>
+          <section className={`content-section bk-fit-section ${activeSection === 'pastor-bookings' ? 'active' : ''}`}>
+            {activeSection === 'pastor-bookings' && canGoTo('pastor-bookings') && (
+              <PastorBookings userData={userData} active focus={bookNav} showToast={showToast} onOpen={openBookingSection} onMessage={openChatWith}
+                isPastor={bookingIsPastor} isOffice={bookingIsOffice} />
+            )}
+          </section>
+          <section className={`content-section bk-fit-section ${activeSection === 'my-calendar' ? 'active' : ''}`}>
+            {activeSection === 'my-calendar' && canGoTo('my-calendar') && (
+              <PastorCalendar userData={userData} active showToast={showToast} onOpen={openBookingSection} onMessage={openChatWith}
+                isPastor={bookingIsPastor} isOffice={bookingIsOffice} />
+            )}
+          </section>
+          <section className={`content-section ${activeSection === 'my-availability' ? 'active' : ''}`}>
+            {activeSection === 'my-availability' && canGoTo('my-availability') && (
+              <PastorAvailability userData={userData} active showToast={showToast} onOpen={openBookingSection} />
+            )}
+          </section>
+
           <section className={`content-section ${activeSection === 'ministry-oversight' ? 'active' : ''}`}>
             <h2 className="section-title">Ministry Oversight</h2>
             {ministriesList.map((min) => (
@@ -35057,632 +35551,63 @@ ${row('Change', rc.change, 'change')}
           </section>
 
           {/* ========== REPORTS ========== */}
+          {/* Staff: components/reportsLogs/ReportsPage (the period's numbers,
+              what needs them, Joy and the downloads). A member keeps their own
+              attendance summary. */}
           <section className={`content-section ${activeSection === 'reports' ? 'active' : ''}`}>
-            <h2 className="section-title">Reports</h2>
-
-            {reportData && dashboardType !== 'ministry' && (
-              <div className="stats-container" style={{ marginBottom: 20 }}>
-                <div className="stat-card"><div className="stat-icon"><i className="fas fa-users"></i></div><div className="stat-value">{reportData.totalUsers || 0}</div><div className="stat-label">Total Users</div></div>
-                <div className="stat-card"><div className="stat-icon"><i className="fas fa-user-check"></i></div><div className="stat-value">{reportData.verifiedUsers || 0}</div><div className="stat-label">Verified Users</div></div>
-                <div className="stat-card"><div className="stat-icon"><i className="fas fa-calendar"></i></div><div className="stat-value">{reportData.totalEvents || 0}</div><div className="stat-label">Events</div></div>
-                <div className="stat-card"><div className="stat-icon"><i className="fas fa-music"></i></div><div className="stat-value">{reportData.totalSchedules || 0}</div><div className="stat-label">Schedules</div></div>
-                <div className="stat-card"><div className="stat-icon"><i className="fas fa-bullhorn"></i></div><div className="stat-value">{reportData.totalAnnouncements || 0}</div><div className="stat-label">Announcements</div></div>
-                <div className="stat-card"><div className="stat-icon"><i className="fas fa-comments"></i></div><div className="stat-value">{reportData.totalPosts || 0}</div><div className="stat-label">Community Posts</div></div>
-              </div>
-            )}
-
-            {reportData && dashboardType !== 'ministry' && reportData.roleDistribution && (
-              <div style={{ padding: 20, background: 'var(--bg-card)', borderRadius: 12, marginBottom: 15, boxShadow: '0 2px 6px rgba(0,0,0,0.08)' }}>
-                <h3 style={{ color: 'var(--primary)', marginBottom: 15 }}>Users by Role</h3>
-                {Object.entries(reportData.roleDistribution).map(([role, count]) => (
-                  <div key={role} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #eee' }}>
-                    <span>{role}</span><strong>{count}</strong>
+            {dashboardType === 'ministry' ? (
+              <>
+                <h2 className="section-title">Reports</h2>
+                {reportData && (
+                  <div style={{ padding: 20, background: 'var(--bg-card)', borderRadius: 12, marginBottom: 15 }}>
+                    <h3 style={{ color: 'var(--primary)', marginBottom: 15 }}>Your Attendance Summary</h3>
+                    {reportData.summary && Object.entries(reportData.summary).map(([status, count]) => (
+                      <div key={status} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #eee' }}>
+                        <span>{status}</span><strong>{count}</strong>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+                {!reportData && <p style={{ color: '#6c757d' }}>Loading reports...</p>}
+              </>
+            ) : activeSection === 'reports' && userData?.id && (
+              <ReportsPage
+                actorId={userData.id}
+                userName={[userData.firstname, userData.lastname].filter(Boolean).join(' ')}
+                isAdmin={getUserRoles(userData).some((r) => r === ROLES.ADMIN || r === ROLES.SUPER_ADMIN)}
+                isSuper={getUserRoles(userData).includes(ROLES.SUPER_ADMIN)}
+                go={showSection}
+                canOpen={canGoTo}
+                openGiving={openGiving}
+                badges={{ events: eventsBellCount, giving: givingPending, community: chatBadge, settings: joyOpenQs }}
+              />
             )}
-
-            {reportData && dashboardType === 'ministry' && (
-              <div style={{ padding: 20, background: 'var(--bg-card)', borderRadius: 12, marginBottom: 15 }}>
-                <h3 style={{ color: 'var(--primary)', marginBottom: 15 }}>Your Attendance Summary</h3>
-                {reportData.summary && Object.entries(reportData.summary).map(([status, count]) => (
-                  <div key={status} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #eee' }}>
-                    <span>{status}</span><strong>{count}</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {!reportData && <p style={{ color: '#6c757d' }}>Loading reports...</p>}
           </section>
 
-          {/* ========== USER MANAGEMENT (Admin/Super Admin) ========== */}
+          {/* ========== USER MANAGEMENT (Admin/Super Admin) ==========
+              components/userManagement keeps its own state, so searching,
+              filtering and editing there never re-render the dashboard. */}
           <section className={`content-section ${activeSection === 'user-management' ? 'active' : ''}`}>
-            <div className="um-hero">
-              <div className="um-hero-bg"></div>
-              <div className="um-hero-content">
-                <h2 className="um-hero-title">User Management</h2>
-                <p className="um-hero-sub">Review roles, ministries, verification status, and access control from one place.</p>
-                {featureOn('users.create') && (
-                  <button className="um-hero-btn" onClick={() => { closeUserForms(); setShowUserForm(true); }}>
-                    <i className="fas fa-plus"></i> Create User
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {showUserForm && (
-              <div className="edit-user-modal-overlay" onClick={closeUserForms}>
-                <div className="edit-user-modal um-user-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="edit-user-modal-header">
-                    <h3><i className="fas fa-user-plus"></i> Create New User</h3>
-                    <button className="btn-close-modal" onClick={closeUserForms}><i className="fas fa-times"></i></button>
-                  </div>
-                  <div className="edit-user-modal-body">
-                    <div className="um-form-row">
-                      <div className="form-group"><label>First Name *</label><input className="form-control" style={{ padding: '10px 15px' }} value={userForm.firstname} onChange={(e) => setUserForm({ ...userForm, firstname: e.target.value })} /></div>
-                      <div className="form-group"><label>Last Name *</label><input className="form-control" style={{ padding: '10px 15px' }} value={userForm.lastname} onChange={(e) => setUserForm({ ...userForm, lastname: e.target.value })} /></div>
-                    </div>
-                    <div className="um-form-row">
-                      <div className="form-group"><label>Email Address *</label><input className="form-control" type="email" style={{ padding: '10px 15px' }} value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} /></div>
-                      <div className="form-group"><label>Password *</label><input className="form-control" type="password" autoComplete="new-password" style={{ padding: '10px 15px' }} value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} /></div>
-                    </div>
-                    <div className="form-group"><label>Role</label>
-                      <select className="form-select" style={{ padding: '10px 15px' }} value={userForm.role} onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}>
-                        {/* Only a Super Admin can make another Super Admin. */}
-                        {ASSIGNABLE_ROLES.filter((r) => r !== ROLES.SUPER_ADMIN || userRole === ROLES.SUPER_ADMIN).map((r) => <option key={r} value={r}>{r}</option>)}
-                      </select>
-                      <p className="um-field-hint">{ROLE_DESCRIPTIONS[userForm.role]}</p>
-                    </div>
-                    {renderRoleDetailsFields(null)}
-                  </div>
-                  <div className="edit-user-modal-footer">
-                    <button className="btn-secondary" onClick={closeUserForms}>Cancel</button>
-                    <button className="btn-primary" onClick={handleCreateUser} disabled={userFormSaving}>
-                      <i className={`fas ${userFormSaving ? 'fa-spinner fa-spin' : 'fa-save'}`}></i> Create
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Edit User Modal */}
-            {showEditModal && editingUser && (
-              <div className="edit-user-modal-overlay" onClick={closeUserForms}>
-                <div className="edit-user-modal um-user-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="edit-user-modal-header">
-                    <h3><i className="fas fa-user-edit"></i> Edit User</h3>
-                    <button className="btn-close-modal" onClick={closeUserForms}><i className="fas fa-times"></i></button>
-                  </div>
-                  <div className="edit-user-modal-body">
-                    <div className="um-form-role-banner">
-                      <span className="um-role-pills">
-                        {getUserRoles(editingUser).map((r, i) => <span key={r} className={`um-role-pill ${i === 0 ? 'main' : 'added'}`}>{r}</span>)}
-                      </span>
-                      <span>
-                        {ROLE_DESCRIPTIONS[editingUser.role] || ''}
-                        {canManage(MODULES.ASSIGN_USER_ROLES) && <> Roles are changed from <strong>Manage</strong>.</>}
-                      </span>
-                    </div>
-                    <div className="um-form-row">
-                      <div className="form-group"><label>First Name</label><input className="form-control" style={{ padding: '10px 15px' }} value={userForm.firstname} onChange={(e) => setUserForm({ ...userForm, firstname: e.target.value })} /></div>
-                      <div className="form-group"><label>Last Name</label><input className="form-control" style={{ padding: '10px 15px' }} value={userForm.lastname} onChange={(e) => setUserForm({ ...userForm, lastname: e.target.value })} /></div>
-                    </div>
-                    <div className="form-group"><label>Email</label><input className="form-control" type="email" style={{ padding: '10px 15px' }} value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} /></div>
-                    {renderRoleDetailsFields(editingUser)}
-                  </div>
-                  <div className="edit-user-modal-footer">
-                    <button className="btn-secondary" onClick={closeUserForms}>Cancel</button>
-                    <button className="btn-primary" onClick={handleUpdateUser} disabled={userFormSaving}>
-                      <i className={`fas ${userFormSaving ? 'fa-spinner fa-spin' : 'fa-save'}`}></i> Save Changes
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Event Permissions Modal */}
-            {eventPermissionsUser && (
-              <div className="edit-user-modal-overlay" onClick={() => setEventPermissionsUser(null)}>
-                <div className="edit-user-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
-                  <div className="edit-user-modal-header">
-                    <h3><i className="fas fa-calendar-check"></i> Event Creation Permissions</h3>
-                    <button className="btn-close-modal" onClick={() => setEventPermissionsUser(null)}><i className="fas fa-times"></i></button>
-                  </div>
-                  <div className="edit-user-modal-body">
-                    <div style={{ padding: '12px 16px', background: 'rgba(0,123,255,0.05)', borderRadius: 10, marginBottom: 15, border: '1px solid rgba(0,123,255,0.15)' }}>
-                      <strong>{eventPermissionsUser.firstname} {eventPermissionsUser.lastname}</strong>
-                      <div style={{ fontSize: '0.85rem', color: '#6c757d' }}>{eventPermissionsUser.email} • {eventPermissionsUser.role}</div>
-                    </div>
-                    <p style={{ marginBottom: 12, fontSize: '0.9rem', color: '#6c757d' }}>
-                      Select which types of events this user can create. When enabled, a &quot;My Events&quot; section will appear in their sidebar.
-                    </p>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      {USER_EVENT_TYPES.map((type) => {
-                        const isChecked = eventPermissionsForm.includes(type);
-                        return (
-                          <label key={type} style={{
-                            display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px',
-                            borderRadius: 8, cursor: 'pointer', transition: 'all 0.2s',
-                            background: isChecked ? 'rgba(40,167,69,0.08)' : 'var(--bg-card)',
-                            border: isChecked ? '2px solid #28a745' : '2px solid #dee2e6',
-                          }}>
-                            <input type="checkbox" checked={isChecked} onChange={() => {
-                              setEventPermissionsForm((prev) =>
-                                isChecked ? prev.filter((t) => t !== type) : [...prev, type]
-                              );
-                            }} style={{ accentColor: '#28a745' }} />
-                            <span style={{ fontWeight: isChecked ? 600 : 400, color: isChecked ? '#28a745' : 'inherit' }}>{type}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 15 }}>
-                      <button className="btn-small" style={{ fontSize: '0.8rem', color: '#28a745', background: 'rgba(40,167,69,0.1)', border: '1px solid rgba(40,167,69,0.3)', padding: '4px 12px', borderRadius: 6, cursor: 'pointer' }}
-                        onClick={() => setEventPermissionsForm([...USER_EVENT_TYPES])}>Select All</button>
-                      <button className="btn-small" style={{ fontSize: '0.8rem', color: '#dc3545', background: 'rgba(220,53,69,0.1)', border: '1px solid rgba(220,53,69,0.3)', padding: '4px 12px', borderRadius: 6, cursor: 'pointer' }}
-                        onClick={() => setEventPermissionsForm([])}>Clear All</button>
-                    </div>
-                  </div>
-                  <div className="edit-user-modal-footer">
-                    <button className="btn-secondary" onClick={() => setEventPermissionsUser(null)}>Cancel</button>
-                    <button className="btn-primary" onClick={() => handleUpdateEventPermissions(eventPermissionsUser.id, eventPermissionsForm)}>
-                      <i className="fas fa-save"></i> Save Permissions
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Search & Filters */}
-            <div className="um-toolbar">
-              <div className="um-search-box">
-                <i className="fas fa-search um-search-icon"></i>
-                <input type="text" className="um-search-input" placeholder="Search by name, email, or member ID..." value={userSearch} onChange={(e) => setUserSearch(e.target.value)} />
-                {userSearch && <button className="um-search-clear" onClick={() => setUserSearch('')}><i className="fas fa-times"></i></button>}
-              </div>
-              <div className="um-filters">
-                <select className="um-filter-select" value={userFilterRole} onChange={(e) => setUserFilterRole(e.target.value)}>
-                  <option value="">All Roles</option>
-                  {userRoleFilterOptions.map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-                <select className="um-filter-select" value={userFilterMinistry} onChange={(e) => setUserFilterMinistry(e.target.value)}>
-                  <option value="">All Ministries</option>
-                  {ministriesList.map(m => {
-                    const mname = typeof m === 'string' ? m : m.name;
-                    return <option key={mname} value={mname}>{mname}</option>;
-                  })}
-                </select>
-                <select className="um-filter-select" value={userFilterStatus} onChange={(e) => setUserFilterStatus(e.target.value)}>
-                  <option value="">All Status</option>
-                  <option value="Verified">Verified</option>
-                  <option value="Unverified">Unverified</option>
-                  <option value="Deactivated">Deactivated</option>
-                </select>
-                {(userFilterRole || userFilterMinistry || userFilterStatus) && (
-                  <button className="um-clear-filters" onClick={() => { setUserFilterRole(''); setUserFilterMinistry(''); setUserFilterStatus(''); }}>
-                    <i className="fas fa-times"></i> Clear Filters
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="um-results-count">
-              Showing <strong>{filteredAdminUsers.length}</strong> of <strong>{adminUsers.length}</strong> users
-            </div>
-
-            {/* User Table. Its menus and popovers are drawn fixed to the
-                window through portals (floatingMenuStyle), because the wrapper
-                scrolls sideways and a scroll container clips on BOTH axes. */}
-            <div className="um-table-wrapper">
-              <table className="um-table">
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Member ID</th>
-                    <th>Role</th>
-                    <th>Ministry</th>
-                    <th>Status</th>
-                    <th style={{ width: 120, textAlign: 'center' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pagedAdminUsers.map((u) => (
-                    <tr key={u.id} className={u.is_active === false ? 'um-row-deactivated' : ''}>
-                      <td>
-                        <div className="um-user-cell">
-                          <div className="um-avatar">
-                            {u.profile_picture ? (
-                              <img src={u.profile_picture} alt="" />
-                            ) : (
-                              <span>{(u.firstname?.[0] || '')}{(u.lastname?.[0] || '')}</span>
-                            )}
-                          </div>
-                          <div className="um-user-info">
-                            <div className="um-user-name">{u.firstname} {u.lastname}</div>
-                            <div className="um-user-email">{u.email}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td><span className="um-member-id">{u.member_id}</span></td>
-                      <td>
-                        {(() => {
-                          const canAssign = canManage(MODULES.ASSIGN_USER_ROLES);
-                          const isSelf = u.id === userData?.id;
-                          const verified = u.status === 'Verified';
-                          // A new sign-up stays a Guest until someone verifies
-                          // them; only then is there a first role to choose.
-                          // After that the roles are pills, changed from Manage.
-                          if (canAssign && !isSelf && verified && u.role === ROLES.GUEST) {
-                            return (
-                              <button type="button" className={`um-role-trigger ${roleMenu?.userId === u.id ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={roleMenu?.userId === u.id}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setUserActionMenu(null);
-                                  setRoleMenu(roleMenu?.userId === u.id ? null : { userId: u.id, style: floatingMenuStyle(e.currentTarget.getBoundingClientRect(), 380) });
-                                }}>
-                                <span className="um-role-trigger-text"><strong>Guest</strong><small>Set role</small></span>
-                                <i className="fas fa-chevron-down"></i>
-                              </button>
-                            );
-                          }
-                          const lockReason = !canAssign ? null
-                            : u.status === 'Unverified' ? 'Verify first'
-                            : !verified ? 'Activate first'
-                            : null;
-                          const roles = getUserRoles(u);
-                          return (
-                            <div className="um-role-locked">
-                              <span className="um-role-pills">
-                                {roles.map((r, i) => (
-                                  <span key={r} className={`um-role-pill ${i === 0 ? 'main' : 'added'}`} title={i === 0 ? 'Main role (their highest)' : 'Added role'}>
-                                    {r}{isLegacyRole(r) ? ' (retired)' : ''}
-                                    {roles.length > 1 && canAssign && !isSelf && verified && (
-                                      <button type="button" className="um-role-pill-remove" onClick={() => requestRoleRemoval(u, r)} aria-label={`Remove ${r}`} title={`Remove ${r}`}>
-                                        <i className="fas fa-times"></i>
-                                      </button>
-                                    )}
-                                  </span>
-                                ))}
-                              </span>
-                              {lockReason && <small className="um-role-lock-hint"><i className="fas fa-lock"></i> {lockReason}</small>}
-                            </div>
-                          );
-                        })()}
-                      </td>
-                      <td>
-                        {(() => {
-                          const groups = describeRoleDetails(u);
-                          if (groups.length === 0) return <span className="um-empty">{getUserRoles(u).includes(ROLES.MINISTRY_MEMBER) ? 'No ministry role yet' : '—'}</span>;
-                          // Just the ministry; its positions show on hover.
-                          return (
-                            <div className="um-ministry-pills">
-                              {groups.map((g, gi) => (
-                                <span key={`${g.label}-${gi}`} className={`um-ministry-pill ${g.key ? `mr-${g.key}` : 'mr-other'}`} tabIndex={0}
-                                  aria-label={`${g.label}: ${g.chips.join(', ') || 'no positions'}`}
-                                  onMouseEnter={(e) => showMinistryPopover(e, g)} onMouseLeave={() => setMinistryPopover(null)}
-                                  onFocus={(e) => showMinistryPopover(e, g)} onBlur={() => setMinistryPopover(null)}>
-                                  {g.icon && <i className={`fas ${g.icon}`}></i>}
-                                  <span>{g.label}</span>
-                                  {g.chips.length > 0 && <span className="um-ministry-pill-count">{g.chips.length}</span>}
-                                </span>
-                              ))}
-                            </div>
-                          );
-                        })()}
-                      </td>
-                      <td>
-                        <span className={`um-status-badge um-status-${u.status?.toLowerCase()}`}>{u.status}</span>
-                      </td>
-                      <td className="um-manage-cell">
-                        <button className={`um-manage-btn ${userActionMenu === u.id ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={userActionMenu === u.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setRoleMenu(null);
-                            if (userActionMenu === u.id) { setUserActionMenu(null); return; }
-                            setUserActionMenuStyle(floatingMenuStyle(e.currentTarget.getBoundingClientRect(), 420));
-                            setUserActionMenu(u.id);
-                          }}>
-                          Manage <i className="fas fa-chevron-down"></i>
-                        </button>
-                        {userActionMenu === u.id && createPortal(renderManageMenu(u), document.body)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {filteredAdminUsers.length === 0 && <div className="um-empty-state"><i className="fas fa-users-slash"></i><p>No users found matching your criteria.</p></div>}
-
-            {/* First role for a verified Guest */}
-            {roleMenu && (() => {
-              const u = adminUsers.find((x) => x.id === roleMenu.userId);
-              if (!u) return null;
-              return createPortal(
-                <div className="um-dropdown um-floating um-role-menu" style={roleMenu.style} role="menu" onClick={(e) => e.stopPropagation()}>
-                  <div className="um-manage-head">
-                    <span className="um-manage-name">Set a role</span>
-                    <span className="um-manage-meta">{u.firstname} {u.lastname}</span>
-                  </div>
-                  {ASSIGNABLE_ROLES.filter((r) => r !== ROLES.GUEST && (r !== ROLES.SUPER_ADMIN || userRole === ROLES.SUPER_ADMIN)).map((r) => (
-                    <button key={r} type="button" className="um-role-option" role="menuitem" onClick={() => { setRoleMenu(null); requestRoleChange(u, r); }}>
-                      <strong>{r}</strong>
-                      <small>{ROLE_DESCRIPTIONS[r]}</small>
-                    </button>
-                  ))}
-                </div>,
-                document.body,
-              );
-            })()}
-
-            {/* A ministry pill's positions, on hover */}
-            {ministryPopover && createPortal(
-              <div className="um-ministry-popover" style={ministryPopover.style} role="tooltip">
-                <div className="um-ministry-popover-head">
-                  {ministryPopover.group.icon && <i className={`fas ${ministryPopover.group.icon}`}></i>}
-                  <strong>{ministryPopover.group.label}</strong>
-                </div>
-                {ministryPopover.group.chips.length > 0 ? (
-                  <ul>{ministryPopover.group.chips.map((c, i) => <li key={`${c}-${i}`}>{c}</li>)}</ul>
-                ) : (
-                  <p className="um-ministry-popover-empty">No positions yet</p>
-                )}
-              </div>,
-              document.body,
-            )}
-
-            {/* Manage > Add Role / Change Main Role */}
-            {roleDialog && (() => {
-              const u = roleDialog.user;
-              const adding = roleDialog.mode === 'add';
-              const options = adding
-                ? getAddableRoles(u)
-                : ASSIGNABLE_ROLES.filter((r) => r !== u.role && (r !== ROLES.SUPER_ADMIN || userRole === ROLES.SUPER_ADMIN));
-              return (
-                <div className="um-modal-overlay" onClick={() => setRoleDialog(null)}>
-                  <div className="um-confirm-modal um-role-dialog" onClick={(e) => e.stopPropagation()}>
-                    <div className="um-confirm-icon"><i className={`fas ${adding ? 'fa-user-plus' : 'fa-user-tag'}`}></i></div>
-                    <h3 className="um-confirm-title">{adding ? 'Add a role' : 'Change main role'}</h3>
-                    <p className="um-confirm-text">
-                      {adding
-                        ? <>Give <strong>{u.firstname} {u.lastname}</strong> another role. They stay {getUserRoles(u).join(' and ')}.</>
-                        : <>Pick a new main role for <strong>{u.firstname} {u.lastname}</strong> (now {u.role}). You will see what changes before it is saved.</>}
-                    </p>
-                    <div className="um-role-choices">
-                      {options.map((r) => (
-                        <button key={r} type="button" className={`um-role-choice ${roleDialog.selected === r ? 'on' : ''}`}
-                          onClick={() => setRoleDialog((d) => ({ ...d, selected: r }))}>
-                          <span className="um-role-choice-radio"></span>
-                          <span className="um-role-choice-text"><strong>{r}</strong><small>{ROLE_DESCRIPTIONS[r]}</small></span>
-                        </button>
-                      ))}
-                    </div>
-                    <div className="um-confirm-actions">
-                      <button className="um-btn-cancel" onClick={() => setRoleDialog(null)}>Cancel</button>
-                      <button className="um-btn-confirm um-btn-confirm-success" disabled={!roleDialog.selected}
-                        onClick={() => {
-                          if (adding) { requestRoleAdd(u, roleDialog.selected); return; }
-                          setRoleDialog(null);
-                          requestRoleChange(u, roleDialog.selected);
-                        }}>
-                        {/* Ministry Member / Pastor have a setup step next. */}
-                        {adding && !rolesNeedingSetup(u, [roleDialog.selected]).length ? 'Add Role' : 'Continue'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Giving Ministry Member / Pastor: the role and its ministry roles
-                or titles are saved together, or not at all. Closing asks
-                first, and a discarded setup leaves the account as it was. */}
-            {roleSetup && (() => {
-              const { user: u, newRole, rolesBefore, rolesAfter, removed, needs, action } = roleSetup;
-              const problem = userFormRoleDetails(rolesAfter, u, needs).error;
-              const askToClose = () => setDiscardRoleSetup(true);
-              return (
-                <div className="edit-user-modal-overlay" onClick={askToClose}>
-                  <div className="edit-user-modal um-user-modal um-setup-modal" onClick={(e) => e.stopPropagation()}>
-                    <div className="edit-user-modal-header">
-                      <h3><i className={`fas ${action === 'add-role' ? 'fa-user-plus' : 'fa-user-tag'}`}></i> {action === 'add-role' ? 'Add' : 'Set Up'} {newRole}</h3>
-                      <button className="btn-close-modal" onClick={askToClose} aria-label="Close"><i className="fas fa-times"></i></button>
-                    </div>
-                    <div className="edit-user-modal-body">
-                      <div className="um-setup-summary">
-                        <div className="um-role-change-flow">
-                          <span className="um-role-pills">{rolesBefore.map((r) => <span key={r} className="um-role-pill">{r}</span>)}</span>
-                          <i className="fas fa-arrow-right"></i>
-                          <span className="um-role-pills">{rolesAfter.map((r) => <span key={r} className="um-role-pill um-role-pill-new">{r}</span>)}</span>
-                        </div>
-                        <p>
-                          <strong>{u.firstname} {u.lastname}</strong> becomes a {newRole} only when you save.
-                          {needs.includes(ROLES.MINISTRY_MEMBER) && <> First add where they serve, with at least one position in each.</>}
-                          {needs.includes(ROLES.PASTOR) && <> Pick at least one pastor title.</>}
-                        </p>
-                      </div>
-                      {removed.length > 0 && (
-                        <div className="um-role-change-box danger">
-                          <div className="um-role-change-box-title"><i className="fas fa-trash-alt"></i> This will be deleted from their account</div>
-                          <ul>
-                            {removed.map((r) => (
-                              <li key={r.label}><strong>{r.label}:</strong> {r.value}{r.note && <small>{r.note}</small>}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {needs.includes(ROLES.MINISTRY_MEMBER) && renderMinistryCardsField(u)}
-                      {needs.includes(ROLES.PASTOR) && renderPastorTitlesField()}
-                    </div>
-                    <div className="edit-user-modal-footer um-setup-footer">
-                      <span className={`um-setup-status ${problem ? 'todo' : 'ready'}`}>
-                        <i className={`fas ${problem ? 'fa-circle-exclamation' : 'fa-circle-check'}`}></i> {problem || 'Ready to save'}
-                      </span>
-                      <button className="btn-secondary" onClick={askToClose}>Cancel</button>
-                      <button className="btn-primary" onClick={saveRoleSetup} disabled={!!problem || userFormSaving}>
-                        <i className={`fas ${userFormSaving ? 'fa-spinner fa-spin' : 'fa-check'}`}></i> {action === 'add-role' ? 'Add Role' : 'Change Role'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-            {roleSetup && discardRoleSetup && (
-              <div className="um-modal-overlay um-discard-overlay" onClick={() => setDiscardRoleSetup(false)}>
-                <div className="um-confirm-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="um-confirm-icon"><i className="fas fa-exclamation-triangle"></i></div>
-                  <h3 className="um-confirm-title">Discard changes?</h3>
-                  <p className="um-confirm-text">
-                    Nothing has been saved. <strong>{roleSetup.userName}</strong> stays {roleSetup.rolesBefore.join(' and ')}.
-                  </p>
-                  <div className="um-confirm-actions">
-                    <button className="um-btn-cancel" onClick={() => setDiscardRoleSetup(false)}>Keep Editing</button>
-                    <button className="um-btn-confirm um-btn-confirm-danger" onClick={closeRoleSetup}>Discard</button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {filteredAdminUsers.length > 0 && (
-              <div className="um-results-bar">
-                Results {(currentUserPage - 1) * USERS_PER_PAGE + 1}–{Math.min(currentUserPage * USERS_PER_PAGE, filteredAdminUsers.length)} of {filteredAdminUsers.length}
-              </div>
-            )}
-            {totalUserPages > 1 && (
-              <div className="um-pagination">
-                <button className="um-page-btn" onClick={() => setUserPage(1)} disabled={currentUserPage === 1} title="First page"><i className="fas fa-angle-double-left"></i></button>
-                <button className="um-page-btn" onClick={() => setUserPage(currentUserPage - 1)} disabled={currentUserPage === 1} title="Previous"><i className="fas fa-angle-left"></i></button>
-                {Array.from({ length: totalUserPages }, (_, i) => i + 1)
-                  .filter(p => p === 1 || p === totalUserPages || Math.abs(p - currentUserPage) <= 1)
-                  .reduce((acc, p, idx, arr) => {
-                    if (idx > 0 && p - arr[idx - 1] > 1) acc.push('…');
-                    acc.push(p);
-                    return acc;
-                  }, [])
-                  .map((p, i) => p === '…'
-                    ? <span key={`e${i}`} className="um-page-ellipsis">…</span>
-                    : <button key={p} className={`um-page-btn ${p === currentUserPage ? 'active' : ''}`} onClick={() => setUserPage(p)}>{p}</button>
-                  )}
-                <button className="um-page-btn" onClick={() => setUserPage(currentUserPage + 1)} disabled={currentUserPage === totalUserPages} title="Next"><i className="fas fa-angle-right"></i></button>
-                <button className="um-page-btn" onClick={() => setUserPage(totalUserPages)} disabled={currentUserPage === totalUserPages} title="Last page"><i className="fas fa-angle-double-right"></i></button>
-                <span className="um-page-info">Page {currentUserPage} of {totalUserPages}</span>
-              </div>
-            )}
-
-            {/* Confirmation Modal */}
-            {(confirmAction?.type === 'assign-role' || confirmAction?.type === 'remove-role') && (
-              <div className="um-modal-overlay" onClick={() => setConfirmAction(null)}>
-                <div className="um-confirm-modal um-role-change-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="um-confirm-icon"><i className={`fas ${confirmAction.type === 'remove-role' ? 'fa-user-minus' : 'fa-user-tag'}`}></i></div>
-                  <h3 className="um-confirm-title">{confirmAction.type === 'remove-role' ? 'Remove role?' : 'Change role?'}</h3>
-                  <div className="um-role-change-flow">
-                    <span className="um-role-pills">{confirmAction.rolesBefore.map((r) => <span key={r} className="um-role-pill">{r}</span>)}</span>
-                    <i className="fas fa-arrow-right"></i>
-                    <span className="um-role-pills">{confirmAction.rolesAfter.map((r) => <span key={r} className="um-role-pill um-role-pill-new">{r}</span>)}</span>
-                  </div>
-                  <p className="um-confirm-text">
-                    {confirmAction.type === 'remove-role'
-                      ? <><strong>{confirmAction.userName}</strong> will no longer be a {confirmAction.newRole}.</>
-                      : <><strong>{confirmAction.userName}</strong> will become a {confirmAction.newRole}. {ROLE_DESCRIPTIONS[confirmAction.newRole]}</>}
-                  </p>
-                  {confirmAction.removed.length > 0 ? (
-                    <div className="um-role-change-box danger">
-                      <div className="um-role-change-box-title"><i className="fas fa-trash-alt"></i> This will be deleted from their account</div>
-                      <ul>
-                        {confirmAction.removed.map((r) => (
-                          <li key={r.label}>
-                            <strong>{r.label}:</strong> {r.value}
-                            {r.note && <small>{r.note}</small>}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : (
-                    <div className="um-role-change-box ok"><i className="fas fa-check-circle"></i> Nothing saved on their account will be deleted.</div>
-                  )}
-                  <div className="um-confirm-actions">
-                    <button className="um-btn-cancel" onClick={() => setConfirmAction(null)}>Cancel</button>
-                    <button className={`um-btn-confirm ${confirmAction.removed.length ? 'um-btn-confirm-danger' : 'um-btn-confirm-success'}`}
-                      onClick={() => saveRoleAction(confirmAction.user, confirmAction.type, confirmAction.newRole)}>
-                      {confirmAction.type === 'remove-role' ? 'Yes, Remove Role' : 'Yes, Change Role'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-            {confirmAction && confirmAction.type !== 'assign-role' && confirmAction.type !== 'remove-role' && (
-              <div className="um-modal-overlay" onClick={() => setConfirmAction(null)}>
-                <div className="um-confirm-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="um-confirm-icon">
-                    <i className={`fas ${confirmAction.type === 'delete' ? 'fa-exclamation-triangle' : confirmAction.type === 'deactivate' ? 'fa-ban' : 'fa-question-circle'}`}></i>
-                  </div>
-                  <h3 className="um-confirm-title">Are you sure?</h3>
-                  <p className="um-confirm-text">
-                    You are about to <strong>{confirmAction.label}</strong> for <strong>{confirmAction.userName}</strong>.
-                    {confirmAction.type === 'delete' && <><br /><span className="um-confirm-warning">This action cannot be undone.</span></>}
-                  </p>
-                  <div className="um-confirm-actions">
-                    <button className="um-btn-cancel" onClick={() => setConfirmAction(null)}>Cancel</button>
-                    <button className={`um-btn-confirm ${confirmAction.type === 'delete' ? 'um-btn-confirm-danger' : confirmAction.type === 'deactivate' ? 'um-btn-confirm-warning' : 'um-btn-confirm-success'}`}
-                      onClick={() => {
-                        if (confirmAction.type === 'delete') handleDeleteUser(confirmAction.userId);
-                        else handleUserAction(confirmAction.userId, confirmAction.type);
-                      }}>
-                      Yes, {confirmAction.type === 'delete' ? 'Delete' : confirmAction.type === 'deactivate' ? 'Deactivate' : confirmAction.type === 'activate' ? 'Activate' : confirmAction.type === 'verify' ? 'Verify' : 'Confirm'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Reset Password Modal */}
-            {showResetPwModal && (
-              <div className="um-modal-overlay" onClick={() => { setShowResetPwModal(null); setResetPwForm({ newPassword: '', confirmPassword: '' }); }}>
-                <div className="um-reset-modal" onClick={(e) => e.stopPropagation()}>
-                  <div className="um-reset-header">
-                    <h3><i className="fas fa-key"></i> Reset Password</h3>
-                    <button className="btn-close-modal" onClick={() => { setShowResetPwModal(null); setResetPwForm({ newPassword: '', confirmPassword: '' }); }}><i className="fas fa-times"></i></button>
-                  </div>
-                  <div className="um-reset-body">
-                    <div className="um-reset-user-info">
-                      <div className="um-avatar" style={{ width: 40, height: 40, fontSize: '0.85rem' }}>
-                        {showResetPwModal.profile_picture ? <img src={showResetPwModal.profile_picture} alt="" /> : <span>{(showResetPwModal.firstname?.[0] || '')}{(showResetPwModal.lastname?.[0] || '')}</span>}
-                      </div>
-                      <div>
-                        <strong>{showResetPwModal.firstname} {showResetPwModal.lastname}</strong>
-                        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary, #6c757d)' }}>{showResetPwModal.email}</div>
-                      </div>
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 14 }}>
-                      <label>New Password</label>
-                      <div className="um-pw-field">
-                        <input className="form-control" type={showResetPw.new ? 'text' : 'password'} placeholder="Enter new password (min 8 chars)" value={resetPwForm.newPassword} onChange={(e) => setResetPwForm({ ...resetPwForm, newPassword: e.target.value })} style={{ padding: '10px 40px 10px 15px' }} />
-                        <button type="button" className="um-pw-toggle" onClick={() => setShowResetPw({ ...showResetPw, new: !showResetPw.new })}>
-                          <i className={`fas ${showResetPw.new ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                        </button>
-                      </div>
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label>Confirm Password</label>
-                      <div className="um-pw-field">
-                        <input className="form-control" type={showResetPw.confirm ? 'text' : 'password'} placeholder="Confirm new password" value={resetPwForm.confirmPassword} onChange={(e) => setResetPwForm({ ...resetPwForm, confirmPassword: e.target.value })} style={{ padding: '10px 40px 10px 15px' }} />
-                        <button type="button" className="um-pw-toggle" onClick={() => setShowResetPw({ ...showResetPw, confirm: !showResetPw.confirm })}>
-                          <i className={`fas ${showResetPw.confirm ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                        </button>
-                      </div>
-                    </div>
-                    {resetPwForm.newPassword && resetPwForm.confirmPassword && resetPwForm.newPassword !== resetPwForm.confirmPassword && (
-                      <p className="um-pw-mismatch"><i className="fas fa-exclamation-circle"></i> Passwords do not match</p>
-                    )}
-                  </div>
-                  <div className="um-reset-footer">
-                    <button className="btn-secondary" onClick={() => { setShowResetPwModal(null); setResetPwForm({ newPassword: '', confirmPassword: '' }); }}>Cancel</button>
-                    <button className="btn-primary" onClick={() => handleAdminResetPassword(showResetPwModal.id)} disabled={!resetPwForm.newPassword || resetPwForm.newPassword.length < 8 || resetPwForm.newPassword !== resetPwForm.confirmPassword}>
-                      <i className="fas fa-save"></i> Save Password
-                    </button>
-                  </div>
-                </div>
-              </div>
+            {(umSeenRef.current = umSeenRef.current || activeSection === 'user-management')
+              && userData?.id && canOpenSection(userData, 'user-management') && (
+              <UserManagement
+                active={activeSection === 'user-management'}
+                me={{ id: userData.id, isSuper: userRole === ROLES.SUPER_ADMIN }}
+                can={{
+                  create: featureOn('users.create'),
+                  edit: featureOn('users.edit'),
+                  deactivate: featureOn('users.deactivate'),
+                  resetPassword: featureOn('users.reset_password'),
+                  assignRoles: canManage(MODULES.ASSIGN_USER_ROLES),
+                  deleteUsers: canManage(MODULES.DELETE_USERS),
+                }}
+                ministryNames={ministriesList.map((m) => (typeof m === 'string' ? m : m?.name)).filter(Boolean)}
+                eventTypes={USER_EVENT_TYPES}
+                dark={darkMode}
+                nav={umNav}
+                onUsersLoaded={setAdminUsers}
+                onSelfUpdated={updateOwnAccount}
+              />
             )}
           </section>
 
@@ -35810,7 +35735,7 @@ ${row('Change', rc.change, 'change')}
                     value={permCtrlRole}
                     onChange={(e) => setPermCtrlRole(e.target.value)}
                   >
-                    {ASSIGNABLE_ROLES.filter((r) => r !== ROLES.SUPER_ADMIN).map((r) => (
+                    {GIVABLE_ROLES.map((r) => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>
@@ -35983,84 +35908,18 @@ ${row('Change', rc.change, 'change')}
           </section>
 
           {/* ========== CLOUDINARY USAGE (Super Admin) ========== */}
+          {/* components/reportsLogs/CloudUsagePage: the credits, where they go,
+              the forecast, Joy's ways to save and the 75% / 90% warnings. */}
           <section className={`content-section ${activeSection === 'cloudinary-usage' ? 'active' : ''}`}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-              <h2 className="section-title" style={{ margin: 0 }}>Cloudinary Usage</h2>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button className="btn-secondary" style={{ borderRadius: 20, padding: '8px 14px', fontSize: 13 }} onClick={() => fetchCloudUsage(true)} disabled={cloudUsageLoading}>
-                  {cloudUsageLoading ? <><i className="fas fa-spinner fa-spin"></i> Refreshing...</> : <><i className="fas fa-sync"></i> Refresh</>}
-                </button>
-                <span style={{ fontSize: 12, color: '#6c757d' }}>Auto-refreshes every 45s</span>
-              </div>
-            </div>
-
-            {cloudUsageError && (
-              <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: 'rgba(211,47,47,0.08)', border: '1px solid rgba(211,47,47,0.2)', color: '#b71c1c', fontSize: 13 }}>
-                <i className="fas fa-exclamation-triangle" style={{ marginRight: 8 }}></i>{cloudUsageError}
-              </div>
+            {activeSection === 'cloudinary-usage' && userData?.id && (
+              <CloudUsagePage
+                actorId={userData.id}
+                userName={[userData.firstname, userData.lastname].filter(Boolean).join(' ')}
+                active
+                go={showSection}
+                canOpen={canGoTo}
+              />
             )}
-
-            <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
-              {(() => {
-                // One monthly allowance shared by everything (free plan). Each
-                // card's bar is that metric's share of the allowance.
-                const limit = cloudUsage?.credits?.limit || CLOUDINARY_FREE_CREDITS;
-                const share = (credits) => `${formatCredits(credits || 0)} of ${limit}`;
-
-                const cards = [
-                  {
-                    title: 'Monthly Credits',
-                    usedLabel: formatCredits(cloudUsage?.credits?.usage || 0),
-                    pct: usagePercent(cloudUsage?.credits?.usage || 0, limit),
-                    limitLabel: `${limit} credits`,
-                  },
-                  {
-                    title: 'Storage',
-                    usedLabel: formatFileSize(cloudUsage?.storageBytes || 0),
-                    pct: usagePercent(cloudUsage?.storageCredits || 0, limit),
-                    limitLabel: share(cloudUsage?.storageCredits),
-                  },
-                  {
-                    title: 'Bandwidth',
-                    usedLabel: formatFileSize(cloudUsage?.bandwidthBytes || 0),
-                    pct: usagePercent(cloudUsage?.bandwidthCredits || 0, limit),
-                    limitLabel: share(cloudUsage?.bandwidthCredits),
-                  },
-                  {
-                    title: 'Transformations',
-                    usedLabel: `${(cloudUsage?.transformations || 0).toLocaleString()}`,
-                    pct: usagePercent(cloudUsage?.transformationCredits || 0, limit),
-                    limitLabel: share(cloudUsage?.transformationCredits),
-                  },
-                ];
-
-                return cards.map((card) => (
-                  <div key={card.title} style={{ padding: 16, borderRadius: 14, background: 'var(--card-bg, #fff)', boxShadow: 'var(--shadow, 0 4px 12px rgba(0,0,0,0.06))', border: '1px solid rgba(0,0,0,0.05)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                      <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{card.title}</h3>
-                      <span style={{ fontSize: 12, color: '#6c757d' }}>{card.title === 'Monthly Credits' ? `${card.limitLabel} limit` : card.limitLabel}</span>
-                    </div>
-                    <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>{card.usedLabel}</div>
-                    <div style={{ height: 12, borderRadius: 12, background: 'rgba(0,0,0,0.06)', overflow: 'hidden', position: 'relative' }}>
-                      <div style={{ width: `${card.pct}%`, height: '100%', background: usageBarColor(card.pct), transition: 'width 0.4s ease' }}></div>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 12, color: '#6c757d' }}>
-                      <span>{card.pct.toFixed(1)}% of {cloudUsage?.plan ? `${cloudUsage.plan} plan` : 'free tier'} credits</span>
-                      {card.pct >= 75 && <span style={{ color: card.pct >= 90 ? '#d32f2f' : '#f9a825' }}>Approaching limit</span>}
-                    </div>
-                  </div>
-                ));
-              })()}
-            </div>
-
-
-            <div style={{ marginTop: 14, fontSize: 12, color: '#6c757d', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span>
-                <i className="fas fa-info-circle"></i> Storage, bandwidth and transformations all draw from the same monthly credits
-                (1 credit ≈ 1 GB stored, 1 GB delivered, or 1,000 transformations).
-                {cloudUsage?.lastUpdated && <> Cloudinary last updated these figures on {cloudUsage.lastUpdated} - it refreshes them about once a day.</>}
-              </span>
-            </div>
           </section>
 
           {/* ---- News (Admin and Super Admin): the articles on /news ---- */}
@@ -37216,33 +37075,17 @@ ${row('Change', rc.change, 'change')}
           </section>
 
           {/* ========== AUDIT LOGS (Super Admin) ========== */}
+          {/* components/reportsLogs/AuditLogsPage: every change as a sentence,
+              with filters, flags, Joy and the download. */}
           <section className={`content-section ${activeSection === 'audit-logs' ? 'active' : ''}`}>
-            <h2 className="section-title">Audit Logs</h2>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                <thead>
-                  <tr style={{ background: 'var(--primary)', color: 'white' }}>
-                    <th style={{ padding: 8 }}>Time</th>
-                    <th style={{ padding: 8 }}>User</th>
-                    <th style={{ padding: 8 }}>Action</th>
-                    <th style={{ padding: 8 }}>Resource</th>
-                    <th style={{ padding: 8 }}>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditLogs.map((log) => (
-                    <tr key={log.id} style={{ borderBottom: '1px solid #eee' }}>
-                      <td style={{ padding: 8 }}>{formatDateTime(log.created_at)}</td>
-                      <td style={{ padding: 8 }}>{log.user_name || 'System'}</td>
-                      <td style={{ padding: 8 }}>{log.action}</td>
-                      <td style={{ padding: 8 }}>{log.resource}</td>
-                      <td style={{ padding: 8 }}>{JSON.stringify(log.details || {})}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {auditLogs.length === 0 && <p style={{ color: '#6c757d', marginTop: 15 }}>No audit logs found.</p>}
+            {activeSection === 'audit-logs' && userData?.id && (
+              <AuditLogsPage
+                actorId={userData.id}
+                userName={[userData.firstname, userData.lastname].filter(Boolean).join(' ')}
+                go={showSection}
+                canOpen={canGoTo}
+              />
+            )}
           </section>
 
           {/* ========== BIBLE READER ========== */}
@@ -37372,12 +37215,16 @@ ${row('Change', rc.change, 'change')}
                   {/* Left rail: the circle exactly as payers will see it. */}
                   <aside className="pm-form-aside">
                     <div
-                      className="pm-logo pm-logo-lg"
-                      style={{ background: paymentMethodForm.logoUrl ? 'transparent' : (paymentMethodForm.logoColor || '#1e3a8a') }}
+                      className={`pm-logo pm-logo-lg${paymentMethodForm.category === 'hitpay' && !paymentMethodForm.logoUrl ? ' pm-logo-qrph' : ''}`}
+                      style={{ background: paymentMethodForm.logoUrl ? 'transparent' : paymentMethodForm.category === 'hitpay' ? '#fff' : (paymentMethodForm.logoColor || '#1e3a8a') }}
                     >
                       {paymentMethodForm.logoUrl
                         ? <img src={paymentMethodForm.logoUrl} alt={paymentMethodForm.name || 'Logo'} />
-                        : <span>{getPaymentInitials(paymentMethodForm.name)}</span>}
+                        : paymentMethodForm.category === 'card'
+                          ? <span><i className="fas fa-credit-card"></i></span>
+                          : paymentMethodForm.category === 'hitpay'
+                            ? <img src={QRPH_MARK} alt="" className="pay-qrph" />
+                            : <span>{getPaymentInitials(paymentMethodForm.name)}</span>}
                     </div>
                     <span className="pm-form-preview-label">Circle logo preview</span>
 
@@ -37425,7 +37272,7 @@ ${row('Change', rc.change, 'change')}
                                 ...f,
                                 category,
                                 logoColor: wasDefault ? defaultChannelColor(category) : f.logoColor,
-                                ...(category === 'cash' ? { accountNumber: '', accountName: '', qrUrl: '' } : {}),
+                                ...(['cash', 'card', 'hitpay'].includes(category) ? { accountNumber: '', accountName: '', qrUrl: '' } : {}),
                               };
                             })}
                           >
@@ -37451,7 +37298,27 @@ ${row('Change', rc.change, 'change')}
                         which for cash are the entire point of the entry. */}
                     <fieldset className="pm-fieldset">
                       <legend>{channelHasAccount(paymentMethodForm) ? 'Account Details' : 'How to Pay'}</legend>
-                      {!channelHasAccount(paymentMethodForm) && (
+                      {paymentMethodForm.category === 'card' && (
+                        <div className="pm-cash-hint pm-card-hint">
+                          <i className="fas fa-credit-card"></i>
+                          <span>
+                            No account number and no QR code. Payers type their card into Stripe&apos;s form inside
+                            the window, and are marked paid on their own.
+                          </span>
+                        </div>
+                      )}
+                      {paymentMethodForm.category === 'card' && <CardSetupInfo setup={cardSetupInfo} />}
+                      {paymentMethodForm.category === 'hitpay' && (
+                        <div className="pm-cash-hint pm-card-hint">
+                          <i className="fas fa-qrcode"></i>
+                          <span>
+                            No account number and no QR code of the church&apos;s. Payers pay on HitPay&apos;s page by GCash,
+                            Maya or QR Ph, and are marked paid on their own.
+                          </span>
+                        </div>
+                      )}
+                      {paymentMethodForm.category === 'hitpay' && <WalletSetupInfo setup={walletSetupInfo} />}
+                      {!channelHasAccount(paymentMethodForm) && paymentMethodForm.category !== 'card' && paymentMethodForm.category !== 'hitpay' && (
                         <p className="pm-cash-hint">
                           <i className="fas fa-money-bill-wave"></i>
                           <span>
@@ -37598,7 +37465,7 @@ ${row('Change', rc.change, 'change')}
                 return (
                   <div className="gd-card gd-empty">
                     <strong>{paymentMethods.length ? 'None of this kind' : 'No payment methods yet'}</strong>
-                    Add the church&rsquo;s bank account, e-wallet or cash option.
+                    Add the church&rsquo;s bank account, e-wallet, cash option or card payment.
                     <div><button type="button" className="gd-btn is-primary" onClick={() => openPaymentMethodForm(null)}>Add a method</button></div>
                   </div>
                 );
@@ -37613,8 +37480,8 @@ ${row('Change', rc.change, 'change')}
                     return (
                       <article key={m.id} className={`gd-card gd-pm ${shownTo ? '' : 'is-off'}`}>
                         <div className="gd-pm-top">
-                          <span className="gd-logo" style={{ background: m.logo_url ? '#fff' : (m.logo_color || '#1e3a8a') }} aria-hidden="true">
-                            {m.logo_url ? <img src={m.logo_url} alt="" /> : isCashChannel(m) ? '₱' : getPaymentInitials(m.name)}
+                          <span className={`gd-logo${isWalletChannel(m) && !m.logo_url ? ' is-wallet' : ''}`} style={{ background: m.logo_url || isWalletChannel(m) ? '#fff' : (m.logo_color || '#1e3a8a') }} aria-hidden="true">
+                            {m.logo_url ? <img src={m.logo_url} alt="" /> : isCashChannel(m) ? '₱' : isCardChannel(m) ? <i className="fas fa-credit-card"></i> : isWalletChannel(m) ? <img src={QRPH_MARK} alt="" className="pay-qrph" /> : getPaymentInitials(m.name)}
                           </span>
                           <div className="gd-pm-name">
                             <strong>{m.name}</strong>
@@ -37657,6 +37524,10 @@ ${row('Change', rc.change, 'change')}
                               </button>
                             )}
                           </div>
+                        ) : isCardChannel(m) ? (
+                          <CardSetupInfo setup={cardSetupInfo} notes={m.notes} />
+                        ) : isWalletChannel(m) ? (
+                          <WalletSetupInfo setup={walletSetupInfo} notes={m.notes} />
                         ) : (
                           <p className="gd-note">{m.notes || 'Handed over in person. No account and no receipt to upload.'}</p>
                         )}
@@ -38181,7 +38052,8 @@ ${row('Change', rc.change, 'change')}
               </div>
             )}
 
-            {profileTab === 'password' && (userRole === 'Admin' || userRole === 'Super Admin') && (
+            {/* List of Modules G2 (account security settings): Super Admin only */}
+            {profileTab === 'password' && userRole === 'Super Admin' && (
               <div className="profile-form profile-form-v2">
                 <div className="profile-form-section-title"><i className="fas fa-shield-alt"></i> Admin Access Password</div>
                 <div style={{ padding: '16px 20px', background: 'rgba(146,108,21,0.08)', borderRadius: 12, marginBottom: 20, border: '1px solid rgba(146,108,21,0.2)' }}>
@@ -38205,7 +38077,7 @@ ${row('Change', rc.change, 'change')}
                       type={showAdminPassword ? 'text' : 'password'}
                       className="form-control"
                       style={{ padding: '12px 16px', paddingRight: 45 }}
-                      placeholder="At least 4 characters"
+                      placeholder="At least 6 characters"
                       value={adminAccessPassword}
                       onChange={(e) => setAdminAccessPassword(e.target.value)}
                     />
@@ -38711,1273 +38583,33 @@ ${row('Change', rc.change, 'change')}
           <section className={`content-section ${activeSection === 'song-playlist' ? 'active' : ''}`}>
             {/* Mounted only while open: leaving the section stops the music. */}
             {activeSection === 'song-playlist' && (
-              <SongPlaylist actorId={userData?.id} canManage={userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN} />
+              <SongsView
+                nav={pawNavFor('song-playlist')}
+                onOpen={openNotificationLink}
+                onBellChanged={refreshBell}
+                showToast={showToast}
+                lyricsAllowed={isMultimediaUser || userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN}
+                renderLyrics={renderLegacyLyrics}
+                onLyricsOpen={() => { loadLyricsLibrary(); loadMultimediaLineupNotifs(); loadPawSchedules(); }}
+                renderPractice={renderLegacyPractice}
+                onPracticeOpen={() => { loadPracticeRecordings(); loadPawSchedules(); }}
+                renderLibrary={() => <SongPlaylist actorId={userData?.id} canManage={userRole === ROLES.ADMIN || userRole === ROLES.SUPER_ADMIN} />}
+              />
             )}
           </section>
 
           {/* ========== PRAISE & WORSHIP SECTION ========== */}
           <section className={`content-section ${activeSection === 'praise-worship' ? 'active' : ''}`}>
-            <div className="paw-page-header">
-              <div className="paw-page-title-row">
-                <h2 className="section-title paw-main-title">Praise & Worship</h2>
-                <span className="paw-role-badge">
-                  <i className={`fas ${
-                    (userData?.sub_role || '').includes('Song Leader') ? 'fa-microphone' :
-                    (userData?.sub_role || '').includes('Backup Singer') ? 'fa-users' :
-                    (userData?.sub_role || '').includes('Instrumentalist') ? 'fa-guitar' :
-                    (userData?.sub_role || '').includes('Dancer') || (userData?.ministry || '') === 'Dancers' ? 'fa-person-running' :
-                    (userData?.ministry || '') === 'Media' ? 'fa-desktop' :
-                    (userData?.ministry || '') === 'Pastors' || userRole === 'Pastor' ? 'fa-cross' :
-                    'fa-music'
-                  }`}></i>
-                  {/* Every ministry role they hold, rather than the raw comma list. */}
-                  {describeRoleDetails(userData).filter((g) => g.key && g.key !== 'pastor').map((g) => g.label).join(' · ')
-                    || userData?.sub_role || userData?.ministry || userRole}
-                </span>
-              </div>
-
-              {/* AI Bible Verse Encouragement */}
-              <div className="paw-bible-verse-card">
-                <div className="paw-bible-verse-glow"></div>
-                {pawBibleVerseLoading ? (
-                  <div className="paw-bible-loading"><i className="fas fa-spinner fa-spin"></i> Generating encouragement...</div>
-                ) : pawBibleVerse ? (
-                  <>
-                    <div className="paw-bible-verse-icon"><i className="fas fa-bible"></i></div>
-                    <div className="paw-bible-verse-content">
-                      <p className="paw-bible-verse-text">&ldquo;{pawBibleVerse.verse}&rdquo;</p>
-                      <p className="paw-bible-verse-ref">— {pawBibleVerse.reference}</p>
-                      {pawBibleVerse.encouragement && <p className="paw-bible-verse-encourage"><i className="fas fa-heart"></i> {pawBibleVerse.encouragement}</p>}
-                    </div>
-                  </>
-                ) : (
-                  <div className="paw-bible-loading">
-                    <i className="fas fa-bible"></i> <span>&ldquo;Sing to the Lord a new song; sing to the Lord, all the earth.&rdquo; — Psalm 96:1</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* PAW Tab Bar */}
-            <div className="paw-tab-bar">
-              <button className={`paw-tab ${pawTab === 'schedules' ? 'active' : ''}`} onClick={() => { setPawTab('schedules'); loadPawSchedules(); loadSubRequests(); }}>
-                <i className="fas fa-calendar-alt"></i> Schedule Lineups
-              </button>
-              <button className={`paw-tab ${pawTab === 'my-schedule' ? 'active' : ''}`} onClick={() => { setPawTab('my-schedule'); loadPawMySchedules(); loadSubRequests(); }}>
-                <i className="fas fa-user-check"></i> My Schedule
-              </button>
-              <button className={`paw-tab ${pawTab === 'notifications' ? 'active' : ''}`} onClick={() => { setPawTab('notifications'); loadPawNotifications(); }}>
-                <i className="fas fa-bell"></i> Notifications
-                {pawNotifications.filter(n => !n.is_read).length > 0 && (
-                  <span className="paw-notif-badge">{pawNotifications.filter(n => !n.is_read).length}</span>
-                )}
-              </button>
-              {isMultimediaUser && (
-                <button className={`paw-tab ${pawTab === 'lyrics-library' ? 'active' : ''}`} onClick={() => { setPawTab('lyrics-library'); loadLyricsLibrary(); loadMultimediaLineupNotifs(); }}>
-                  <i className="fas fa-file-audio"></i> Lyrics
-                </button>
-              )}
-              <button className={`paw-tab ${pawTab === 'practice' ? 'active' : ''}`} onClick={() => { setPawTab('practice'); loadPracticeRecordings(); loadPawSchedules(); }}>
-                <i className="fas fa-microphone"></i> Practice
-              </button>
-            </div>
-
-            {/* SCHEDULES TAB */}
-            {pawTab === 'schedules' && (
-              <div>
-              {/* Open Sub Requests Banner — visible to all PAW members */}
-              {(() => {
-                const openSubs = getOpenSubsForMe();
-                if (openSubs.length === 0) return null;
-                const userSubRole = userData?.sub_role || '';
-                const myRoleLabel = userSubRole.includes('Song Leaders') ? 'Song Leader' : userSubRole.includes('Backup Singer') ? 'Backup Singer' : userSubRole.includes('Instrumentalist') ? 'Instrumentalist' : userSubRole.includes('Dancer') ? 'Dancer' : 'member';
-                return (
-                  <div className="paw-open-subs-banner" style={{ marginBottom: 16, background: 'linear-gradient(135deg, rgba(156,39,176,0.15), rgba(103,58,183,0.12))', border: '1px solid rgba(156,39,176,0.3)', borderRadius: 14, padding: '16px 18px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                      <i className="fas fa-people-arrows" style={{ color: '#ce93d8', fontSize: '1.1rem' }}></i>
-                      <h4 style={{ color: '#ce93d8', margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>🔔 Open Sub Requests <span style={{ background: '#9c27b0', color: '#fff', borderRadius: 12, padding: '2px 8px', fontSize: '0.75rem', marginLeft: 6 }}>{openSubs.length}</span></h4>
-                    </div>
-                    <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: '0.8rem', margin: '0 0 12px', lineHeight: 1.4 }}>A fellow {myRoleLabel} needs a substitute. Can you help?</p>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      {openSubs.map(sub => (
-                        <div key={sub.id} style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'rgba(156,39,176,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
-                              {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} /> : <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#ce93d8' }}>{getInitials(sub.requester_name)}</span>}
-                            </div>
-                            <div style={{ flex: 1 }}>
-                              <strong style={{ fontSize: '0.85rem', color: '#fff' }}>{sub.requester_name}</strong>
-                              <span style={{ display: 'block', fontSize: '0.75rem', color: 'rgba(255,255,255,0.6)', marginTop: 2 }}><i className="fas fa-calendar-day"></i> {formatDate(sub.schedule_date)}</span>
-                            </div>
-                            <span style={{ background: 'rgba(156,39,176,0.25)', color: '#ce93d8', fontSize: '0.7rem', padding: '3px 8px', borderRadius: 8, fontWeight: 600 }}>{sub.role_type || 'Song Leader'}</span>
-                          </div>
-                          <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.55)', fontStyle: 'italic' }}><i className="fas fa-quote-left" style={{ marginRight: 4, fontSize: '0.65rem' }}></i>{sub.reason}</span>
-                          <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)} style={{ alignSelf: 'flex-end', padding: '6px 16px', borderRadius: 8, border: 'none', background: 'var(--ui-p)', color: 'var(--ui-p-ink)', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <i className="fas fa-hand-holding-heart"></i> I&apos;ll Sub!
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-              <div className="paw-schedules-grid">
-                {pawSchedules.filter(s => new Date(s.scheduleDate) >= new Date(new Date().toDateString())).sort((a, b) => new Date(a.scheduleDate) - new Date(b.scheduleDate)).length === 0 && (
-                  <div className="paw-empty-state">
-                    <i className="fas fa-calendar-xmark"></i>
-                    <p>No upcoming schedule lineups found.</p>
-                    <span>Check back later for new assignments!</span>
-                  </div>
-                )}
-                {pawSchedules.filter(s => new Date(s.scheduleDate) >= new Date(new Date().toDateString())).sort((a, b) => new Date(a.scheduleDate) - new Date(b.scheduleDate)).map((schedule, idx) => (
-                  <div key={idx} className="paw-card-v2" onClick={() => setPawSelectedSchedule(schedule)}>
-                    {/* Card Header with date */}
-                    <div className="paw-card-v2-header">
-                      <div className="paw-card-v2-date">
-                        <span className="paw-card-v2-day">{new Date(schedule.scheduleDate + 'T00:00:00').getDate()}</span>
-                        <div className="paw-card-v2-month-year">
-                          <span>{new Date(schedule.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
-                          <span>{new Date(schedule.scheduleDate + 'T00:00:00').getFullYear()}</span>
-                        </div>
-                      </div>
-                      <div className="paw-card-v2-weekday">{new Date(schedule.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' })}</div>
-                      {schedule.hasSubstitute && <span className="paw-sub-tag"><i className="fas fa-people-arrows"></i> Substituted</span>}
-                    </div>
-
-                    {/* Song Leader Section with Profile */}
-                    <div className="paw-card-v2-body">
-                      <div className="paw-card-v2-leader">
-                        <div className="paw-card-v2-avatar-wrapper">
-                          {schedule.songLeaderPicture ? (
-                            <img src={schedule.songLeaderPicture} alt="" className="paw-card-v2-avatar" referrerPolicy="no-referrer" />
-                          ) : (
-                            <div className="paw-card-v2-avatar paw-card-v2-avatar-initials">{getInitials(schedule.songLeader)}</div>
-                          )}
-                          <span className="paw-card-v2-role-icon"><i className="fas fa-microphone"></i></span>
-                        </div>
-                        <div className="paw-card-v2-leader-info">
-                          <span className="paw-card-v2-label">{schedule.hasSubstitute ? 'Song Leader (Substitute)' : 'Song Leader'}</span>
-                          <span className="paw-card-v2-name">{schedule.songLeader}</span>
-                        </div>
-                      </div>
-
-                      {/* Original Song Leader (grayed out) */}
-                      {schedule.hasSubstitute && schedule.originalSongLeader && (
-                        <div className="paw-card-v2-leader paw-card-v2-original">
-                          <div className="paw-card-v2-avatar-wrapper">
-                            {schedule.originalSongLeaderPicture ? (
-                              <img src={schedule.originalSongLeaderPicture} alt="" className="paw-card-v2-avatar" referrerPolicy="no-referrer" />
-                            ) : (
-                              <div className="paw-card-v2-avatar paw-card-v2-avatar-initials">{getInitials(schedule.originalSongLeader)}</div>
-                            )}
-                          </div>
-                          <div className="paw-card-v2-leader-info">
-                            <span className="paw-card-v2-label">Song Leader</span>
-                            <span className="paw-card-v2-name paw-grayed-out">{schedule.originalSongLeader}</span>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Backup Singers with Avatars */}
-                      {schedule.backupSingerProfiles?.length > 0 && (
-                        <div className="paw-card-v2-backups">
-                          <span className="paw-card-v2-label"><i className="fas fa-users"></i> Backup Singers</span>
-                          <div className="paw-card-v2-backup-list">
-                            {schedule.backupSingerProfiles.map((bp, i) => (
-                              <div key={i} className="paw-card-v2-backup-chip">
-                                {bp.profilePicture ? (
-                                  <img src={bp.profilePicture} alt="" className="paw-card-v2-backup-avatar" referrerPolicy="no-referrer" />
-                                ) : (
-                                  <span className="paw-card-v2-backup-avatar paw-card-v2-avatar-initials">{getInitials(bp.name)}</span>
-                                )}
-                                <span>{bp.name}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {schedule.musicianProfiles?.length > 0 && (
-                        <div className="paw-card-v2-backups">
-                          <span className="paw-card-v2-label"><i className="fas fa-guitar"></i> Musicians</span>
-                          <div className="paw-card-v2-backup-list">
-                            {schedule.musicianProfiles.map((mp, i) => (
-                              <div key={i} className="paw-card-v2-backup-chip" title={mp.label}>
-                                {mp.profilePicture ? (
-                                  <img src={mp.profilePicture} alt="" className="paw-card-v2-backup-avatar" referrerPolicy="no-referrer" />
-                                ) : (
-                                  <span className="paw-card-v2-backup-avatar paw-card-v2-avatar-initials">{getInitials(mp.name)}</span>
-                                )}
-                                <span><i className={`fas ${mp.icon} paw-musician-icon`}></i> {mp.name}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {schedule.dancerProfiles?.length > 0 && (
-                        <div className="paw-card-v2-backups">
-                          <span className="paw-card-v2-label"><i className="fas fa-person-running"></i> Dancers</span>
-                          <div className="paw-card-v2-backup-list">
-                            {schedule.dancerProfiles.map((dp, i) => (
-                              <div key={i} className="paw-card-v2-backup-chip">
-                                {dp.profilePicture ? (
-                                  <img src={dp.profilePicture} alt="" className="paw-card-v2-backup-avatar" referrerPolicy="no-referrer" />
-                                ) : (
-                                  <span className="paw-card-v2-backup-avatar paw-card-v2-avatar-initials">{getInitials(dp.name)}</span>
-                                )}
-                                <span>{dp.name}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Practice & Songs footer */}
-                      <div className="paw-card-v2-meta">
-                        {schedule.practiceDate && (
-                          <span className="paw-card-v2-meta-item"><i className="fas fa-calendar-check"></i> Practice: {new Date(schedule.practiceDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
-                        )}
-                        <span className="paw-card-v2-meta-item"><i className="fas fa-music"></i> {(schedule.slowSongs?.length || 0) + (schedule.fastSongs?.length || 0)} Songs</span>
-                      </div>
-                    </div>
-
-                    <div className="paw-card-v2-footer">
-                      <button className="paw-view-btn-v2"><i className="fas fa-eye"></i> View Details</button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              </div>
+            {/* components/paw/SundaysView: one Sunday at a glance for the whole team. */}
+            {activeSection === 'praise-worship' && (
+              <SundaysView nav={pawNavFor('praise-worship')} onOpen={openNotificationLink} onBellChanged={refreshBell} showToast={showToast} />
             )}
+          </section>
 
-            {/* MY SCHEDULE TAB */}
-            {pawTab === 'my-schedule' && (
-              <div className="paw-my-schedule-container">
-                {/* Open Sub Requests Banner for My Schedule tab */}
-                {(() => {
-                  const openSubs = getOpenSubsForMe();
-                  if (openSubs.length === 0) return null;
-                  const userSubRole = userData?.sub_role || '';
-                  const myRoleLabel = userSubRole.includes('Song Leaders') ? 'Song Leader' : userSubRole.includes('Backup Singer') ? 'Backup Singer' : userSubRole.includes('Instrumentalist') ? 'Instrumentalist' : userSubRole.includes('Dancer') ? 'Dancer' : 'member';
-                  return (
-                    <div className="paw-open-subs-banner" style={{ marginBottom: 16, background: 'linear-gradient(135deg, rgba(156,39,176,0.15), rgba(103,58,183,0.12))', border: '1px solid rgba(156,39,176,0.3)', borderRadius: 14, padding: '16px 18px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                        <i className="fas fa-people-arrows" style={{ color: '#ce93d8', fontSize: '1.1rem' }}></i>
-                        <h4 style={{ color: '#ce93d8', margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>🔔 {myRoleLabel} Sub Needed! <span style={{ background: '#9c27b0', color: '#fff', borderRadius: 12, padding: '2px 8px', fontSize: '0.75rem', marginLeft: 6 }}>{openSubs.length}</span></h4>
-                      </div>
-                      <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: '0.8rem', margin: '0 0 12px', lineHeight: 1.4 }}>A fellow {myRoleLabel} needs someone to fill in. Tap below to volunteer!</p>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {openSubs.map(sub => (
-                          <div key={sub.id} style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'rgba(156,39,176,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
-                                {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} /> : <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#ce93d8' }}>{getInitials(sub.requester_name)}</span>}
-                              </div>
-                              <div style={{ flex: 1 }}>
-                                <strong style={{ fontSize: '0.85rem', color: '#fff' }}>{sub.requester_name}</strong>
-                                <span style={{ display: 'block', fontSize: '0.75rem', color: 'rgba(255,255,255,0.6)', marginTop: 2 }}><i className="fas fa-calendar-day"></i> {formatDate(sub.schedule_date)}</span>
-                              </div>
-                              <span style={{ background: 'rgba(156,39,176,0.25)', color: '#ce93d8', fontSize: '0.7rem', padding: '3px 8px', borderRadius: 8, fontWeight: 600 }}>{sub.role_type || 'Song Leader'}</span>
-                            </div>
-                            <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.55)', fontStyle: 'italic' }}><i className="fas fa-quote-left" style={{ marginRight: 4, fontSize: '0.65rem' }}></i>{sub.reason}</span>
-                            <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)} style={{ alignSelf: 'flex-end', padding: '6px 16px', borderRadius: 8, border: 'none', background: 'var(--ui-p)', color: 'var(--ui-p-ink)', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <i className="fas fa-hand-holding-heart"></i> I&apos;ll Sub!
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
-                {pawMySchedules.length === 0 ? (
-                  <div className="paw-empty-state">
-                    <i className="fas fa-user-clock"></i>
-                    <p>No upcoming schedules assigned to you.</p>
-                    <span>When the Song Leader adds you to a lineup, it will appear here.</span>
-                  </div>
-                ) : (
-                  <div className="paw-schedules-grid">
-                    {pawMySchedules.map((schedule, idx) => (
-                      <div key={idx} className="paw-card-v2 paw-card-v2-my" onClick={() => setPawSelectedSchedule(schedule)}>
-                        {/* Role Badge */}
-                        <div className="paw-card-v2-role-badge" style={{ background: schedule.role === 'Song Leader' ? '#926c15' : schedule.role === 'Substitute Song Leader' ? '#28a745' : schedule.role?.includes('Substituted') ? '#6c757d' : schedule.role === 'Instrumentalist' ? '#6f42c1' : schedule.role === 'Dancer' ? '#d63384' : '#17a2b8' }}>
-                          <i className={`fas ${schedule.role === 'Song Leader' ? 'fa-microphone' : schedule.role === 'Substitute Song Leader' ? 'fa-people-arrows' : schedule.role?.includes('Substituted') ? 'fa-user-slash' : schedule.role === 'Instrumentalist' ? 'fa-guitar' : schedule.role === 'Dancer' ? 'fa-person-running' : 'fa-users'}`}></i>
-                          {/* A musician sees what they play: "Keyboard", not "Instrumentalist". */}
-                          {schedule.role === 'Instrumentalist' && schedule.instruments?.length ? schedule.instruments.join(' · ') : schedule.role}
-                        </div>
-                        <div className="paw-card-v2-header">
-                          <div className="paw-card-v2-date">
-                            <span className="paw-card-v2-day">{new Date(schedule.scheduleDate + 'T00:00:00').getDate()}</span>
-                            <div className="paw-card-v2-month-year">
-                              <span>{new Date(schedule.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
-                              <span>{new Date(schedule.scheduleDate + 'T00:00:00').getFullYear()}</span>
-                            </div>
-                          </div>
-                          <div className="paw-card-v2-weekday">{new Date(schedule.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' })}</div>
-                          {schedule.hasSubstitute && <span className="paw-sub-tag"><i className="fas fa-people-arrows"></i> Substituted</span>}
-                        </div>
-
-                        <div className="paw-card-v2-body">
-                          <div className="paw-card-v2-leader">
-                            <div className="paw-card-v2-avatar-wrapper">
-                              {schedule.songLeaderPicture ? (
-                                <img src={schedule.songLeaderPicture} alt="" className="paw-card-v2-avatar" referrerPolicy="no-referrer" />
-                              ) : (
-                                <div className="paw-card-v2-avatar paw-card-v2-avatar-initials">{getInitials(schedule.songLeader)}</div>
-                              )}
-                              <span className="paw-card-v2-role-icon"><i className="fas fa-microphone"></i></span>
-                            </div>
-                            <div className="paw-card-v2-leader-info">
-                              <span className="paw-card-v2-label">{schedule.hasSubstitute ? 'Song Leader (Substitute)' : 'Song Leader'}</span>
-                              <span className="paw-card-v2-name">{schedule.songLeader}</span>
-                            </div>
-                          </div>
-
-                          {schedule.hasSubstitute && schedule.originalSongLeader && (
-                            <div className="paw-card-v2-leader paw-card-v2-original">
-                              <div className="paw-card-v2-avatar-wrapper">
-                                {schedule.originalSongLeaderPicture ? (
-                                  <img src={schedule.originalSongLeaderPicture} alt="" className="paw-card-v2-avatar" referrerPolicy="no-referrer" />
-                                ) : (
-                                  <div className="paw-card-v2-avatar paw-card-v2-avatar-initials">{getInitials(schedule.originalSongLeader)}</div>
-                                )}
-                              </div>
-                              <div className="paw-card-v2-leader-info">
-                                <span className="paw-card-v2-label">Song Leader</span>
-                                <span className="paw-card-v2-name paw-grayed-out">{schedule.originalSongLeader}</span>
-                              </div>
-                            </div>
-                          )}
-
-                          {schedule.backupSingerProfiles?.length > 0 && (
-                            <div className="paw-card-v2-backups">
-                              <span className="paw-card-v2-label"><i className="fas fa-users"></i> Backup Singers</span>
-                              <div className="paw-card-v2-backup-list">
-                                {schedule.backupSingerProfiles.map((bp, i) => (
-                                  <div key={i} className="paw-card-v2-backup-chip">
-                                    {bp.profilePicture ? (
-                                      <img src={bp.profilePicture} alt="" className="paw-card-v2-backup-avatar" referrerPolicy="no-referrer" />
-                                    ) : (
-                                      <span className="paw-card-v2-backup-avatar paw-card-v2-avatar-initials">{getInitials(bp.name)}</span>
-                                    )}
-                                    <span>{bp.name}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {schedule.musicianProfiles?.length > 0 && (
-                            <div className="paw-card-v2-backups">
-                              <span className="paw-card-v2-label"><i className="fas fa-guitar"></i> Musicians</span>
-                              <div className="paw-card-v2-backup-list">
-                                {schedule.musicianProfiles.map((mp, i) => (
-                                  <div key={i} className="paw-card-v2-backup-chip" title={mp.label}>
-                                    {mp.profilePicture ? (
-                                      <img src={mp.profilePicture} alt="" className="paw-card-v2-backup-avatar" referrerPolicy="no-referrer" />
-                                    ) : (
-                                      <span className="paw-card-v2-backup-avatar paw-card-v2-avatar-initials">{getInitials(mp.name)}</span>
-                                    )}
-                                    <span><i className={`fas ${mp.icon} paw-musician-icon`}></i> {mp.name}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {schedule.dancerProfiles?.length > 0 && (
-                            <div className="paw-card-v2-backups">
-                              <span className="paw-card-v2-label"><i className="fas fa-person-running"></i> Dancers</span>
-                              <div className="paw-card-v2-backup-list">
-                                {schedule.dancerProfiles.map((dp, i) => (
-                                  <div key={i} className="paw-card-v2-backup-chip">
-                                    {dp.profilePicture ? (
-                                      <img src={dp.profilePicture} alt="" className="paw-card-v2-backup-avatar" referrerPolicy="no-referrer" />
-                                    ) : (
-                                      <span className="paw-card-v2-backup-avatar paw-card-v2-avatar-initials">{getInitials(dp.name)}</span>
-                                    )}
-                                    <span>{dp.name}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          <div className="paw-card-v2-meta">
-                            {schedule.practiceDate && (
-                              <span className="paw-card-v2-meta-item"><i className="fas fa-calendar-check"></i> Practice: {new Date(schedule.practiceDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
-                            )}
-                            <span className="paw-card-v2-meta-item"><i className="fas fa-music"></i> {(schedule.slowSongs?.length || 0) + (schedule.fastSongs?.length || 0)} Songs</span>
-                          </div>
-                        </div>
-
-                        <div className="paw-card-v2-footer">
-                          <button className="paw-view-btn-v2" onClick={(e) => { e.stopPropagation(); setPawSelectedSchedule(schedule); }}><i className="fas fa-eye"></i> View Details</button>
-                        </div>
-                        {/* Substitute action row for assigned non-Song-Leader cards */}
-                        {(() => {
-                          const isPast = new Date(schedule.scheduleDate + 'T00:00:00') < new Date(new Date().toDateString());
-                          const cardRoleType = schedule.role === 'Backup Singer' ? 'Backup Singer' : schedule.role === 'Instrumentalist' ? 'Instrumentalist' : schedule.role === 'Dancer' ? 'Dancer' : null;
-                          if (isPast || !cardRoleType || schedule.role?.includes('Substituted')) return null;
-                          const mySub = getSubForDate(schedule.scheduleDate, cardRoleType);
-                          return (
-                            <div className="paw-card-v2-actions-row" onClick={(e) => e.stopPropagation()}>
-                              {mySub ? (
-                                <span className={`paw-card-action-status ${mySub.status === 'Pending Admin' ? 'pending' : mySub.status === 'Open for Sub' ? 'open' : mySub.status === 'Accepted' ? 'accepted' : 'default'}`}>
-                                  <i className="fas fa-people-arrows"></i> Sub: {mySub.status === 'Pending Admin' ? 'Pending' : mySub.status}
-                                </span>
-                              ) : (
-                                <button className="paw-card-action-btn substitute" onClick={(e) => { e.stopPropagation(); setSubModalDate(schedule.scheduleDate); setSubModalScheduleId(schedule.scheduleId || null); setSubModalRoleType(cardRoleType); setSubReason(''); }}>
-                                  <i className="fas fa-people-arrows"></i> Request Sub
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Quick Actions for Backup Singers, Instrumentalists, Dancers */}
-                {(() => {
-                  const userSubRole = userData?.sub_role || '';
-                  const isBackupSinger = userSubRole.includes('Backup Singer');
-                  const isInstrumentalist = userSubRole.includes('Instrumentalist');
-                  const isDancer = userSubRole.includes('Dancer');
-                  const isSongLeader = userSubRole.includes('Song Leaders');
-                  const isPAW = userSubRole.includes('Praise And Worship') || isBackupSinger || isInstrumentalist || isDancer;
-                  const myRoleLabel = isBackupSinger ? 'Backup Singer' : isInstrumentalist ? 'Instrumentalist' : isDancer ? 'Dancer' : null;
-                  const myRoleIcon = isBackupSinger ? 'fa-users' : isInstrumentalist ? 'fa-guitar' : isDancer ? 'fa-shoe-prints' : null;
-                  const myRoleColor = isBackupSinger ? '#17a2b8' : isInstrumentalist ? '#6f42c1' : isDancer ? '#e83e8c' : '#926c15';
-
-                  // Show for Backup Singers, Instrumentalists, Dancers (not Song Leaders — they use the lineup calendar)
-                  if (!isPAW || !myRoleLabel || isSongLeader) return null;
-
-                  const myExcuses = lineupExcuses.filter(e => e.user_id === userData?.id && (e.role_type || '') === myRoleLabel);
-                  const mySubs = subRequests.filter(s => s.requester_id === userData?.id && (s.role_type || '') === myRoleLabel && s.status !== 'Cancelled' && s.status !== 'Rejected');
-
-                  // Calendar helpers
-                  const calYear = pawActionCalMonth.getFullYear();
-                  const calMonth = pawActionCalMonth.getMonth();
-                  const firstDay = new Date(calYear, calMonth, 1).getDay();
-                  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-                  const calDays = [];
-                  for (let i = 0; i < firstDay; i++) calDays.push(null);
-                  for (let d = 1; d <= daysInMonth; d++) calDays.push(d);
-
-                  const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
-
-                  const getDateStr = (day) => `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-
-                  return (
-                    <div className="paw-quick-actions-section">
-                      <div className="paw-quick-actions-header">
-                        <i className={`fas ${myRoleIcon}`} style={{ color: myRoleColor }}></i>
-                        <h3>{myRoleLabel} — Excuse &amp; Substitute</h3>
-                      </div>
-                      <p className="paw-quick-actions-desc">
-                        <i className="fas fa-info-circle"></i> Tap any <strong>future Sunday</strong> on the calendar to file an excuse or request a substitute.
-                      </p>
-
-                      {/* Calendar */}
-                      <div className="paw-action-calendar-card">
-                        <div className="paw-action-cal-header">
-                          <button onClick={() => setPawActionCalMonth(new Date(calYear, calMonth - 1))}><i className="fas fa-chevron-left"></i></button>
-                          <h3>{pawActionCalMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3>
-                          <button onClick={() => setPawActionCalMonth(new Date(calYear, calMonth + 1))}><i className="fas fa-chevron-right"></i></button>
-                        </div>
-                        <div className="paw-action-cal-weekdays">
-                          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="paw-action-cal-wd">{d}</div>)}
-                        </div>
-                        <div className="paw-action-cal-grid">
-                          {calDays.map((day, i) => {
-                            if (!day) return <div key={i} className="paw-action-cal-day empty"></div>;
-                            const dateStr = getDateStr(day);
-                            const date = new Date(calYear, calMonth, day);
-                            const isPast = date < todayDate;
-                            const isSunday = date.getDay() === 0;
-                            const isToday = date.getTime() === todayDate.getTime();
-                            const excuse = myExcuses.find(e => e.excuse_date === dateStr);
-                            const sub = mySubs.find(s => s.schedule_date === dateStr);
-                            const isAssigned = pawMySchedules.some(s => s.scheduleDate === dateStr && s.role === myRoleLabel);
-                            const isClickable = !isPast && isSunday;
-                            return (
-                              <div key={i}
-                                className={`paw-action-cal-day${isPast ? ' past' : ''}${isToday ? ' today' : ''}${isSunday ? ' sunday' : ''}${excuse ? ' has-excuse' : ''}${sub ? ' has-sub' : ''}${isAssigned ? ' assigned' : ''}${isClickable ? ' clickable' : ''}`}
-                                onClick={() => {
-                                  if (!isClickable) return;
-                                  // Open action picker modal for this date — include isAssigned so modal can conditionally show sub button
-                                  setPawActionModal({ date: dateStr, roleType: myRoleLabel, isAssigned });
-                                }}
-                                title={isPast ? 'Past date' : !isSunday ? '' : excuse ? `Excuse: ${excuse.status}` : sub ? `Sub: ${sub.status === 'Pending Admin' ? 'Pending' : sub.status}` : isAssigned ? 'You\'re assigned — tap for actions' : 'Tap to file excuse or request sub'}
-                              >
-                                <span className="paw-action-cal-num">{day}</span>
-                                {isSunday && !isPast && (
-                                  <div className="paw-action-cal-dots">
-                                    {excuse && <span className={`paw-action-cal-dot excuse-dot ${excuse.status.toLowerCase()}`}></span>}
-                                    {sub && <span className={`paw-action-cal-dot sub-dot ${sub.status === 'Pending Admin' ? 'pending' : sub.status === 'Accepted' ? 'accepted' : sub.status === 'Open for Sub' ? 'open' : 'default'}`}></span>}
-                                    {isAssigned && !excuse && !sub && <span className="paw-action-cal-dot assigned-dot"></span>}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <div className="paw-action-cal-legend">
-                          <span><span className="legend-dot" style={{ background: myRoleColor }}></span> Assigned</span>
-                          <span><span className="legend-dot" style={{ background: '#ffc107' }}></span> Excuse Pending</span>
-                          <span><span className="legend-dot" style={{ background: '#28a745' }}></span> Excuse Approved</span>
-                          <span><span className="legend-dot" style={{ background: '#9c27b0' }}></span> Sub Request</span>
-                          <span><span className="legend-dot past"></span> Past</span>
-                        </div>
-                      </div>
-
-                      {/* Date Action Picker Modal */}
-                      {pawActionModal && (
-                        <div className="um-modal-overlay" onClick={() => setPawActionModal(null)}>
-                          <div className="paw-date-action-modal" onClick={(e) => e.stopPropagation()}>
-                            <div className="paw-date-action-header">
-                              <div className="paw-date-action-date-display">
-                                <span className="paw-date-action-day">{new Date(pawActionModal.date + 'T00:00:00').getDate()}</span>
-                                <div className="paw-date-action-month-col">
-                                  <span>{new Date(pawActionModal.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long' })}</span>
-                                  <span>{new Date(pawActionModal.date + 'T00:00:00').getFullYear()}</span>
-                                </div>
-                                <span className="paw-date-action-weekday">{new Date(pawActionModal.date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' })}</span>
-                              </div>
-                              <span className="paw-date-action-role-badge" style={{ background: myRoleColor }}>
-                                <i className={`fas ${myRoleIcon}`}></i> {myRoleLabel}
-                              </span>
-                              <button className="btn-close-modal" onClick={() => setPawActionModal(null)}><i className="fas fa-times"></i></button>
-                            </div>
-                            <div className="paw-date-action-body">
-                              {/* Show existing excuse/sub status */}
-                              {(() => {
-                                const exc = myExcuses.find(e => e.excuse_date === pawActionModal.date);
-                                const sub = mySubs.find(s => s.schedule_date === pawActionModal.date);
-                                return (
-                                  <>
-                                    {exc && (
-                                      <div className={`paw-date-action-status-card ${exc.status.toLowerCase()}`}>
-                                        <i className="fas fa-calendar-minus"></i>
-                                        <div>
-                                          <strong>Excuse: {exc.status}</strong>
-                                          <p>{exc.reason}</p>
-                                        </div>
-                                        {exc.status === 'Pending' && (
-                                          <button className="paw-date-action-cancel" onClick={() => { cancelExcuse(exc.id); setPawActionModal(null); }}><i className="fas fa-times"></i> Cancel</button>
-                                        )}
-                                      </div>
-                                    )}
-                                    {sub && (
-                                      <div className={`paw-date-action-status-card ${sub.status === 'Pending Admin' ? 'pending' : sub.status === 'Accepted' ? 'accepted' : 'open'}`}>
-                                        <i className="fas fa-people-arrows"></i>
-                                        <div>
-                                          <strong>Sub: {sub.status === 'Pending Admin' ? 'Pending Approval' : sub.status}</strong>
-                                          <p>{sub.reason}</p>
-                                          {sub.status === 'Accepted' && sub.substitute_name && <p><i className="fas fa-user-check"></i> {sub.substitute_name}</p>}
-                                        </div>
-                                        {sub.status === 'Pending Admin' && (
-                                          <button className="paw-date-action-cancel" onClick={() => { cancelSubRequest(sub.id); setPawActionModal(null); }}><i className="fas fa-times"></i> Cancel</button>
-                                        )}
-                                      </div>
-                                    )}
-                                    {/* Action Buttons */}
-                                    <div className="paw-date-action-buttons">
-                                      {!exc && (
-                                        <button className="paw-date-action-btn excuse" onClick={() => {
-                                          setPawActionModal(null);
-                                          setExcuseModalDate(pawActionModal.date);
-                                          setExcuseModalRoleType(pawActionModal.roleType);
-                                          setExcuseReason('');
-                                        }}>
-                                          <i className="fas fa-calendar-minus"></i>
-                                          <div>
-                                            <strong>File an Excuse</strong>
-                                            <span>Let admin know you can&apos;t make it</span>
-                                          </div>
-                                        </button>
-                                      )}
-                                      {!sub && pawActionModal.isAssigned && (
-                                        <button className="paw-date-action-btn substitute" onClick={() => {
-                                          setPawActionModal(null);
-                                          setSubModalDate(pawActionModal.date);
-                                          setSubModalScheduleId(null);
-                                          setSubModalRoleType(pawActionModal.roleType);
-                                          setSubReason('');
-                                        }}>
-                                          <i className="fas fa-people-arrows"></i>
-                                          <div>
-                                            <strong>Request Substitute</strong>
-                                            <span>Ask someone to cover your role</span>
-                                          </div>
-                                        </button>
-                                      )}
-                                      {!sub && !pawActionModal.isAssigned && !exc && (
-                                        <p className="paw-date-action-hint"><i className="fas fa-info-circle"></i> Substitute requests are only available for dates where you&apos;re assigned in the lineup.</p>
-                                      )}
-                                      {exc && sub && (
-                                        <p className="paw-date-action-done"><i className="fas fa-check-circle"></i> You have already filed an excuse and a sub request for this date.</p>
-                                      )}
-                                    </div>
-                                  </>
-                                );
-                              })()}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* My Excuse Dates */}
-                      {myExcuses.length > 0 && (
-                        <div className="paw-quick-history-card" style={{ marginTop: 20 }}>
-                          <h4><i className="fas fa-calendar-minus"></i> My Excuses</h4>
-                          <div className="paw-quick-history-list">
-                            {myExcuses.map(exc => {
-                              const isPastExc = new Date(exc.excuse_date + 'T00:00:00') < todayDate;
-                              return (
-                                <div key={exc.id} className={`paw-quick-history-item ${exc.status.toLowerCase()}${isPastExc ? ' past' : ''}`}>
-                                  <span className="paw-quick-history-date">{formatDate(exc.excuse_date)}</span>
-                                  <span className={`paw-quick-history-status ${exc.status.toLowerCase()}`}>{exc.status}</span>
-                                  <span className="paw-quick-history-reason">{exc.reason}</span>
-                                  {exc.status === 'Pending' && !isPastExc && (
-                                    <button className="paw-quick-history-cancel" onClick={() => cancelExcuse(exc.id)}><i className="fas fa-times"></i></button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* My Sub Requests */}
-                      {mySubs.length > 0 && (
-                        <div className="paw-quick-history-card" style={{ marginTop: 12 }}>
-                          <h4><i className="fas fa-people-arrows"></i> My Sub Requests</h4>
-                          <div className="paw-quick-history-list">
-                            {mySubs.map(sub => {
-                              const isPastSub = new Date(sub.schedule_date + 'T00:00:00') < todayDate;
-                              return (
-                                <div key={sub.id} className={`paw-quick-history-item ${sub.status === 'Pending Admin' ? 'pending' : sub.status === 'Open for Sub' ? 'open' : sub.status === 'Accepted' ? 'accepted' : 'default'}${isPastSub ? ' past' : ''}`}>
-                                  <span className="paw-quick-history-date">{formatDate(sub.schedule_date)}</span>
-                                  <span className={`paw-quick-history-status ${sub.status === 'Pending Admin' ? 'pending' : sub.status.toLowerCase().replace(/ /g, '-')}`}>{sub.status === 'Pending Admin' ? 'Pending' : sub.status}</span>
-                                  <span className="paw-quick-history-reason">{sub.reason}</span>
-                                  {sub.status === 'Pending Admin' && !isPastSub && (
-                                    <button className="paw-quick-history-cancel" onClick={() => cancelSubRequest(sub.id)}><i className="fas fa-times"></i></button>
-                                  )}
-                                  {sub.status === 'Accepted' && sub.substitute_name && (
-                                    <span className="paw-quick-history-sub-name"><i className="fas fa-user-check"></i> {sub.substitute_name}</span>
-                                  )}
-                                  {sub.status === 'Accepted' && sub.substitute_name && !sub.thank_you_sent && !isPastSub && (
-                                    <button className="paw-quick-history-thankyou" onClick={() => { setSubThankYouModal({ subId: sub.id, subName: sub.substitute_name }); setSubThankYouMessage(''); }}>
-                                      <i className="fas fa-heart"></i> Thank You
-                                    </button>
-                                  )}
-                                  {sub.thank_you_sent && (
-                                    <span className="paw-quick-history-thankyou-sent"><i className="fas fa-heart"></i> Sent</span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Open Sub Requests from fellow members — I'll Sub! */}
-                      {(() => {
-                        const openSubs = getOpenSubsForMe();
-                        if (openSubs.length === 0) return null;
-                        return (
-                          <div className="paw-quick-history-card paw-open-subs-card" style={{ marginTop: 16 }}>
-                            <h4 style={{ color: '#9c27b0' }}><i className="fas fa-people-arrows"></i> Open Sub Requests <span className="paw-open-subs-badge">{openSubs.length}</span></h4>
-                            <p className="paw-open-subs-hint">A fellow {myRoleLabel} needs a substitute. Can you help?</p>
-                            <div className="paw-quick-history-list">
-                              {openSubs.map(sub => (
-                                <div key={sub.id} className="paw-quick-history-item open" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                    <div className="paw-open-sub-avatar">
-                                      {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }} /> : <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#9c27b0' }}>{getInitials(sub.requester_name)}</span>}
-                                    </div>
-                                    <div style={{ flex: 1 }}>
-                                      <strong style={{ fontSize: '0.85rem', color: '#fff' }}>{sub.requester_name}</strong>
-                                      <span className="paw-quick-history-date" style={{ display: 'block', marginTop: 2 }}><i className="fas fa-calendar-day"></i> {formatDate(sub.schedule_date)}</span>
-                                    </div>
-                                  </div>
-                                  <span className="paw-quick-history-reason"><i className="fas fa-quote-left"></i> {sub.reason}</span>
-                                  <button className="paw-open-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)}>
-                                    <i className="fas fa-check"></i> I&apos;ll Sub!
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-            {pawTab === 'notifications' && (
-              <div className="paw-notifications-container">
-                {pawNotifications.length === 0 ? (
-                  <div className="paw-empty-state">
-                    <i className="fas fa-bell-slash"></i>
-                    <p>No notifications yet.</p>
-                    <span>Lineup assignments and updates will appear here.</span>
-                  </div>
-                ) : (
-                  <div className="paw-notifications-list">
-                    {pawNotifications.map((notif, idx) => (
-                      <div key={idx} className={`paw-notif-card ${notif.is_read ? 'read' : 'unread'}`}
-                        onClick={async () => {
-                          if (!notif.is_read) {
-                            await fetch('/api/notifications', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: notif.id }) });
-                            loadPawNotifications();
-                            loadNotifications(userData?.id);
-                          }
-                          // If substitute notification, navigate to My Schedule tab to see/act on open subs
-                          if (notif.type === 'substitute') {
-                            setPawTab('my-schedule');
-                            loadPawMySchedules();
-                            loadSubRequests();
-                          }
-                        }}
-                      >
-                        <div className="paw-notif-icon">
-                          <i className={`fas ${notif.type === 'lineup' ? 'fa-music' : notif.type === 'substitute' ? 'fa-people-arrows' : 'fa-bell'}`}></i>
-                        </div>
-                        <div className="paw-notif-content">
-                          <div className="paw-notif-title">{notif.title}</div>
-                          <div className="paw-notif-message">{notif.message}</div>
-                          <div className="paw-notif-time"><i className="fas fa-clock"></i> {new Date(notif.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
-                          {notif.type === 'substitute' && notif.title?.includes('Available') && (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 6, fontSize: '0.75rem', color: '#ce93d8', fontWeight: 600 }}>
-                              <i className="fas fa-arrow-right"></i> Tap to view &amp; sub
-                            </span>
-                          )}
-                          {notif.type === 'substitute' && notif.title?.includes('Thank You') && (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 6, fontSize: '0.75rem', color: '#f0c040', fontWeight: 600 }}>
-                              <i className="fas fa-heart"></i> Thank you message received
-                            </span>
-                          )}
-                        </div>
-                        {!notif.is_read && <span className="paw-notif-dot"></span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* PRACTICE TAB */}
-            {pawTab === 'practice' && (
-              <div>
-                <div style={{ marginBottom: 24 }}>
-                  <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700 }}><i className="fas fa-microphone" style={{ color: '#e53935', marginRight: 8 }}></i>Practice Recordings</h3>
-                  <p style={{ margin: 0, fontSize: 13, color: '#888' }}>Record practice sessions for upcoming Sunday lineups. Song leaders can record or grant recording access to team members.</p>
-                </div>
-
-                {practiceRecordingsLoading ? (
-                  <div style={{ textAlign: 'center', padding: 40, color: '#888' }}><i className="fas fa-spinner fa-spin" style={{ fontSize: 24 }}></i><p>Loading...</p></div>
-                ) : (
-                  <div>
-                    {getUpcomingPracticeSchedules().length === 0 ? (
-                      <div style={{ textAlign: 'center', padding: 50, color: '#888' }}>
-                        <i className="fas fa-calendar-times" style={{ fontSize: 48, opacity: 0.3, marginBottom: 15 }}></i>
-                        <h4 style={{ margin: '0 0 8px' }}>No upcoming schedules</h4>
-                        <p style={{ margin: 0 }}>Practice recordings will appear here when there are upcoming Sunday lineups.</p>
-                      </div>
-                    ) : (
-                      getUpcomingPracticeSchedules().map((schedule) => {
-                        const schedId = schedule.scheduleId || schedule.schedule_id;
-                        const schedDate = schedule.scheduleDate || schedule.schedule_date;
-                        const practiceDate = schedule.practiceDate || schedule.practice_date;
-                        const slowSongs = schedule.slowSongs || schedule.slow_songs || [];
-                        const fastSongs = schedule.fastSongs || schedule.fast_songs || [];
-                        const leader = schedule.songLeader || schedule.song_leader || 'Unknown';
-                        const backups = schedule.backupSingers || schedule.backup_singers || [];
-                        const schedRecs = getPracticeRecordingsForSchedule(schedId);
-                        const slowRecs = schedRecs.filter(r => r.song_type === 'Slow Song');
-                        const fastRecs = schedRecs.filter(r => r.song_type === 'Fast Song');
-                        const canRecord = canRecordPractice(schedule);
-
-                        return (
-                          <div key={schedId} className="sched-card-v2">
-                            {/* Schedule Header */}
-                            <div className="sched-card-header">
-                              <div className="sched-header-main">
-                                <div className="sched-date-group">
-                                  <span className="sched-church-icon">⛪</span>
-                                  <div className="sched-date-info">
-                                    <h3 className="sched-date-text">
-                                      Sunday {new Date(schedDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                                    </h3>
-                                    {practiceDate && (
-                                      <p className="sched-practice-text">
-                                        <i className="fas fa-calendar-check"></i> Practice: {new Date(practiceDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                                <div className="sched-header-badges">
-                                  <span className="sched-badge leader">
-                                    <i className="fas fa-microphone"></i> {leader}
-                                  </span>
-                                  {backups.length > 0 && (
-                                    <span className="sched-badge backups">
-                                      <i className="fas fa-users"></i> {backups.length}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="sched-card-body">
-                              {/* ====== FAST SONG SECTION ====== */}
-                              <div className="sched-song-section fast">
-                                <div className="sched-section-header">
-                                  <h4 className="sched-section-title">
-                                    <i className="fas fa-bolt"></i> Fast Song{fastSongs.length > 1 ? 's' : ''}
-                                  </h4>
-                                  {canRecord && !practiceIsRecording && (
-                                    <button className="sched-btn-record fast" onClick={() => startPracticeRecording(schedule, 'Fast Song')}>
-                                      <i className="fas fa-microphone"></i> Record
-                                    </button>
-                                  )}
-                                </div>
-
-                                {fastSongs.length > 0 ? (
-                                  <div className="sched-song-list">
-                                    {fastSongs.map((song, i) => (
-                                      <div key={i} className="sched-song-pill fast">
-                                        <span className="sched-song-title">{song.title || `Song ${i + 1}`}</span>
-                                        {song.link && <a href={song.link} target="_blank" rel="noopener noreferrer" className="sched-song-link"><i className="fas fa-external-link-alt"></i></a>}
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : <p className="sched-empty-text">No fast songs assigned yet</p>}
-
-                                {/* Fast song recorder UI */}
-                                {practiceIsRecording && practiceRecordingSongType === 'Fast Song' && practiceRecordingSchedule?.scheduleId === schedId && (
-                                  <div className="sched-recording-ui fast">
-                                    <div className="sched-rec-visual">
-                                      <div className="sched-rec-dot"></div>
-                                      <span className="sched-rec-timer">{formatRecordingTime(practiceRecordingTime)}</span>
-                                    </div>
-                                    <button className="sched-btn-stop" onClick={stopPracticeRecording}>
-                                      <i className="fas fa-stop"></i> Stop
-                                    </button>
-                                  </div>
-                                )}
-
-                                {/* Fast song preview */}
-                                {!practiceIsRecording && practiceAudioPreview && practiceRecordingSongType === 'Fast Song' && practiceRecordingSchedule?.scheduleId === schedId && (
-                                  <div className="sched-preview-ui">
-                                    <p className="sched-preview-status"><i className="fas fa-check"></i> Recording Complete ({formatRecordingTime(practiceRecordingTime)})</p>
-                                    <audio controls src={practiceAudioPreview} className="sched-audio-player" />
-                                    {practiceRecordingUploading && (
-                                      <div className="sched-upload-progress">
-                                        <div className="sched-progress-info"><span>Saving...</span><span>{practiceRecordingProgress}%</span></div>
-                                        <div className="sched-progress-bar"><div className="sched-progress-fill" style={{ width: `${practiceRecordingProgress}%` }}></div></div>
-                                      </div>
-                                    )}
-                                    <div className="sched-preview-actions">
-                                      <button className="sched-btn-save" onClick={() => savePracticeRecording()} disabled={practiceRecordingUploading}>
-                                        {practiceRecordingUploading ? <><i className="fas fa-spinner fa-spin"></i> Saving</> : <><i className="fas fa-save"></i> Save</>}
-                                      </button>
-                                      <button className="sched-btn-discard" onClick={() => { setPracticeAudioPreview(null); setPracticeRecordingProgress(0); }} disabled={practiceRecordingUploading}>Discard</button>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="sched-divider"></div>
-
-                              {/* ====== SLOW SONG SECTION ====== */}
-                              <div className="sched-song-section slow">
-                                <div className="sched-section-header">
-                                  <h4 className="sched-section-title">
-                                    <i className="fas fa-dove"></i> Slow Song{slowSongs.length > 1 ? 's' : ''}
-                                  </h4>
-                                  {canRecord && !practiceIsRecording && (
-                                    <button className="sched-btn-record slow" onClick={() => startPracticeRecording(schedule, 'Slow Song')}>
-                                      <i className="fas fa-microphone"></i> Record
-                                    </button>
-                                  )}
-                                </div>
-
-                                {slowSongs.length > 0 ? (
-                                  <div className="sched-song-list">
-                                    {slowSongs.map((song, i) => (
-                                      <div key={i} className="sched-song-pill slow">
-                                        <span className="sched-song-title">{song.title || `Song ${i + 1}`}</span>
-                                        {song.link && <a href={song.link} target="_blank" rel="noopener noreferrer" className="sched-song-link"><i className="fas fa-external-link-alt"></i></a>}
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : <p className="sched-empty-text">No slow songs assigned yet</p>}
-
-                                {/* Slow song recorder UI */}
-                                {practiceIsRecording && practiceRecordingSongType === 'Slow Song' && practiceRecordingSchedule?.scheduleId === schedId && (
-                                  <div className="sched-recording-ui slow">
-                                    <div className="sched-rec-visual">
-                                      <div className="sched-rec-dot"></div>
-                                      <span className="sched-rec-timer">{formatRecordingTime(practiceRecordingTime)}</span>
-                                    </div>
-                                    <button className="sched-btn-stop" onClick={stopPracticeRecording}>
-                                      <i className="fas fa-stop"></i> Stop
-                                    </button>
-                                  </div>
-                                )}
-
-                                {/* Slow song preview */}
-                                {!practiceIsRecording && practiceAudioPreview && practiceRecordingSongType === 'Slow Song' && practiceRecordingSchedule?.scheduleId === schedId && (
-                                  <div className="sched-preview-ui">
-                                    <p className="sched-preview-status"><i className="fas fa-check"></i> Recording Complete ({formatRecordingTime(practiceRecordingTime)})</p>
-                                    <audio controls src={practiceAudioPreview} className="sched-audio-player" />
-                                    {practiceRecordingUploading && (
-                                      <div className="sched-upload-progress">
-                                        <div className="sched-progress-info"><span>Saving...</span><span>{practiceRecordingProgress}%</span></div>
-                                        <div className="sched-progress-bar"><div className="sched-progress-fill" style={{ width: `${practiceRecordingProgress}%` }}></div></div>
-                                      </div>
-                                    )}
-                                    <div className="sched-preview-actions">
-                                      <button className="sched-btn-save" onClick={() => savePracticeRecording()} disabled={practiceRecordingUploading}>
-                                        {practiceRecordingUploading ? <><i className="fas fa-spinner fa-spin"></i> Saving</> : <><i className="fas fa-save"></i> Save</>}
-                                      </button>
-                                      <button className="sched-btn-discard" onClick={() => { setPracticeAudioPreview(null); setPracticeRecordingProgress(0); }} disabled={practiceRecordingUploading}>Discard</button>
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Existing slow song recordings */}
-                                {slowRecs.length > 0 && (
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                    {slowRecs.map((rec) => (
-                                      <div key={rec.id} style={{ padding: '12px 16px', borderRadius: 10, background: 'rgba(0,0,0,0.02)', border: '1px solid rgba(0,0,0,0.06)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                                        <div style={{ flex: 1, minWidth: 150 }}>
-                                          <p style={{ margin: '0 0 2px', fontSize: 14, fontWeight: 600 }}>{rec.title}</p>
-                                          <div style={{ display: 'flex', gap: 10, fontSize: 11, color: '#999' }}>
-                                            <span><i className="fas fa-user"></i> {rec.recorded_by_name}</span>
-                                            <span><i className="fas fa-clock"></i> {new Date(rec.created_at).toLocaleDateString()}</span>
-                                            {rec.file_size_bytes && <span><i className="fas fa-hdd"></i> {formatFileSize(rec.file_size_bytes)}</span>}
-                                          </div>
-                                        </div>
-                                        <div style={{ display: 'flex', gap: 6 }}>
-                                          {practicePlayingId === rec.id ? (
-                                            <button style={{ padding: '6px 14px', borderRadius: 16, background: '#333', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 12 }} onClick={() => setPracticePlayingId(null)}>
-                                              <i className="fas fa-stop"></i> Stop
-                                            </button>
-                                          ) : (
-                                            <button style={{ padding: '6px 14px', borderRadius: 16, background: '#1565c0', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 12 }} onClick={() => setPracticePlayingId(rec.id)}>
-                                              <i className="fas fa-play"></i> Play
-                                            </button>
-                                          )}
-                                          {canManagePracticeRecording(rec) && (
-                                            <button style={{ padding: '6px 14px', borderRadius: 16, background: 'rgba(220,53,69,0.1)', color: '#dc3545', border: 'none', cursor: 'pointer', fontSize: 12 }} onClick={() => deletePracticeRecording(rec)}>
-                                              <i className="fas fa-trash"></i>
-                                            </button>
-                                          )}
-                                        </div>
-                                        {practicePlayingId === rec.id && rec.google_drive_file_id && (
-                                          <div style={{ width: '100%', marginTop: 6 }}>
-                                            <audio controls autoPlay preload="none" src={`/api/recordings/stream?fileId=${rec.google_drive_file_id}&profile=audio-lite`} style={{ width: '100%', borderRadius: 10 }} onEnded={() => setPracticePlayingId(null)} />
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* LYRICS LIBRARY TAB (Multimedia Users) */}
-            {pawTab === 'lyrics-library' && isMultimediaUser && (
-              <div className="lyrics-lib-container">
-                {/* Lyrics Editor Modal */}
-                {lyricsEditorOpen && (
-                  <div className="um-modal-overlay" onClick={() => setLyricsEditorOpen(false)}>
-                    <div className="lyrics-editor-modal" onClick={(e) => e.stopPropagation()}>
-                      <div className="lyrics-editor-header">
-                        <h3><i className="fas fa-pen-fancy"></i> {lyricsEditorData ? 'Edit Lyrics' : 'Create Lyrics'}</h3>
-                        <button className="modal-close-btn" onClick={() => setLyricsEditorOpen(false)}><i className="fas fa-times"></i></button>
-                      </div>
-                      <div className="lyrics-editor-body">
-                        {/* YouTube Link + AI Auto-fill */}
-                        <div className="lyrics-editor-yt-row">
-                          <div className="lyrics-editor-field" style={{ flex: 1 }}>
-                            <label><i className="fab fa-youtube" style={{ color: '#ff0000' }}></i> YouTube Link</label>
-                            <input type="text" className="form-control" placeholder="https://youtube.com/watch?v=..." value={lyricsEditorForm.youtube_link} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, youtube_link: e.target.value }))} />
-                          </div>
-                          <button className="lyrics-ai-btn" onClick={handleLyricsAiAutofill} disabled={lyricsAiLoading || !lyricsEditorForm.youtube_link}>
-                            {lyricsAiLoading ? <><i className="fas fa-spinner fa-spin"></i> AI Working...</> : <><i className="fas fa-magic"></i> AI Auto-Fill</>}
-                          </button>
-                        </div>
-
-                        {/* Title, Artist, Language */}
-                        <div className="lyrics-editor-meta-row">
-                          <div className="lyrics-editor-field">
-                            <label>Song Title *</label>
-                            <input type="text" className="form-control" placeholder="Song title" value={lyricsEditorForm.title} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, title: e.target.value }))} />
-                          </div>
-                          <div className="lyrics-editor-field">
-                            <label>Artist</label>
-                            <input type="text" className="form-control" placeholder="Artist name" value={lyricsEditorForm.artist} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, artist: e.target.value }))} />
-                          </div>
-                          <div className="lyrics-editor-field" style={{ maxWidth: 160 }}>
-                            <label>Language</label>
-                            <select className="form-control" value={lyricsEditorForm.language} onChange={(e) => setLyricsEditorForm(prev => ({ ...prev, language: e.target.value }))}>
-                              <option value="English">English</option>
-                              <option value="Tagalog">Tagalog</option>
-                              <option value="Bisaya">Bisaya</option>
-                              <option value="Mixed">Mixed</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        {/* Paste & AI Format Section */}
-                        <div className="lyrics-editor-paste-section">
-                          <label><i className="fas fa-paste"></i> Paste Lyrics (AI will auto-format into sections)</label>
-                          <textarea className="form-control lyrics-paste-area" rows={5} placeholder="Paste raw lyrics here from any website... AI will detect Verse 1, Chorus, Bridge etc." value={lyricsPasteText} onChange={(e) => setLyricsPasteText(e.target.value)} />
-                          <button className="lyrics-format-btn" onClick={handleLyricsAiFormat} disabled={lyricsFormatLoading || !lyricsPasteText.trim()}>
-                            {lyricsFormatLoading ? <><i className="fas fa-spinner fa-spin"></i> Formatting...</> : <><i className="fas fa-wand-magic-sparkles"></i> AI Format into Sections</>}
-                          </button>
-                        </div>
-
-                        {/* Section Editor */}
-                        <div className="lyrics-sections-editor">
-                          <div className="lyrics-sections-header">
-                            <h4><i className="fas fa-layer-group"></i> Lyrics Sections</h4>
-                            <button className="lyrics-add-section-btn" onClick={addLyricsSection}><i className="fas fa-plus"></i> Add Section</button>
-                          </div>
-                          {lyricsEditorForm.sections.length === 0 && (
-                            <div className="lyrics-no-sections">
-                              <i className="fas fa-music"></i>
-                              <p>No sections yet. Use AI Auto-Fill, paste lyrics above, or add sections manually.</p>
-                            </div>
-                          )}
-                          {lyricsEditorForm.sections.map((section, idx) => (
-                            <div key={idx} className="lyrics-section-card">
-                              <div className="lyrics-section-card-header">
-                                <select className="lyrics-section-label-select" value={section.label} onChange={(e) => updateLyricsSection(idx, 'label', e.target.value)}>
-                                  <option value="Intro">Intro</option>
-                                  <option value="Verse 1">Verse 1</option>
-                                  <option value="Verse 2">Verse 2</option>
-                                  <option value="Verse 3">Verse 3</option>
-                                  <option value="Verse 4">Verse 4</option>
-                                  <option value="Pre-Chorus">Pre-Chorus</option>
-                                  <option value="Chorus">Chorus</option>
-                                  <option value="Chorus 2">Chorus 2</option>
-                                  <option value="Bridge">Bridge</option>
-                                  <option value="Bridge 2">Bridge 2</option>
-                                  <option value="Interlude">Interlude</option>
-                                  <option value="Outro">Outro</option>
-                                  <option value="Tag">Tag</option>
-                                  <option value="Refrain">Refrain</option>
-                                  <option value="Ad-lib">Ad-lib</option>
-                                </select>
-                                <div className="lyrics-section-actions">
-                                  <button onClick={() => moveLyricsSection(idx, -1)} disabled={idx === 0} title="Move up"><i className="fas fa-arrow-up"></i></button>
-                                  <button onClick={() => moveLyricsSection(idx, 1)} disabled={idx === lyricsEditorForm.sections.length - 1} title="Move down"><i className="fas fa-arrow-down"></i></button>
-                                  <button onClick={() => removeLyricsSection(idx)} className="lyrics-section-delete" title="Remove"><i className="fas fa-trash"></i></button>
-                                </div>
-                              </div>
-                              <textarea className="form-control lyrics-section-textarea" rows={4} placeholder="Enter lyrics for this section..." value={section.content} onChange={(e) => updateLyricsSection(idx, 'content', e.target.value)} />
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Preview */}
-                        {lyricsEditorForm.sections.length > 0 && (
-                          <div className="lyrics-preview-section">
-                            <h4><i className="fas fa-eye"></i> Preview</h4>
-                            <div className="lyrics-preview-card">
-                              {lyricsEditorForm.title && <h3 className="lyrics-preview-title">{lyricsEditorForm.title}</h3>}
-                              {lyricsEditorForm.artist && <p className="lyrics-preview-artist">{lyricsEditorForm.artist}</p>}
-                              {lyricsEditorForm.sections.map((section, idx) => (
-                                <div key={idx} className="lyrics-preview-section-block">
-                                  <span className="lyrics-preview-label">[{section.label}]</span>
-                                  <pre className="lyrics-preview-content">{section.content}</pre>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                      <div className="lyrics-editor-footer">
-                        <button className="btn-secondary" onClick={() => setLyricsEditorOpen(false)}>Cancel</button>
-                        <button className="btn-primary" onClick={handleLyricsSave} disabled={lyricsEditorLoading || !lyricsEditorForm.title.trim()}>
-                          {lyricsEditorLoading ? <><i className="fas fa-spinner fa-spin"></i> Saving...</> : <><i className="fas fa-save"></i> {lyricsEditorData ? 'Update Lyrics' : 'Save to Library'}</>}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Link to Schedule Modal */}
-                {lyricsLinkModal && (
-                  <div className="um-modal-overlay" onClick={() => setLyricsLinkModal(null)}>
-                    <div className="lyrics-link-modal" onClick={(e) => e.stopPropagation()}>
-                      <div className="lyrics-editor-header">
-                        <h3><i className="fas fa-link"></i> Link to Schedule</h3>
-                        <button className="modal-close-btn" onClick={() => setLyricsLinkModal(null)}><i className="fas fa-times"></i></button>
-                      </div>
-                      <div className="lyrics-link-body">
-                        <p className="lyrics-link-desc"><i className="fas fa-info-circle"></i> Select a schedule date to link <strong>&quot;{lyricsLinkModal.lyricsTitle}&quot;</strong> to. Other ministry members will then see &quot;Prepared by Multimedia Team&quot; when viewing the lyrics.</p>
-                        <div className="lyrics-link-schedule-list">
-                          {multimediaLineupNotifs.length === 0 ? (
-                            <div className="lyrics-no-sections"><i className="fas fa-calendar-xmark"></i><p>No upcoming schedules with songs found.</p></div>
-                          ) : (
-                            multimediaLineupNotifs.map((sched, idx) => (
-                              <div key={idx} className="lyrics-link-schedule-card" onClick={() => handleLyricsLinkToSchedule(lyricsLinkModal.lyricsId, sched.scheduleDate)}>
-                                <div className="lyrics-link-sched-date">
-                                  <span className="lyrics-link-day">{new Date(sched.scheduleDate + 'T00:00:00').getDate()}</span>
-                                  <span className="lyrics-link-month">{new Date(sched.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
-                                </div>
-                                <div className="lyrics-link-sched-info">
-                                  <strong>{sched.songLeader}</strong>
-                                  <span>{[...(sched.slowSongs || []), ...(sched.fastSongs || [])].filter(s => s.title).map(s => s.title).join(', ')}</span>
-                                </div>
-                                <i className="fas fa-arrow-right" style={{ color: '#90caf9' }}></i>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Multimedia Lineup Notifications Banner */}
-                {multimediaLineupNotifs.length > 0 && (
-                  <div className="lyrics-lineup-banner">
-                    <div className="lyrics-lineup-banner-header">
-                      <i className="fas fa-music"></i>
-                      <h4>Songs Needing Lyrics <span className="lyrics-lineup-count">{multimediaLineupNotifs.reduce((acc, s) => acc + [...(s.slowSongs || []), ...(s.fastSongs || [])].filter(ss => ss.title).length, 0)}</span></h4>
-                    </div>
-                    <p className="lyrics-lineup-banner-desc">Song Leaders have added songs to upcoming lineups. Prepare lyrics for the worship team!</p>
-                    <div className="lyrics-lineup-items">
-                      {multimediaLineupNotifs.map((sched, idx) => {
-                        const allSongs = [...(sched.slowSongs || []), ...(sched.fastSongs || [])].filter(s => s.title);
-                        return (
-                          <div key={idx} className="lyrics-lineup-item">
-                            <div className="lyrics-lineup-item-date">
-                              <span className="lyrics-lineup-item-day">{new Date(sched.scheduleDate + 'T00:00:00').getDate()}</span>
-                              <span className="lyrics-lineup-item-month">{new Date(sched.scheduleDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
-                            </div>
-                            <div className="lyrics-lineup-item-songs">
-                              <strong>{sched.songLeader}</strong>
-                              <div className="lyrics-lineup-song-chips">
-                                {allSongs.map((song, si) => (
-                                  <span key={si} className="lyrics-lineup-song-chip" onClick={() => {
-                                    openLyricsEditor();
-                                    // Split "TITLE - ARTIST" format into separate fields
-                                    const songTitleRaw = song.title || '';
-                                    let sTitle = songTitleRaw;
-                                    let sArtist = '';
-                                    if (songTitleRaw.includes(' - ')) {
-                                      const parts = songTitleRaw.split(' - ');
-                                      sTitle = parts[0].trim();
-                                      sArtist = parts.slice(1).join(' - ').trim();
-                                    }
-                                    setLyricsEditorForm(prev => ({
-                                      ...prev,
-                                      title: sTitle,
-                                      artist: sArtist,
-                                      youtube_link: song.link || '',
-                                    }));
-                                  }}>
-                                    <i className="fas fa-music"></i> {song.title}
-                                    <i className="fas fa-plus" style={{ marginLeft: 6, fontSize: '0.65rem' }}></i>
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Search & Filter Bar */}
-                <div className="lyrics-lib-toolbar">
-                  <button className="lyrics-create-btn" onClick={() => openLyricsEditor()}>
-                    <i className="fas fa-plus"></i> Create Lyrics
-                  </button>
-                  <div className="lyrics-search-bar">
-                    <i className="fas fa-search"></i>
-                    <input type="text" placeholder="Search by title or artist..." value={lyricsSearch} onChange={(e) => setLyricsSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadLyricsLibrary()} />
-                  </div>
-                  <select className="lyrics-lang-filter" value={lyricsLangFilter} onChange={(e) => { setLyricsLangFilter(e.target.value); setTimeout(loadLyricsLibrary, 100); }}>
-                    <option value="All">All Languages</option>
-                    <option value="English">🇺🇸 English</option>
-                    <option value="Tagalog">🇵🇭 Tagalog</option>
-                    <option value="Bisaya">🏝️ Bisaya</option>
-                    <option value="Mixed">🌐 Mixed</option>
-                  </select>
-                </div>
-
-                {/* Lyrics Library Grid */}
-                <div className="lyrics-lib-grid">
-                  {lyricsLibrary.length === 0 ? (
-                    <div className="paw-empty-state">
-                      <i className="fas fa-file-audio"></i>
-                      <p>No lyrics in library yet.</p>
-                      <span>Create your first lyrics entry using the button above!</span>
-                    </div>
-                  ) : (
-                    lyricsLibrary.map((item) => (
-                      <div key={item.id} className="lyrics-lib-card">
-                        <div className="lyrics-lib-card-header">
-                          <div className="lyrics-lib-card-lang" data-lang={item.language}>
-                            {item.language === 'English' ? '🇺🇸' : item.language === 'Tagalog' ? '🇵🇭' : item.language === 'Bisaya' ? '🏝️' : '🌐'} {item.language}
-                          </div>
-                          {item.youtube_link && (
-                            <a href={item.youtube_link} target="_blank" rel="noopener noreferrer" className="lyrics-lib-yt-link" onClick={(e) => e.stopPropagation()}>
-                              <i className="fab fa-youtube"></i>
-                            </a>
-                          )}
-                        </div>
-                        <div className="lyrics-lib-card-body">
-                          <h4 className="lyrics-lib-card-title">{item.title}</h4>
-                          {item.artist && <p className="lyrics-lib-card-artist"><i className="fas fa-user"></i> {item.artist}</p>}
-                          <p className="lyrics-lib-card-preview">{item.lyrics_plain ? item.lyrics_plain.substring(0, 100) + '...' : 'No lyrics content'}</p>
-                        </div>
-                        <div className="lyrics-lib-card-meta">
-                          <span><i className="fas fa-user-pen"></i> {item.prepared_by_name || 'Unknown'}</span>
-                          <span><i className="fas fa-clock"></i> {new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
-                        </div>
-                        <div className="lyrics-lib-card-actions">
-                          <button className="lyrics-lib-btn edit" onClick={() => openLyricsEditor(item)} title="Edit"><i className="fas fa-edit"></i></button>
-                          <button className="lyrics-lib-btn link" onClick={() => setLyricsLinkModal({ lyricsId: item.id, lyricsTitle: item.title })} title="Link to Schedule"><i className="fas fa-link"></i></button>
-                          <button className="lyrics-lib-btn view" onClick={() => setPawLyricsModal({ title: item.title, lyrics: item.lyrics_plain, artist: item.artist, loading: false, source: 'multimedia', preparedBy: item.prepared_by_name })} title="View"><i className="fas fa-eye"></i></button>
-                          <button className="lyrics-lib-btn delete" onClick={() => handleLyricsDelete(item.id)} title="Delete"><i className="fas fa-trash"></i></button>
-                        </div>
-                        {item.linked_schedule_dates?.length > 0 && (
-                          <div className="lyrics-lib-linked-dates">
-                            <i className="fas fa-calendar-check"></i>
-                            {item.linked_schedule_dates.map((d, i) => (
-                              <span key={i} className="lyrics-lib-linked-chip">{new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+          {/* ========== MY SCHEDULE (My Ministry) ========== */}
+          <section className={`content-section ${activeSection === 'paw-schedule' ? 'active' : ''}`}>
+            {activeSection === 'paw-schedule' && (
+              <MyScheduleView nav={pawNavFor('paw-schedule')} onOpen={openNotificationLink} onBellChanged={refreshBell} showToast={showToast} />
             )}
           </section>
 
@@ -40383,1321 +39015,14 @@ ${row('Change', rc.change, 'change')}
             </div>
           )}
 
-          {/* ========== LINEUP SECTION (Merged: Assign + All Assignments) ==========
-              Song Leaders (and Admins) add songs here; Schedule Plotters (and
-              Admins) plot the month in the Monthly Planner. A plotter who is
-              not a Song Leader sees the planner only. */}
-          {(canWriteSongs || canPlanLineup) && (
-            <section className={`content-section ${activeSection === 'create-lineup' ? 'active' : ''}`}>
-              {/* Tab Switcher */}
-              <div className="lu-tab-bar">
-                {canPlanLineup && (
-                  <button className={`lu-tab ${lineupTab === 'planner' || !canWriteSongs ? 'active' : ''}`} onClick={() => setLineupTab('planner')}>
-                    <i className="fas fa-calendar-check"></i> Monthly Planner
-                  </button>
-                )}
-                {canWriteSongs && (
-                  <>
-                    <button className={`lu-tab ${lineupTab === 'assign' ? 'active' : ''}`} onClick={() => { setLineupTab('assign'); if (lineupTab !== 'assign') { resetLineupForm(); } }}>
-                      <i className="fas fa-music"></i> {isAdmin ? 'Assign Lineup' : 'Create Lineup'}
-                      {isAdmin && (getPendingAdminSubs().length > 0) && <span className="lu-tab-badge">{getPendingAdminSubs().length}</span>}
-                      {!isAdmin && getOpenSubsForMe().length > 0 && <span className="lu-tab-badge sub">{getOpenSubsForMe().length}</span>}
-                    </button>
-                    <button className={`lu-tab ${lineupTab === 'all' ? 'active' : ''}`} onClick={() => { setLineupTab('all'); loadScheduleData(); }}>
-                      <i className="fas fa-list-ol"></i> {isAdmin ? 'All Assignments' : 'My Lineups'}
-                    </button>
-                    <button className={`lu-tab ${lineupTab === 'paw-logs' ? 'active' : ''}`} onClick={() => { setLineupTab('paw-logs'); loadLineupExcuses(); loadSubRequests(); if (isAdmin) loadPawMembers(); }}>
-                      <i className={`fas ${isAdmin ? 'fa-clipboard-list' : 'fa-history'}`}></i> {isAdmin ? 'PAW Logs' : 'Excuse History'}
-                      {isAdmin && (getPendingExcuses().length + getPendingAdminSubs().length) > 0 && <span className="lu-tab-badge">{getPendingExcuses().length + getPendingAdminSubs().length}</span>}
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {/* ===== MONTHLY PLANNER TAB ===== */}
-              {canPlanLineup && (lineupTab === 'planner' || !canWriteSongs) && activeSection === 'create-lineup' && (
-                <MonthlyPlanner
-                  me={{ id: userData?.id, email: userData?.email }}
-                  showToast={showToast}
-                  onSaved={loadScheduleData}
-                />
-              )}
-
-              {/* ===== ASSIGN TAB ===== */}
-              {canWriteSongs && lineupTab === 'assign' && (
-                <>
-                  {/* SUCCESS VIEW */}
-                  {lineupView === 'success' && (
-                    <div className="lineup-success-container">
-                      <div className="lineup-success-icon"><i className="fas fa-check-circle"></i></div>
-                      <h3>{isAdmin ? (editingLineup ? 'Assignment Updated!' : 'Lineup Assigned!') : (editingLineup ? 'Songs Updated!' : 'Songs Submitted!')}</h3>
-                      <p>{isAdmin ? <>Song Leader and Backup Singers have been {editingLineup ? 'updated' : 'assigned'} for <strong>{formatDate(lineupForm.scheduleDate)}</strong>. The Song Leader will be notified.</> : <>Your songs for <strong>{formatDate(lineupForm.scheduleDate)}</strong> have been {editingLineup ? 'updated' : 'saved'}.</>}</p>
-                      <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 20 }}>
-                        <button className="btn-primary" onClick={resetLineupForm} style={{ padding: '12px 30px' }}><i className="fas fa-plus"></i> {isAdmin ? 'Assign Another' : 'Back to Calendar'}</button>
-                        <button className="btn-secondary" onClick={() => { resetLineupForm(); setLineupTab('all'); }} style={{ padding: '12px 30px' }}><i className="fas fa-list-ol"></i> View All</button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ADMIN PENDING EXCUSE NOTIFICATIONS */}
-                  {lineupView !== 'success' && isAdmin && getPendingExcuses().length > 0 && (
-                    <div className="lu-excuse-admin-card">
-                      <div className="lu-excuse-admin-header">
-                        <i className="fas fa-bell"></i>
-                        <span>Pending Excuse Requests <span className="lu-excuse-admin-badge">{getPendingExcuses().length}</span></span>
-                      </div>
-                      <div className="lu-excuse-admin-body">
-                        {getPendingExcuses().map(exc => (
-                          <div key={exc.id} className="lu-excuse-admin-item">
-                            <div className="lu-excuse-admin-item-info">
-                              <strong>{exc.user_name}</strong>
-                              <span className="lu-excuse-admin-date"><i className="fas fa-calendar-day"></i> {formatDate(exc.excuse_date)}</span>
-                              <p className="lu-excuse-admin-reason"><i className="fas fa-quote-left"></i> {exc.reason}</p>
-                            </div>
-                            <div className="lu-excuse-admin-actions">
-                              <button className="btn-small btn-success" onClick={() => reviewExcuse(exc.id, 'Approved')} title="Approve"><i className="fas fa-check"></i></button>
-                              <button className="btn-small btn-danger" onClick={() => reviewExcuse(exc.id, 'Rejected')} title="Reject"><i className="fas fa-times"></i></button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ADMIN PENDING SUBSTITUTE REQUESTS */}
-                  {lineupView !== 'success' && isAdmin && getPendingAdminSubs().length > 0 && (
-                    <div className="lu-excuse-admin-card lu-sub-admin-card">
-                      <div className="lu-excuse-admin-header lu-sub-admin-header">
-                        <i className="fas fa-people-arrows"></i>
-                        <span>Pending Substitute Requests <span className="lu-excuse-admin-badge">{getPendingAdminSubs().length}</span></span>
-                      </div>
-                      <div className="lu-excuse-admin-body">
-                        {getPendingAdminSubs().map(sub => (
-                          <div key={sub.id} className="lu-excuse-admin-item lu-sub-admin-item">
-                            <div className="lu-sub-admin-profile">
-                              <div className="lu-sub-admin-avatar">
-                                {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(sub.requester_name)}</span>}
-                              </div>
-                              <div className="lu-excuse-admin-item-info">
-                                <strong>{sub.requester_name}</strong>
-                                <span className="lu-sub-admin-role-badge" style={{ background: (sub.role_type || 'Song Leader') === 'Song Leader' ? 'rgba(146,108,21,0.15)' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? 'rgba(23,162,184,0.15)' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? 'rgba(111,66,193,0.15)' : 'rgba(232,62,140,0.15)', color: (sub.role_type || 'Song Leader') === 'Song Leader' ? '#926c15' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? '#17a2b8' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? '#6f42c1' : '#e83e8c' }}>
-                                  <i className={`fas ${(sub.role_type || 'Song Leader') === 'Song Leader' ? 'fa-microphone' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? 'fa-users' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? 'fa-guitar' : 'fa-shoe-prints'}`}></i> {sub.role_type || 'Song Leader'}
-                                </span>
-                                <span className="lu-excuse-admin-date"><i className="fas fa-calendar-day"></i> {formatDate(sub.schedule_date)}</span>
-                                <p className="lu-excuse-admin-reason"><i className="fas fa-quote-left"></i> {sub.reason}</p>
-                              </div>
-                            </div>
-                            <div className="lu-excuse-admin-actions">
-                              <button className="btn-small btn-success" onClick={() => adminReviewSub(sub.id, 'approve')} title={`Approve & Notify All ${(sub.role_type || 'Song Leader') === 'Song Leader' ? 'Song Leaders' : (sub.role_type || 'Song Leader') + 's'}`}><i className="fas fa-check"></i></button>
-                              <button className="btn-small btn-danger" onClick={() => adminReviewSub(sub.id, 'reject')} title="Reject"><i className="fas fa-times"></i></button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* CALENDAR + FORM SIDE BY SIDE (Admin) */}
-                  {lineupView !== 'success' && isAdmin && (
-                    <div className="lu-split-layout">
-                      {/* LEFT: Calendar */}
-                      <div className="lu-split-left">
-                        <div className="lineup-calendar-info">
-                          <i className="fas fa-info-circle"></i>
-                          <span>Select a date to assign a Song Leader and Backup Singers</span>
-                        </div>
-                        <div className="lineup-calendar-card">
-                          <div className="lineup-cal-header">
-                            <button onClick={() => setLineupCalendarMonth(new Date(lineupCalendarMonth.getFullYear(), lineupCalendarMonth.getMonth() - 1))}><i className="fas fa-chevron-left"></i></button>
-                            <h3>{lineupCalendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3>
-                            <button onClick={() => setLineupCalendarMonth(new Date(lineupCalendarMonth.getFullYear(), lineupCalendarMonth.getMonth() + 1))}><i className="fas fa-chevron-right"></i></button>
-                          </div>
-                          <div className="lineup-cal-weekdays">
-                            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="lineup-cal-weekday">{d}</div>)}
-                          </div>
-                          <div className="lineup-cal-grid">
-                            {getLineupCalendarDays().map((day, i) => {
-                              const taken = isLineupDateTaken(day);
-                              const past = isLineupDatePast(day);
-                              const today = day && new Date().getDate() === day && new Date().getMonth() === lineupCalendarMonth.getMonth() && new Date().getFullYear() === lineupCalendarMonth.getFullYear();
-                              const dateStr = day ? `${lineupCalendarMonth.getFullYear()}-${String(lineupCalendarMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}` : '';
-                              const schedule = day && taken ? scheduleData.find(s => s.scheduleDate === dateStr) : null;
-                              const leaderName = schedule ? schedule.songLeader : '';
-                              const leaderFirstName = leaderName ? leaderName.split(' ')[0] : '';
-                              const isSelected = dateStr === lineupSelectedDate;
-                              const hasSub = schedule?.hasSubstitute;
-                              return (
-                                <div key={i} className={`lineup-cal-day${!day ? ' empty' : ''}${taken ? ' admin-taken' : ''}${past ? ' past' : ''}${today ? ' today' : ''}${isSelected ? ' selected' : ''}${hasSub ? ' has-sub' : ''}`}
-                                  onClick={() => { if (!day || past || taken) return; handleLineupDateSelect(dateStr); }}
-                                  title={hasSub ? `${leaderName} (original: ${schedule.originalSongLeader})` : taken ? `Assigned to ${leaderName}` : past ? 'Past date' : 'Click to assign'}>
-                                  {day && <span className="lineup-cal-day-num">{day}</span>}
-                                  {taken && day && leaderFirstName && <span className="lineup-cal-leader-name">{leaderFirstName}</span>}
-                                  {hasSub && day && <span className="lineup-cal-sub-dot" title="Substituted"><i className="fas fa-people-arrows"></i></span>}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <div className="lineup-cal-legend">
-                            <span><span className="legend-dot available"></span> Available</span>
-                            <span><span className="legend-dot" style={{ background: '#bbb' }}></span> Assigned</span>
-                            <span><span className="legend-dot" style={{ background: '#9c27b0' }}></span> Substituted</span>
-                            <span><span className="legend-dot past"></span> Past Date</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* RIGHT: Assignment Form Card */}
-                      <div className="lu-split-right">
-                        {!lineupSelectedDate && !editingLineup ? (
-                          <div className="lu-empty-right">
-                            <i className="fas fa-hand-pointer"></i>
-                            <h4>Select a Date</h4>
-                            <p>Click an available date on the calendar to start assigning a Song Leader and Backup Singers.</p>
-                          </div>
-                        ) : (
-                          <div className="lu-assign-card">
-                            <div className="lu-assign-card-header">
-                              <div className="lu-assign-date-info">
-                                <i className="fas fa-calendar-check"></i>
-                                <div>
-                                  <span className="lu-assign-date-label">Schedule Date</span>
-                                  <span className="lu-assign-date-value">{formatDate(lineupForm.scheduleDate)}</span>
-                                </div>
-                              </div>
-                              {!editingLineup && <button className="lu-change-date-btn" onClick={() => setLineupSelectedDate(null)}><i className="fas fa-times"></i></button>}
-                            </div>
-
-                            <div className="lu-assign-card-body">
-                              {/* Song Leader Dropdown with profiles */}
-                              <div className="lu-field-group">
-                                <label><i className="fas fa-microphone"></i> Song Leader</label>
-                                <div className="lu-profile-select-wrapper">
-                                  <select className="form-select lu-profile-select" value={lineupForm.songLeader} onChange={(e) => handleSongLeaderChange(e.target.value)}>
-                                    <option value="">-- Select Song Leader --</option>
-                                    {songLeaderOptions.map((sl) => {
-                                      const excuse = lineupForm.scheduleDate ? getExcuseForLeaderOnDate(sl.name, lineupForm.scheduleDate) : null;
-                                      const isExcused = !!excuse;
-                                      return <option key={sl.id} value={sl.name} disabled={isExcused} style={isExcused ? { color: '#999' } : {}}>{sl.name}{isExcused ? ` ⛔ (Excused – ${excuse.status})` : ''}</option>;
-                                    })}
-                                  </select>
-                                  {lineupForm.songLeader && (() => { const sl = songLeaderOptions.find(o => o.name === lineupForm.songLeader); const excuse = lineupForm.scheduleDate ? getExcuseForLeaderOnDate(sl?.name, lineupForm.scheduleDate) : null; return sl ? (
-                                    <div className={`lu-selected-user-chip${excuse ? ' excused' : ''}`}>
-                                      <div className="lu-chip-avatar">{sl.profile_picture ? <img src={sl.profile_picture} alt="" /> : <span>{sl.name.split(' ').map(n => n[0]).join('')}</span>}</div>
-                                      <span>{sl.name}</span>
-                                      {excuse && <span className="lu-excused-tag"><i className="fas fa-ban"></i> {excuse.status}</span>}
-                                    </div>
-                                  ) : null; })()}
-                                </div>
-                                {lineupForm.scheduleDate && songLeaderOptions.some(sl => getExcuseForLeaderOnDate(sl.name, lineupForm.scheduleDate)) && (
-                                  <p className="lu-field-hint excuse-hint"><i className="fas fa-info-circle"></i> Grayed out leaders have filed an excuse for this date.</p>
-                                )}
-                                {songLeaderOptions.length === 0 && <p className="lu-field-hint"><i className="fas fa-info-circle"></i> No Song Leaders found. Assign users with Ministry: Praise And Worship, Sub Role: Song Leaders.</p>}
-                              </div>
-
-                              {/* Backup Singers — single dropdown + chips */}
-                              <div className="lu-field-group">
-                                <label><i className="fas fa-users"></i> Backup Singers</label>
-                                {backupSingerOptions.length === 0 && <p className="lu-field-hint"><i className="fas fa-info-circle"></i> No Backup Singers found. Assign users with Ministry: Praise And Worship, Sub Role: Backup Singer.</p>}
-                                
-                                {/* Selected backup singers as chips */}
-                                {lineupForm.backupSingers.filter(Boolean).length > 0 && (
-                                  <div className="lu-backup-chips">
-                                    {lineupForm.backupSingers.filter(Boolean).map((singer) => {
-                                      const bo = backupSingerOptions.find(o => o.name === singer);
-                                      const bsExcuse = lineupForm.scheduleDate ? getExcuseForMemberOnDate(singer, lineupForm.scheduleDate, 'Backup Singer') : null;
-                                      return (
-                                        <div key={singer} className={`lu-backup-chip${bsExcuse ? ' excused' : ''}`}>
-                                          <div className="lu-chip-avatar small">{bo?.profile_picture ? <img src={bo.profile_picture} alt="" /> : <span>{singer.split(' ').map(n => n[0]).join('')}</span>}</div>
-                                          <span>{singer}</span>
-                                          {bsExcuse && <span className="lu-excused-tag"><i className="fas fa-ban"></i> {bsExcuse.status}</span>}
-                                          <button className="lu-chip-remove" onClick={() => removeBackupSinger(singer)}><i className="fas fa-times"></i></button>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                                
-                                {/* Dropdown to add more (only shows un-selected singers, excludes song leader) */}
-                                {(() => {
-                                  const available = getAvailableBackupSingers();
-                                  const selected = lineupForm.backupSingers.filter(Boolean);
-                                  const excusedSingers = lineupForm.scheduleDate ? backupSingerOptions.filter(b => !selected.includes(b.name) && b.name !== lineupForm.songLeader && getExcuseForMemberOnDate(b.name, lineupForm.scheduleDate, 'Backup Singer')) : [];
-                                  return (
-                                    <>
-                                      {(available.length > 0 || excusedSingers.length > 0) && selected.length < 5 && (
-                                        <select className="form-select lu-add-backup-select" value="" onChange={(e) => { addBackupSingerByName(e.target.value); }}>
-                                          <option value="">+ Add Backup Singer</option>
-                                          {available.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)}
-                                          {excusedSingers.map((b) => {
-                                            const exc = getExcuseForMemberOnDate(b.name, lineupForm.scheduleDate, 'Backup Singer');
-                                            return <option key={b.id} value={b.name} disabled style={{ color: '#999' }}>{b.name} ⛔ (Excused – {exc?.status})</option>;
-                                          })}
-                                        </select>
-                                      )}
-                                      {available.length === 0 && excusedSingers.length === 0 && selected.length > 0 && backupSingerOptions.length > 0 && (
-                                        <p className="lu-field-hint"><i className="fas fa-check-circle" style={{color: 'var(--primary)'}}></i> All available backup singers have been added.</p>
-                                      )}
-                                      {excusedSingers.length > 0 && (
-                                        <p className="lu-field-hint excuse-hint"><i className="fas fa-info-circle"></i> Grayed out singers have filed an excuse for this date.</p>
-                                      )}
-                                    </>
-                                  );
-                                })()}
-                              </div>
-                            </div>
-
-                            <div className="lu-assign-card-footer">
-                              <button className="btn-secondary" onClick={resetLineupForm}><i className="fas fa-times"></i> Cancel</button>
-                              <button className="btn-primary" onClick={submitLineup} disabled={lineupLoading}>
-                                {lineupLoading ? <><div className="spinner" style={{ display: 'inline-block', width: 18, height: 18, marginRight: 8 }}></div> Saving...</> : <><i className="fas fa-user-check"></i> {editingLineup ? 'Update' : 'Assign Lineup'}</>}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* SONG LEADER CALENDAR VIEW (non-admin) — 2-col: calendar + info cards */}
-                  {lineupView === 'calendar' && !isAdmin && (
-                    <div className="lu-sl-layout">
-                      {/* LEFT: Calendar */}
-                      <div className="lu-sl-calendar">
-                        <div className="lineup-calendar-info">
-                          <i className="fas fa-info-circle"></i>
-                          <span>Tap your assigned date to add songs. Tap a free date to file an excuse.</span>
-                        </div>
-
-                        <div className="lineup-calendar-card">
-                          <div className="lineup-cal-header">
-                            <button onClick={() => setLineupCalendarMonth(new Date(lineupCalendarMonth.getFullYear(), lineupCalendarMonth.getMonth() - 1))}><i className="fas fa-chevron-left"></i></button>
-                            <h3>{lineupCalendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3>
-                            <button onClick={() => setLineupCalendarMonth(new Date(lineupCalendarMonth.getFullYear(), lineupCalendarMonth.getMonth() + 1))}><i className="fas fa-chevron-right"></i></button>
-                          </div>
-                          <div className="lineup-cal-weekdays">
-                            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="lineup-cal-weekday">{d}</div>)}
-                          </div>
-                          <div className="lineup-cal-grid">
-                            {getLineupCalendarDays().map((day, i) => {
-                              const taken = isLineupDateTaken(day);
-                              const past = isLineupDatePast(day);
-                              const today = day && new Date().getDate() === day && new Date().getMonth() === lineupCalendarMonth.getMonth() && new Date().getFullYear() === lineupCalendarMonth.getFullYear();
-                              const dateStr = day ? `${lineupCalendarMonth.getFullYear()}-${String(lineupCalendarMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}` : '';
-                              const schedule = day && taken ? scheduleData.find(s => s.scheduleDate === dateStr) : null;
-                              const leaderName = schedule ? schedule.songLeader : '';
-                              const leaderFirstName = leaderName ? leaderName.split(' ')[0] : '';
-                              const assigned = day && getAssignedDates().includes(dateStr);
-                              const assignedAndPast = assigned && past;
-                              const assignedAndFuture = assigned && !past;
-                              const slViewable = day && taken && !assigned;
-                              const myExcuse = day && !past ? getMyExcuseForDate(dateStr) : null;
-                              const hasExcuse = !!myExcuse;
-                              const mySub = day ? getSubForDate(dateStr) : null;
-                              const hasSub = !!mySub;
-                              const subAccepted = hasSub && mySub.status === 'Accepted';
-                              const isMySubDate = day && isSubstituteDateForMe(dateStr);
-                              const isMySubDateFuture = isMySubDate && !past;
-                              return (
-                                <div key={i} className={`lineup-cal-day${!day ? ' empty' : ''}${!isAdmin && taken && !assigned && !isMySubDate ? ' taken' : ''}${past ? ' past' : ''}${today ? ' today' : ''}${assignedAndFuture && !subAccepted ? ' assigned' : ''}${assignedAndPast ? ' assigned-past' : ''}${slViewable && !isMySubDate ? ' viewable' : ''}${hasExcuse ? ' excused' : ''}${subAccepted ? ' sub-excused' : ''}${isMySubDateFuture ? ' sub-assigned' : ''}`}
-                                  onClick={() => {
-                                    if (!day) return;
-                                    if (past && !isMySubDate && !assigned && !subAccepted) return;
-                                    if (assignedAndPast && !subAccepted) { showToast('This date has already passed.', 'warning'); return; }
-                                    if (subAccepted) { handleLineupDateSelect(dateStr); return; }
-                                    if (isMySubDateFuture) { handleLineupDateSelect(dateStr); return; }
-                                    if (taken) { handleLineupDateSelect(dateStr); return; }
-                                    if (!past && !taken) { setExcuseModalDate(dateStr); setExcuseModalRoleType('Song Leader'); setExcuseReason(''); return; }
-                                  }}
-                                  title={isMySubDateFuture ? 'You\'re substituting — click to add songs' : subAccepted ? `Excused — Substituted by ${mySub.substitute_name}` : assignedAndFuture ? 'Your assigned date — click to add songs' : assignedAndPast ? 'Past assigned date' : slViewable ? `Assigned to ${leaderName} — click to view` : hasExcuse ? `Excused (${myExcuse.status})` : past ? 'Past date' : 'Click to file an excuse'}>
-                                  {day && <span className="lineup-cal-day-num">{day}</span>}
-                                  {subAccepted && day && <span className="lineup-cal-leader-name sub-label">{mySub.substitute_name?.split(' ')[0]}</span>}
-                                  {taken && day && leaderFirstName && !isMySubDate && !subAccepted && <span className="lineup-cal-leader-name">{leaderFirstName}</span>}
-                                  {isMySubDateFuture && day && <span className="lineup-cal-leader-name sub-label">SUB</span>}
-                                  {assignedAndFuture && !subAccepted && day && <div className="lineup-cal-dot" style={{ background: 'var(--accent)' }}></div>}
-                                  {subAccepted && day && <div className="lineup-cal-dot" style={{ background: '#17a2b8' }}></div>}
-                                  {isMySubDateFuture && day && <div className="lineup-cal-dot" style={{ background: '#9c27b0' }}></div>}
-                                  {hasExcuse && !hasSub && day && <div className="lineup-cal-dot" style={{ background: myExcuse.status === 'Approved' ? '#28a745' : myExcuse.status === 'Rejected' ? '#dc3545' : '#ffc107' }}></div>}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <div className="lineup-cal-legend">
-                            <span><span className="legend-dot" style={{ background: '#bbb' }}></span> Assigned</span>
-                            <span><span className="legend-dot" style={{ background: 'var(--accent)' }}></span> You&apos;re Assigned</span>
-                            <span><span className="legend-dot" style={{ background: '#9c27b0' }}></span> You&apos;re Subbing</span>
-                            <span><span className="legend-dot" style={{ background: '#17a2b8' }}></span> Substituted</span>
-                            <span><span className="legend-dot" style={{ background: '#ffc107' }}></span> Excused</span>
-                            <span><span className="legend-dot past"></span> Past Date</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* RIGHT: Info Cards */}
-                      <div className="lu-sl-cards">
-                        {/* Card 1: Your Assigned Dates This Month */}
-                        <div className="lu-info-card">
-                          <div className="lu-info-card-header gold">
-                            <i className="fas fa-star"></i>
-                            <span>Your Assigned Dates</span>
-                          </div>
-                          <div className="lu-info-card-body">
-                            {getAssignedDates().length === 0 && getAcceptedSubsAsSubstitute().length === 0 ? (
-                              <p className="lu-info-empty"><i className="fas fa-calendar-times"></i> No assigned dates yet. Admin will assign you.</p>
-                            ) : (
-                              <div className="lu-info-dates-list">
-                                {getAssignedDates().map(dateStr => {
-                                  const backups = getAssignedBackups(dateStr);
-                                  const isPast = new Date(dateStr + 'T00:00:00') < new Date(new Date().toDateString());
-                                  const hasSongs = (() => {
-                                    const sch = scheduleData.find(s => s.scheduleDate === dateStr);
-                                    return sch && ((sch.slowSongs?.length > 0 && sch.slowSongs.some(ss => ss.title)) || (sch.fastSongs?.length > 0 && sch.fastSongs.some(ss => ss.title)));
-                                  })();
-                                  const mySub = getSubForDate(dateStr);
-                                  const schedule = scheduleData.find(s => s.scheduleDate === dateStr);
-                                  return (
-                                    <div key={dateStr} className={`lu-info-date-item${isPast ? ' past' : ''}${mySub?.status === 'Accepted' ? ' sub-excused' : ''}`}>
-                                      <div className="lu-info-date-top-row" onClick={() => { if (!isPast) handleLineupDateSelect(dateStr); }}>
-                                        <div className="lu-info-date-left">
-                                          <span className="lu-info-date-day">{new Date(dateStr + 'T00:00:00').getDate()}</span>
-                                          <span className="lu-info-date-month">{new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
-                                        </div>
-                                        <div className="lu-info-date-right">
-                                          <span className="lu-info-date-full">{formatDate(dateStr)}{isPast ? ' (Past)' : ''}</span>
-                                          {backups.length > 0 && <span className="lu-info-date-backups"><i className="fas fa-users"></i> {backups.join(', ')}</span>}
-                                          {!isPast && !mySub && hasSongs && <span className="lu-info-songs-ok"><i className="fas fa-check-circle"></i> Songs added</span>}
-                                          {!isPast && !mySub && !hasSongs && <span className="lu-info-songs-missing"><i className="fas fa-exclamation-triangle"></i> Songs needed</span>}
-                                          {mySub && mySub.status === 'Pending Admin' && <span className="lu-sub-status pending"><i className="fas fa-clock"></i> Sub request pending</span>}
-                                          {mySub && mySub.status === 'Open for Sub' && <span className="lu-sub-status open"><i className="fas fa-broadcast-tower"></i> Open for sub</span>}
-                                          {mySub && mySub.status === 'Accepted' && <span className="lu-sub-status accepted"><i className="fas fa-user-check"></i> Substituted by {mySub.substitute_name}</span>}
-                                        </div>
-                                      </div>
-                                      {/* Sub action buttons */}
-                                      {!isPast && !mySub && (
-                                        <button className="lu-sub-request-btn" onClick={(e) => { e.stopPropagation(); setSubModalDate(dateStr); setSubModalScheduleId(schedule?.scheduleId || null); setSubModalRoleType('Song Leader'); setSubReason(''); }} title="Request a substitute Song Leader">
-                                          <i className="fas fa-people-arrows"></i> Request Substitute
-                                        </button>
-                                      )}
-                                      {!isPast && mySub && mySub.status === 'Pending Admin' && (
-                                        <button className="lu-sub-cancel-btn" onClick={(e) => { e.stopPropagation(); cancelSubRequest(mySub.id); }}>
-                                          <i className="fas fa-times"></i> Cancel Sub Request
-                                        </button>
-                                      )}
-                                      {!isPast && mySub && mySub.status === 'Accepted' && !mySub.thank_you_sent && (
-                                        <button className="lu-sub-thankyou-btn" onClick={(e) => { e.stopPropagation(); setSubThankYouModal({ subId: mySub.id, subName: mySub.substitute_name }); setSubThankYouMessage(''); }}>
-                                          <i className="fas fa-heart"></i> Say Thank You to {mySub.substitute_name?.split(' ')[0]}
-                                        </button>
-                                      )}
-                                      {mySub && mySub.thank_you_sent && (
-                                        <span className="lu-sub-thankyou-sent"><i className="fas fa-check-circle"></i> Thank you sent!</span>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                                {/* Show sub dates where I'm the substitute */}
-                                {getAcceptedSubsAsSubstitute().map(sub => {
-                                  const dateStr = sub.schedule_date;
-                                  const isPast = new Date(dateStr + 'T00:00:00') < new Date(new Date().toDateString());
-                                  return (
-                                    <div key={`sub-${sub.id}`} className={`lu-info-date-item sub-date${isPast ? ' past' : ''}`} onClick={() => { if (!isPast) handleLineupDateSelect(dateStr); }}>
-                                      <div className="lu-info-date-left sub">
-                                        <span className="lu-info-date-day">{new Date(dateStr + 'T00:00:00').getDate()}</span>
-                                        <span className="lu-info-date-month">{new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { month: 'short' })}</span>
-                                      </div>
-                                      <div className="lu-info-date-right">
-                                        <span className="lu-info-date-full">{formatDate(dateStr)}</span>
-                                        <span className="lu-sub-status substituting"><i className="fas fa-hand-holding-heart"></i> Subbing for {sub.requester_name}</span>
-                                        {!isPast && <span className="lu-info-songs-missing"><i className="fas fa-music"></i> Tap to add songs</span>}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Card: Open Sub Requests (from other Song Leaders) */}
-                        {getOpenSubsForMe().length > 0 && (
-                          <div className="lu-info-card">
-                            <div className="lu-info-card-header purple">
-                              <i className="fas fa-people-arrows"></i>
-                              <span>Open Sub Requests</span>
-                              <span className="lu-sub-badge">{getOpenSubsForMe().length}</span>
-                            </div>
-                            <div className="lu-info-card-body">
-                              <p className="lu-info-hint">A fellow {(() => { const usr = userData?.sub_role || ''; return usr.includes('Song Leaders') ? 'Song Leader' : usr.includes('Backup Singer') ? 'Backup Singer' : usr.includes('Instrumentalist') ? 'Instrumentalist' : usr.includes('Dancer') ? 'Dancer' : 'member'; })()} needs a substitute. Can you help?</p>
-                              <div className="lu-sub-requests-list">
-                                {getOpenSubsForMe().map(sub => (
-                                  <div key={sub.id} className="lu-sub-request-card">
-                                    <div className="lu-sub-request-profile">
-                                      <div className="lu-sub-request-avatar">
-                                        {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(sub.requester_name)}</span>}
-                                      </div>
-                                      <div className="lu-sub-request-info">
-                                        <strong>{sub.requester_name}</strong>
-                                        <span className="lu-sub-request-date"><i className="fas fa-calendar-day"></i> {formatDate(sub.schedule_date)}</span>
-                                      </div>
-                                    </div>
-                                    <p className="lu-sub-request-reason"><i className="fas fa-quote-left"></i> {sub.reason}</p>
-                                    <div className="lu-sub-request-actions">
-                                      <button className="lu-sub-accept-btn" onClick={() => acceptSubRequest(sub.id)}>
-                                        <i className="fas fa-check"></i> I&apos;ll Sub!
-                                      </button>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Card 2: Pending Songs Alert */}
-                        {getAssignedDatesMissingSongs().length > 0 && (
-                          <div className="lu-info-card alert">
-                            <div className="lu-info-card-header red">
-                              <i className="fas fa-exclamation-circle"></i>
-                              <span>Songs Needed!</span>
-                            </div>
-                            <div className="lu-info-card-body">
-                              <p className="lu-info-alert-text">You have <strong>{getAssignedDatesMissingSongs().length}</strong> upcoming {getAssignedDatesMissingSongs().length === 1 ? 'date' : 'dates'} without songs. Please add your song lineup.</p>
-                              {getAssignedDatesMissingSongs().map(sch => (
-                                <div key={sch.scheduleDate} className="lu-info-alert-item" onClick={() => handleLineupDateSelect(sch.scheduleDate)}>
-                                  <i className="fas fa-arrow-right"></i> <strong>{formatDate(sch.scheduleDate)}</strong> — Tap to add songs
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Card 3: My Excuses */}
-                        <div className="lu-info-card">
-                          <div className="lu-info-card-header blue">
-                            <i className="fas fa-calendar-minus"></i>
-                            <span>My Excuse Dates</span>
-                          </div>
-                          <div className="lu-info-card-body">
-                            <p className="lu-info-hint">Click an available (non-assigned) future date on the calendar to file an excuse.</p>
-                            {getMyExcuses().length === 0 ? (
-                              <p className="lu-info-empty"><i className="fas fa-check-circle"></i> No excuses filed.</p>
-                            ) : (
-                              <div className="lu-excuse-list">
-                                {getMyExcuses().map(exc => {
-                                  const isPast = new Date(exc.excuse_date + 'T00:00:00') < new Date(new Date().toDateString());
-                                  return (
-                                    <div key={exc.id} className={`lu-excuse-item ${exc.status.toLowerCase()}${isPast ? ' past' : ''}`}>
-                                      <div className="lu-excuse-item-top">
-                                        <span className="lu-excuse-date">{formatDate(exc.excuse_date)}</span>
-                                        <span className={`lu-excuse-status ${exc.status.toLowerCase()}`}>{exc.status}</span>
-                                      </div>
-                                      <p className="lu-excuse-reason"><i className="fas fa-quote-left"></i> {exc.reason}</p>
-                                      {exc.admin_note && <p className="lu-excuse-admin-note"><i className="fas fa-comment-dots"></i> Admin: {exc.admin_note}</p>}
-                                      {exc.status === 'Pending' && !isPast && (
-                                        <button className="lu-excuse-cancel-btn" onClick={() => cancelExcuse(exc.id)}><i className="fas fa-times"></i> Cancel</button>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Detail Popup for viewing other leader's date */}
-                      {lineupDetailPopup && (
-                        <div className="lineup-detail-overlay" onClick={() => setLineupDetailPopup(null)}>
-                          <div className={`lineup-detail-modal${lineupDetailPopup.substitutedBy ? ' sub-detail' : ''}`} onClick={(e) => e.stopPropagation()}>
-                            <button className="lineup-detail-close" onClick={() => setLineupDetailPopup(null)}><i className="fas fa-times"></i></button>
-                            <div className="lineup-detail-modal-header">
-                              <i className="fas fa-calendar-day"></i>
-                              <h3>{formatDate(lineupDetailPopup.date)}</h3>
-                            </div>
-                            <div className="lineup-detail-modal-body">
-                              {lineupDetailPopup.substitutedBy && (
-                                <div className="lu-detail-sub-banner">
-                                  <i className="fas fa-people-arrows"></i>
-                                  <span>Substituted by <strong>{lineupDetailPopup.substitutedBy}</strong></span>
-                                </div>
-                              )}
-                              <div className="lineup-detail-row"><i className="fas fa-microphone" style={{ color: 'var(--primary)' }}></i><div><span className="lineup-detail-label">Song Leader</span><span className="lineup-detail-value">{lineupDetailPopup.songLeader} {lineupDetailPopup.substitutedBy ? '(Substitute)' : ''}</span></div></div>
-                              <div className="lineup-detail-row"><i className="fas fa-users" style={{ color: 'var(--secondary)' }}></i><div><span className="lineup-detail-label">Backup Singers</span><span className="lineup-detail-value">{lineupDetailPopup.backupSingers.length > 0 ? lineupDetailPopup.backupSingers.join(', ') : 'None assigned'}</span></div></div>
-                              {(lineupDetailPopup.slowSongs.length > 0 || lineupDetailPopup.fastSongs.length > 0) && (
-                                <div className="lineup-detail-songs">
-                                  <span className="lineup-detail-label" style={{ marginBottom: 8, display: 'block' }}>Songs</span>
-                                  {lineupDetailPopup.slowSongs.map((s, si) => <div key={`s-${si}`} className="lineup-detail-song-pill slow"><i className="fas fa-music"></i> {s.title}</div>)}
-                                  {lineupDetailPopup.fastSongs.map((s, si) => <div key={`f-${si}`} className="lineup-detail-song-pill fast"><i className="fas fa-bolt"></i> {s.title}</div>)}
-                                </div>
-                              )}
-                              {lineupDetailPopup.substitutedBy && (
-                                <div className="lu-detail-sub-note">
-                                  <i className="fas fa-lock"></i>
-                                  <span>You can no longer edit songs for this date. The substitute Song Leader is now in charge of the lineup.</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* SONG LEADER FORM VIEW (non-admin) */}
-                  {lineupView === 'form' && !isAdmin && (
-                    <div className="lineup-form-modern">
-                      {isSubstituteDateForMe(lineupForm.scheduleDate) && (() => {
-                        const sched = scheduleData.find(s => s.scheduleDate === lineupForm.scheduleDate);
-                        return sched?.hasSubstitute && sched?.originalSongLeader ? (
-                          <div className="lu-sub-banner">
-                            <i className="fas fa-hand-holding-heart"></i>
-                            <span>You&apos;re substituting for <strong>{sched.originalSongLeader}</strong> on this date</span>
-                          </div>
-                        ) : null;
-                      })()}
-                      <div className="lineup-date-banner">
-                        <div className="lineup-date-banner-left"><i className="fas fa-calendar-check"></i><div><span className="lineup-date-label">Schedule Date</span><span className="lineup-date-value">{formatDate(lineupForm.scheduleDate)}</span></div></div>
-                        <button className="btn-change-date" onClick={() => { resetLineupForm(); }}><i className="fas fa-arrow-left"></i> Back</button>
-                      </div>
-
-                      <div className="lineup-assignment-info">
-                        <div className="lineup-assignment-row">
-                          <div className="lineup-assignment-item"><i className="fas fa-microphone" style={{ color: 'var(--primary)' }}></i><div><span className="lineup-assignment-label">Song Leader</span><span className="lineup-assignment-value">{lineupForm.songLeader}</span></div></div>
-                          <div className="lineup-assignment-item"><i className="fas fa-users" style={{ color: 'var(--secondary)' }}></i><div><span className="lineup-assignment-label">Backup Singers</span><span className="lineup-assignment-value">{lineupForm.backupSingers.filter(s => s).length > 0 ? lineupForm.backupSingers.filter(s => s).join(', ') : 'None assigned'}</span></div></div>
-                        </div>
-                      </div>
-
-                      <div className="lineup-practice-section">
-                        <label className="lineup-practice-section-label"><i className="fas fa-guitar"></i> Practice Schedule</label>
-                        <div className="lineup-practice-grid">
-                          <div className="lineup-practice-field">
-                            <label>Date</label>
-                            <input type="date" className="form-control" value={lineupForm.practiceDate} onChange={(e) => handleLineupChange('practiceDate', e.target.value)} />
-                          </div>
-                          <div className="lineup-practice-field">
-                            <label>Time</label>
-                            <input type="time" className="form-control" value={lineupForm.practiceTime} onChange={(e) => handleLineupChange('practiceTime', e.target.value)} />
-                          </div>
-                          {/* When the serving team is expected on the Sunday. After it (plus a few
-                              minutes) a card or QR check-in marks them Late on the Attendance page. */}
-                          <div className="lineup-practice-field">
-                            <label>Sunday call time</label>
-                            <input type="time" className="form-control" value={lineupForm.callTime || ''} placeholder="07:30" onChange={(e) => handleLineupChange('callTime', e.target.value)} />
-                          </div>
-                        </div>
-                        {lineupForm.practiceDate && (
-                          <div className="lineup-practice-preview">
-                            <i className="fas fa-calendar-check"></i>
-                            {new Date(lineupForm.practiceDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-                            {lineupForm.practiceTime && ` • ${new Date('2000-01-01T' + lineupForm.practiceTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}`}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="lineup-songs-grid">
-                        {['slowSongs', 'fastSongs'].map((type) => (
-                          <div key={type} className="lineup-song-column">
-                            <div className={`lineup-song-column-header ${type}`}>
-                              <i className={`fas fa-${type === 'slowSongs' ? 'music' : 'bolt'}`}></i>
-                              <span>{type === 'slowSongs' ? 'Slow Songs' : 'Fast Songs'}</span>
-                              <span className="song-count-badge">{lineupForm[type].filter(s => s.title).length}</span>
-                            </div>
-                            <div className="lineup-song-list">
-                              {lineupForm[type].map((song, i) => {
-                                const scanKey = `${type}-${i}`;
-                                const scan = songScanResults[scanKey];
-                                const vidId = song.link ? extractYouTubeId(song.link) : null;
-                                return (
-                                <div key={i} className={`lineup-song-card${song.title ? ' has-title' : ''}${scan?.status === 'explicit' ? ' scan-explicit' : scan?.status === 'warning' ? ' scan-warning' : scan?.status === 'safe' ? ' scan-safe' : ''}`}>
-                                  <div className="lineup-song-card-header">
-                                    <span className="lineup-song-num">{type === 'slowSongs' ? '🎵' : '⚡'} Song {i + 1}</span>
-                                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                      {(song.title || song.link) && <button className="btn-scan-song" onClick={() => rescanSong(type, i)} title="Scan with AI"><i className="fas fa-shield-alt"></i></button>}
-                                      {lineupForm[type].length > 1 && <button className="btn-remove-sm" onClick={() => removeSong(type, i)}><i className="fas fa-trash-alt"></i></button>}
-                                    </div>
-                                  </div>
-                                  {scan && (
-                                    <div className={`song-scan-badge scan-${scan.status}`}>
-                                      <div className="song-scan-icon">{scan.status === 'scanning' && <div className="scan-spinner"></div>}{scan.status === 'safe' && <i className="fas fa-check-circle"></i>}{scan.status === 'explicit' && <i className="fas fa-exclamation-triangle"></i>}{scan.status === 'warning' && <i className="fas fa-exclamation-circle"></i>}{scan.status === 'error' && <i className="fas fa-question-circle"></i>}</div>
-                                      <div className="song-scan-text"><span className="song-scan-label">{scan.message}</span>{scan.details && <span className="song-scan-details">{scan.details}</span>}</div>
-                                    </div>
-                                  )}
-                                  <div className="song-title-input-wrap">
-                                    <input className="form-control" placeholder={songAutoFillLoading[`${type}-${i}`] ? 'Detecting song title...' : 'Song title *'} value={song.title} onChange={(e) => handleSongChange(type, i, 'title', e.target.value)} disabled={!!songAutoFillLoading[`${type}-${i}`]} />
-                                    {songAutoFillLoading[`${type}-${i}`] && <div className="song-title-autofill-spinner"><div className="scan-spinner"></div></div>}
-                                  </div>
-                                  {song.spotify?.id ? (
-                                    <div className="lineup-spotify-chip">
-                                      {song.spotify.image ? <img src={song.spotify.image} alt="" /> : <i className="fab fa-spotify"></i>}
-                                      <a href={song.spotify.url} target="_blank" rel="noreferrer" title="Open in Spotify"><i className="fab fa-spotify"></i> Listen on Spotify</a>
-                                      <button type="button" onClick={() => setLineupSpotifyPick({ type, i })} title="Change song"><i className="fas fa-rotate"></i></button>
-                                      <button type="button" onClick={() => clearSpotifySong(type, i)} title="Remove Spotify song"><i className="fas fa-times"></i></button>
-                                    </div>
-                                  ) : (
-                                    <button type="button" className="btn-spotify-find" onClick={() => setLineupSpotifyPick({ type, i })}>
-                                      <i className="fab fa-spotify"></i> Find on Spotify
-                                    </button>
-                                  )}
-                                  <input className="form-control" placeholder="YouTube link (optional)" value={song.link} onChange={(e) => handleSongChange(type, i, 'link', e.target.value)} />
-                                  {vidId && (
-                                    <div className="lineup-yt-thumb" onClick={() => window.open(song.link, '_blank')}>
-                                      <img src={`https://img.youtube.com/vi/${vidId}/mqdefault.jpg`} alt="thumbnail" />
-                                      <div className="lineup-yt-play"><i className="fab fa-youtube"></i></div>
-                                    </div>
-                                  )}
-                                  <input className="form-control" placeholder="Instructions (optional)" value={song.instructions} onChange={(e) => handleSongChange(type, i, 'instructions', e.target.value)} />
-                                </div>
-                                );
-                              })}
-                            </div>
-                            {lineupForm[type].length < 5 && <button className="btn-add-song" onClick={() => addSong(type)}><i className="fas fa-plus-circle"></i> Add {type === 'slowSongs' ? 'Slow' : 'Fast'} Song</button>}
-                          </div>
-                        ))}
-                      </div>
-
-                      {lineupSpotifyPick && (
-                        <SpotifyPickerModal
-                          actorId={userData?.id}
-                          title={`${lineupSpotifyPick.type === 'slowSongs' ? 'Slow' : 'Fast'} Song ${lineupSpotifyPick.i + 1} from Spotify`}
-                          onPick={(track) => applySpotifySong(lineupSpotifyPick.type, lineupSpotifyPick.i, track)}
-                          onClose={() => setLineupSpotifyPick(null)}
-                        />
-                      )}
-
-                      <div className="lineup-mm-note">
-                        <i className="fas fa-desktop"></i>
-                        <span>Lyrics will be prepared by the <strong>Multimedia Team</strong>. Just add the song title and YouTube link.</span>
-                      </div>
-
-                      <div className="lineup-submit-row">
-                        <button className="btn-secondary" onClick={resetLineupForm}><i className="fas fa-arrow-left"></i> Cancel</button>
-                        <button className="btn-primary btn-submit-lineup" onClick={submitLineup} disabled={lineupLoading}>
-                          {lineupLoading ? <><div className="spinner" style={{ display: 'inline-block', width: 18, height: 18, marginRight: 8 }}></div> Saving...</> : <><i className="fas fa-paper-plane"></i> {editingLineup ? 'Update Songs' : 'Submit Songs'}</>}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* ===== ALL ASSIGNMENTS TAB ===== */}
-              {canWriteSongs && lineupTab === 'all' && (
-                <div className="lu-all-container">
-                  {/* Attendance of the lineup's team (Song Leader of the lineup, or Admin) */}
-                  {lineupAttendanceFor && (
-                    <LineupAttendance
-                      lineup={lineupAttendanceFor}
-                      actorId={userData?.id}
-                      onClose={() => setLineupAttendanceFor(null)}
-                      onSaved={(message) => showToast(message, 'success')}
-                    />
-                  )}
-                  {/* View Detail Modal */}
-                  {lineupViewingAssignment && (
-                    <div className="um-modal-overlay" onClick={() => setLineupViewingAssignment(null)}>
-                      <div className="lu-view-modal" onClick={(e) => e.stopPropagation()}>
-                        <div className="lu-view-modal-header">
-                          <h3><i className="fas fa-calendar-day"></i> {formatDate(lineupViewingAssignment.scheduleDate)}</h3>
-                          <button className="btn-close-modal" onClick={() => setLineupViewingAssignment(null)}><i className="fas fa-times"></i></button>
-                        </div>
-                        <div className="lu-view-modal-body">
-                          <div className="lu-view-row"><span className="lu-view-label"><i className="fas fa-microphone"></i> {lineupViewingAssignment.hasSubstitute ? 'Song Leader (Substitute)' : 'Song Leader'}</span><span className="lu-view-value">{lineupViewingAssignment.songLeader}</span></div>
-                          {lineupViewingAssignment.hasSubstitute && lineupViewingAssignment.originalSongLeader && <div className="lu-view-row"><span className="lu-view-label"><i className="fas fa-user-tag"></i> Song Leader</span><span className="lu-view-value paw-grayed-out">{lineupViewingAssignment.originalSongLeader}</span></div>}
-                          <div className="lu-view-row"><span className="lu-view-label"><i className="fas fa-users"></i> Backup Singers</span><span className="lu-view-value">{lineupViewingAssignment.backupSingers?.length > 0 ? lineupViewingAssignment.backupSingers.join(', ') : 'None'}</span></div>
-                          {lineupViewingAssignment.practiceDate && <div className="lu-view-row"><span className="lu-view-label"><i className="fas fa-calendar-alt"></i> Practice Date</span><span className="lu-view-value">{formatDate(lineupViewingAssignment.practiceDate)}</span></div>}
-                          {((lineupViewingAssignment.slowSongs?.length > 0 && lineupViewingAssignment.slowSongs.some(s => s.title)) || (lineupViewingAssignment.fastSongs?.length > 0 && lineupViewingAssignment.fastSongs.some(s => s.title))) && (
-                            <div className="lu-view-songs">
-                              <span className="lu-view-label" style={{ marginBottom: 8, display: 'block' }}><i className="fas fa-music"></i> Songs</span>
-                              <div className="lu-view-songs-grid">
-                                {lineupViewingAssignment.slowSongs?.filter(s => s.title).map((s, i) => (
-                                  <div key={`s-${i}`} className="lu-view-song-pill slow">
-                                    <i className="fas fa-music"></i> {s.title}
-                                    {s.link && extractYouTubeId(s.link) && <a href={s.link} target="_blank" rel="noopener noreferrer" className="lu-yt-link"><i className="fab fa-youtube"></i></a>}
-                                  </div>
-                                ))}
-                                {lineupViewingAssignment.fastSongs?.filter(s => s.title).map((s, i) => (
-                                  <div key={`f-${i}`} className="lu-view-song-pill fast">
-                                    <i className="fas fa-bolt"></i> {s.title}
-                                    {s.link && extractYouTubeId(s.link) && <a href={s.link} target="_blank" rel="noopener noreferrer" className="lu-yt-link"><i className="fab fa-youtube"></i></a>}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                          {isAdmin && lineupViewingAssignment.submittedBy && (
-                            <div className="lu-view-row"><span className="lu-view-label"><i className="fas fa-user-edit"></i> Created by</span><span className="lu-view-value">{lineupViewingAssignment.submittedBy}</span></div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {getMyLineups().length === 0 ? (
-                    <div className="lineup-empty-state">
-                      <i className="fas fa-music"></i>
-                      <h3>{isAdmin ? 'No Assignments Yet' : 'No Lineups Yet'}</h3>
-                      <p>{isAdmin ? 'No Song Leaders have been assigned yet.' : 'You have no assigned dates yet.'}</p>
-                      <button className="btn-primary" onClick={() => { resetLineupForm(); setLineupTab('assign'); }} style={{ marginTop: 15, padding: '12px 25px' }}><i className="fas fa-plus"></i> {isAdmin ? 'Assign Lineup' : 'Back to Calendar'}</button>
-                    </div>
-                  ) : (
-                    <div className="lu-assignments-list">
-                      {getMyLineups().map((lineup) => {
-                        const hasSongs = (lineup.slowSongs?.length > 0 && lineup.slowSongs.some(s => s.title)) || (lineup.fastSongs?.length > 0 && lineup.fastSongs.some(s => s.title));
-                        const isPast = new Date(lineup.scheduleDate + 'T00:00:00') < new Date(new Date().toDateString());
-                        return (
-                          <div key={lineup.scheduleId} className={`lu-assignment-card${isPast ? ' past' : ''}${lineup.hasSubstitute ? ' has-sub' : ''}`}>
-                            <div className="lu-assignment-date-col">
-                              <span className="lu-assignment-month">{new Date(lineup.scheduleDate).toLocaleDateString('en-US', { month: 'short' })}</span>
-                              <span className="lu-assignment-day">{new Date(lineup.scheduleDate).getDate()}</span>
-                              <span className="lu-assignment-year">{new Date(lineup.scheduleDate).getFullYear()}</span>
-                            </div>
-                            <div className="lu-assignment-info">
-                              <div className="lu-assignment-leader"><i className="fas fa-microphone"></i> {lineup.hasSubstitute ? 'Song Leader (Substitute): ' : ''}{lineup.songLeader}</div>
-                              {lineup.hasSubstitute && lineup.originalSongLeader && <div className="lu-assignment-sub-info"><i className="fas fa-user"></i> Song Leader: <strong className="paw-grayed-out">{lineup.originalSongLeader}</strong></div>}
-                              {lineup.backupSingers?.length > 0 && <div className="lu-assignment-backups"><i className="fas fa-users"></i> {lineup.backupSingers.join(', ')}</div>}
-                              {hasSongs && <div className="lu-assignment-songs-count"><i className="fas fa-music"></i> {(lineup.slowSongs?.filter(s => s.title).length || 0) + (lineup.fastSongs?.filter(s => s.title).length || 0)} songs</div>}
-                              {!isAdmin && !hasSongs && !isPast && <div className="lu-assignment-no-songs"><i className="fas fa-exclamation-circle"></i> Songs not yet added</div>}
-                            </div>
-                            <div className="lu-assignment-actions">
-                              <button className="lu-action-btn lu-action-view" onClick={() => setLineupViewingAssignment(lineup)} title="View"><i className="fas fa-eye"></i></button>
-                              <button className="lu-action-btn lu-action-attendance" onClick={() => setLineupAttendanceFor(lineup)} title="Attendance" aria-label="Attendance"><i className="fas fa-clipboard-check"></i></button>
-                              {!isPast && (
-                                <button className="lu-action-btn lu-action-edit" onClick={() => startEditLineup(lineup)} title="Edit"><i className="fas fa-edit"></i></button>
-                              )}
-                              {isAdmin && (
-                                deleteConfirmId === lineup.scheduleId ? (
-                                  <div className="lu-delete-confirm">
-                                    <button className="lu-action-btn lu-action-confirm-yes" onClick={() => deleteLineup(lineup.scheduleId)}><i className="fas fa-check"></i></button>
-                                    <button className="lu-action-btn lu-action-confirm-no" onClick={() => setDeleteConfirmId(null)}><i className="fas fa-times"></i></button>
-                                  </div>
-                                ) : (
-                                  <button className="lu-action-btn lu-action-delete" onClick={() => setDeleteConfirmId(lineup.scheduleId)} title="Delete"><i className="fas fa-trash-alt"></i></button>
-                                )
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ===== PAW LOGS TAB (Admin) / EXCUSE HISTORY (Song Leader) ===== */}
-              {canWriteSongs && lineupTab === 'paw-logs' && (
-                <div className="paw-logs-container">
-
-                  {/* ---- ADMIN: Full PAW Logs ---- */}
-                  {isAdmin && (
-                    <>
-                      {/* Stats Row */}
-                      <div className="paw-stats-row">
-                        <div className="paw-stat-card pending">
-                          <div className="paw-stat-icon"><i className="fas fa-clock"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getPawExcuseStats().pending}</span>
-                            <span className="paw-stat-label">Pending</span>
-                          </div>
-                        </div>
-                        <div className="paw-stat-card approved">
-                          <div className="paw-stat-icon"><i className="fas fa-check-circle"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getPawExcuseStats().approved}</span>
-                            <span className="paw-stat-label">Approved</span>
-                          </div>
-                        </div>
-                        <div className="paw-stat-card rejected">
-                          <div className="paw-stat-icon"><i className="fas fa-times-circle"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getPawExcuseStats().rejected}</span>
-                            <span className="paw-stat-label">Rejected</span>
-                          </div>
-                        </div>
-                        <div className="paw-stat-card total">
-                          <div className="paw-stat-icon"><i className="fas fa-clipboard-list"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getPawExcuseStats().total}</span>
-                            <span className="paw-stat-label">Total</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Admin Pending Notifications */}
-                      {getPendingExcuses().length > 0 && (
-                        <div className="paw-notif-section">
-                          <div className="paw-notif-header">
-                            <i className="fas fa-bell"></i>
-                            <span>Pending Excuse Requests</span>
-                            <span className="paw-notif-badge">{getPendingExcuses().length}</span>
-                          </div>
-                          <div className="paw-notif-list">
-                            {getPendingExcuses().map(exc => {
-                              const pic = getExcuseProfilePic(exc);
-                              const roleColor = PAW_ROLE_COLORS[exc.role_type || 'Song Leader'] || '#926c15';
-                              return (
-                                <div key={exc.id} className="paw-notif-card">
-                                  <div className="paw-notif-avatar" style={{ borderColor: roleColor }}>
-                                    {pic ? <img src={pic} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(exc.user_name)}</span>}
-                                  </div>
-                                  <div className="paw-notif-body">
-                                    <div className="paw-notif-top">
-                                      <strong>{exc.user_name}</strong>
-                                      <span className="paw-notif-role" style={{ background: `${roleColor}18`, color: roleColor }}><i className={`fas ${PAW_ROLE_ICONS[exc.role_type || 'Song Leader']}`}></i> {exc.role_type || 'Song Leader'}</span>
-                                    </div>
-                                    <div className="paw-notif-date"><i className="fas fa-calendar-day"></i> {formatDate(exc.excuse_date)}</div>
-                                    <p className="paw-notif-reason"><i className="fas fa-quote-left"></i> {exc.reason}</p>
-                                    <div className="paw-notif-time"><i className="fas fa-clock"></i> Filed {new Date(exc.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
-                                  </div>
-                                  <div className="paw-notif-actions">
-                                    <button className="paw-action-approve" onClick={() => reviewExcuse(exc.id, 'Approved')} title="Approve"><i className="fas fa-check"></i></button>
-                                    <button className="paw-action-reject" onClick={() => reviewExcuse(exc.id, 'Rejected')} title="Reject"><i className="fas fa-times"></i></button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Admin Pending Sub Requests in PAW Logs */}
-                      {getPendingAdminSubs().length > 0 && (
-                        <div className="paw-notif-section paw-sub-notif-section">
-                          <div className="paw-notif-header" style={{ borderLeftColor: '#9c27b0' }}>
-                            <i className="fas fa-people-arrows" style={{ color: '#9c27b0' }}></i>
-                            <span>Pending Substitute Requests</span>
-                            <span className="paw-notif-badge" style={{ background: '#9c27b0' }}>{getPendingAdminSubs().length}</span>
-                          </div>
-                          <div className="paw-notif-list">
-                            {getPendingAdminSubs().map(sub => (
-                              <div key={sub.id} className="paw-notif-card">
-                                <div className="paw-notif-avatar" style={{ borderColor: '#9c27b0' }}>
-                                  {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(sub.requester_name)}</span>}
-                                </div>
-                                <div className="paw-notif-body">
-                                  <div className="paw-notif-top">
-                                    <strong>{sub.requester_name}</strong>
-                                    <span className="paw-notif-role" style={{ background: (sub.role_type || 'Song Leader') === 'Song Leader' ? 'rgba(146,108,21,0.12)' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? 'rgba(23,162,184,0.12)' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? 'rgba(111,66,193,0.12)' : 'rgba(232,62,140,0.12)', color: (sub.role_type || 'Song Leader') === 'Song Leader' ? '#926c15' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? '#17a2b8' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? '#6f42c1' : '#e83e8c' }}>
-                                      <i className={`fas ${(sub.role_type || 'Song Leader') === 'Song Leader' ? 'fa-microphone' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? 'fa-users' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? 'fa-guitar' : 'fa-shoe-prints'}`}></i> {sub.role_type || 'Song Leader'}
-                                    </span>
-                                  </div>
-                                  <div className="paw-notif-date"><i className="fas fa-calendar-day"></i> {formatDate(sub.schedule_date)}</div>
-                                  <p className="paw-notif-reason"><i className="fas fa-quote-left"></i> {sub.reason}</p>
-                                  <div className="paw-notif-time"><i className="fas fa-clock"></i> Filed {new Date(sub.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
-                                </div>
-                                <div className="paw-notif-actions">
-                                  <button className="paw-action-approve" onClick={() => adminReviewSub(sub.id, 'approve')} title={`Approve & Notify All ${(sub.role_type || 'Song Leader') === 'Song Leader' ? 'Song Leaders' : (sub.role_type || 'Song Leader') + 's'}`}><i className="fas fa-check"></i></button>
-                                  <button className="paw-action-reject" onClick={() => adminReviewSub(sub.id, 'reject')} title="Reject"><i className="fas fa-times"></i></button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Sub-Tab Toggle: Excuses vs Substitutes */}
-                      <div className="paw-sub-tab-bar">
-                        <button className={`paw-sub-tab ${pawLogsSubTab === 'excuses' ? 'active' : ''}`} onClick={() => { setPawLogsSubTab('excuses'); setPawLogsFilter('All'); setPawLogsSearch(''); }}>
-                          <i className="fas fa-calendar-minus"></i> Excuses
-                          <span className="paw-sub-tab-count">{lineupExcuses.length}</span>
-                        </button>
-                        <button className={`paw-sub-tab ${pawLogsSubTab === 'substitutes' ? 'active' : ''}`} onClick={() => { setPawLogsSubTab('substitutes'); setPawLogsFilter('All'); setPawLogsSearch(''); }}>
-                          <i className="fas fa-people-arrows"></i> Substitutes
-                          <span className="paw-sub-tab-count">{subRequests.length}</span>
-                        </button>
-                      </div>
-
-                      {/* ==== EXCUSES SUB-TAB ==== */}
-                      {pawLogsSubTab === 'excuses' && (
-                        <>
-                      {/* Search & Filters */}
-                      <div className="paw-filters-bar">
-                        <div className="paw-search-box">
-                          <i className="fas fa-search"></i>
-                          <input type="text" placeholder="Search by name, reason, date, or role..." value={pawLogsSearch} onChange={(e) => setPawLogsSearch(e.target.value)} />
-                          {pawLogsSearch && <button className="paw-search-clear" onClick={() => setPawLogsSearch('')}><i className="fas fa-times"></i></button>}
-                        </div>
-                        <div className="paw-filter-group">
-                          <div className="paw-filter-pills">
-                            {['All', 'Pending', 'Approved', 'Rejected'].map(s => (
-                              <button key={s} className={`paw-filter-pill ${pawLogsFilter === s ? 'active' : ''} ${s.toLowerCase()}`} onClick={() => setPawLogsFilter(s)}>{s}</button>
-                            ))}
-                          </div>
-                          <select className="paw-role-select" value={pawLogsRoleFilter} onChange={(e) => setPawLogsRoleFilter(e.target.value)}>
-                            <option value="All">All Roles</option>
-                            {PAW_ROLE_TYPES.map(r => <option key={r} value={r}>{r}</option>)}
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* Results Count */}
-                      <div className="paw-results-info">
-                        <span>{getFilteredPawExcuses().length} excuse{getFilteredPawExcuses().length !== 1 ? 's' : ''} found</span>
-                        {(pawLogsFilter !== 'All' || pawLogsRoleFilter !== 'All' || pawLogsSearch) && (
-                          <button className="paw-clear-filters" onClick={() => { setPawLogsFilter('All'); setPawLogsRoleFilter('All'); setPawLogsSearch(''); }}><i className="fas fa-times"></i> Clear filters</button>
-                        )}
-                      </div>
-
-                      {/* Excuse List */}
-                      {getFilteredPawExcuses().length === 0 ? (
-                        <div className="paw-empty-state">
-                          <i className="fas fa-clipboard-check"></i>
-                          <h3>No Excuses Found</h3>
-                          <p>{pawLogsSearch || pawLogsFilter !== 'All' || pawLogsRoleFilter !== 'All' ? 'Try adjusting your search or filters.' : 'No PAW excuse records yet.'}</p>
-                        </div>
-                      ) : (
-                        <div className="paw-excuse-grid">
-                          {getFilteredPawExcuses().map(exc => {
-                            const pic = getExcuseProfilePic(exc);
-                            const roleColor = PAW_ROLE_COLORS[exc.role_type || 'Song Leader'] || '#926c15';
-                            const isPast = new Date(exc.excuse_date + 'T00:00:00') < new Date(new Date().toDateString());
-                            return (
-                              <div key={exc.id} className={`paw-excuse-card ${exc.status.toLowerCase()}${isPast ? ' past' : ''}`}>
-                                <div className="paw-excuse-card-top">
-                                  <div className="paw-excuse-profile">
-                                    <div className="paw-excuse-avatar" style={{ borderColor: roleColor }}>
-                                      {pic ? <img src={pic} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(exc.user_name)}</span>}
-                                    </div>
-                                    <div className="paw-excuse-user-info">
-                                      <strong>{exc.user_name}</strong>
-                                      <span className="paw-excuse-role-tag" style={{ background: `${roleColor}15`, color: roleColor }}>
-                                        <i className={`fas ${PAW_ROLE_ICONS[exc.role_type || 'Song Leader']}`}></i> {exc.role_type || 'Song Leader'}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <span className={`paw-excuse-status ${exc.status.toLowerCase()}`}>{exc.status}</span>
-                                </div>
-                                <div className="paw-excuse-card-body">
-                                  <div className="paw-excuse-date-row">
-                                    <i className="fas fa-calendar-day"></i>
-                                    <span>{formatDate(exc.excuse_date)}</span>
-                                    {isPast && <span className="paw-past-tag">Past</span>}
-                                  </div>
-                                  <p className="paw-excuse-reason-text"><i className="fas fa-quote-left"></i> {exc.reason}</p>
-                                  {exc.admin_note && (
-                                    <div className="paw-excuse-admin-note"><i className="fas fa-comment-dots"></i> <strong>Admin:</strong> {exc.admin_note}</div>
-                                  )}
-                                  {exc.reviewed_by && (
-                                    <div className="paw-excuse-reviewer"><i className="fas fa-user-check"></i> Reviewed by {exc.reviewed_by}</div>
-                                  )}
-                                </div>
-                                <div className="paw-excuse-card-footer">
-                                  <span className="paw-excuse-filed-time"><i className="fas fa-clock"></i> {new Date(exc.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                  {exc.status === 'Pending' && (
-                                    <div className="paw-excuse-card-actions">
-                                      <button className="paw-action-sm approve" onClick={() => reviewExcuse(exc.id, 'Approved')}><i className="fas fa-check"></i> Approve</button>
-                                      <button className="paw-action-sm reject" onClick={() => reviewExcuse(exc.id, 'Rejected')}><i className="fas fa-times"></i> Reject</button>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                        </>
-                      )}
-
-                      {/* ==== SUBSTITUTES SUB-TAB ==== */}
-                      {pawLogsSubTab === 'substitutes' && (
-                        <>
-                          {/* Sub Stats Row */}
-                          <div className="paw-stats-row">
-                            <div className="paw-stat-card pending">
-                              <div className="paw-stat-icon"><i className="fas fa-clock"></i></div>
-                              <div className="paw-stat-info">
-                                <span className="paw-stat-num">{getPawSubStats().pending}</span>
-                                <span className="paw-stat-label">Pending</span>
-                              </div>
-                            </div>
-                            <div className="paw-stat-card open-sub">
-                              <div className="paw-stat-icon"><i className="fas fa-broadcast-tower"></i></div>
-                              <div className="paw-stat-info">
-                                <span className="paw-stat-num">{getPawSubStats().open}</span>
-                                <span className="paw-stat-label">Open</span>
-                              </div>
-                            </div>
-                            <div className="paw-stat-card approved">
-                              <div className="paw-stat-icon"><i className="fas fa-check-circle"></i></div>
-                              <div className="paw-stat-info">
-                                <span className="paw-stat-num">{getPawSubStats().accepted}</span>
-                                <span className="paw-stat-label">Accepted</span>
-                              </div>
-                            </div>
-                            <div className="paw-stat-card total">
-                              <div className="paw-stat-icon"><i className="fas fa-clipboard-list"></i></div>
-                              <div className="paw-stat-info">
-                                <span className="paw-stat-num">{getPawSubStats().total}</span>
-                                <span className="paw-stat-label">Total</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Search & Filters */}
-                          <div className="paw-filters-bar">
-                            <div className="paw-search-box">
-                              <i className="fas fa-search"></i>
-                              <input type="text" placeholder="Search by name, reason, or date..." value={pawLogsSearch} onChange={(e) => setPawLogsSearch(e.target.value)} />
-                              {pawLogsSearch && <button className="paw-search-clear" onClick={() => setPawLogsSearch('')}><i className="fas fa-times"></i></button>}
-                            </div>
-                            <div className="paw-filter-pills">
-                              {['All', 'Pending', 'Open', 'Approved', 'Rejected'].map(s => (
-                                <button key={s} className={`paw-filter-pill ${pawLogsFilter === s ? 'active' : ''} ${s.toLowerCase()}`} onClick={() => setPawLogsFilter(s)}>{s}</button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {/* Results Count */}
-                          <div className="paw-results-info">
-                            <span>{getFilteredPawSubs().length} substitute request{getFilteredPawSubs().length !== 1 ? 's' : ''} found</span>
-                            {(pawLogsFilter !== 'All' || pawLogsSearch) && (
-                              <button className="paw-clear-filters" onClick={() => { setPawLogsFilter('All'); setPawLogsSearch(''); }}><i className="fas fa-times"></i> Clear filters</button>
-                            )}
-                          </div>
-
-                          {/* Substitute Request Cards */}
-                          {getFilteredPawSubs().length === 0 ? (
-                            <div className="paw-empty-state">
-                              <i className="fas fa-people-arrows"></i>
-                              <h3>No Substitute Requests Found</h3>
-                              <p>{pawLogsSearch || pawLogsFilter !== 'All' ? 'Try adjusting your search or filters.' : 'No substitute requests have been made yet.'}</p>
-                            </div>
-                          ) : (
-                            <div className="paw-excuse-grid">
-                              {getFilteredPawSubs().map(sub => {
-                                const isPast = new Date(sub.schedule_date + 'T00:00:00') < new Date(new Date().toDateString());
-                                const statusClass = sub.status === 'Pending Admin' ? 'pending' : sub.status === 'Open for Sub' ? 'open' : sub.status === 'Accepted' ? 'accepted' : sub.status.toLowerCase();
-                                const statusLabel = sub.status === 'Pending Admin' ? 'Pending' : sub.status === 'Open for Sub' ? 'Open' : sub.status;
-                                return (
-                                  <div key={sub.id} className={`paw-excuse-card sub-card ${statusClass}${isPast ? ' past' : ''}`}>
-                                    <div className="paw-excuse-card-top">
-                                      <div className="paw-excuse-profile">
-                                        <div className="paw-excuse-avatar" style={{ borderColor: '#9c27b0' }}>
-                                          {sub.requester_profile_picture ? <img src={sub.requester_profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(sub.requester_name)}</span>}
-                                        </div>
-                                        <div className="paw-excuse-user-info">
-                                          <strong>{sub.requester_name}</strong>
-                                          <span className="paw-excuse-role-tag" style={{ background: (sub.role_type || 'Song Leader') === 'Song Leader' ? 'rgba(146,108,21,0.1)' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? 'rgba(23,162,184,0.1)' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? 'rgba(111,66,193,0.1)' : 'rgba(232,62,140,0.1)', color: (sub.role_type || 'Song Leader') === 'Song Leader' ? '#926c15' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? '#17a2b8' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? '#6f42c1' : '#e83e8c' }}>
-                                            <i className={`fas ${(sub.role_type || 'Song Leader') === 'Song Leader' ? 'fa-microphone' : (sub.role_type || 'Song Leader') === 'Backup Singer' ? 'fa-users' : (sub.role_type || 'Song Leader') === 'Instrumentalist' ? 'fa-guitar' : 'fa-shoe-prints'}`}></i> {sub.role_type || 'Song Leader'}
-                                          </span>
-                                        </div>
-                                      </div>
-                                      <span className={`paw-excuse-status ${statusClass}`}>{statusLabel}</span>
-                                    </div>
-                                    <div className="paw-excuse-card-body">
-                                      <div className="paw-excuse-date-row">
-                                        <i className="fas fa-calendar-day"></i>
-                                        <span>{formatDate(sub.schedule_date)}</span>
-                                        {isPast && <span className="paw-past-tag">Past</span>}
-                                      </div>
-                                      <p className="paw-excuse-reason-text"><i className="fas fa-quote-left"></i> {sub.reason}</p>
-                                      {sub.substitute_name && (
-                                        <div className="paw-sub-accepted-info">
-                                          <i className="fas fa-user-check"></i> <strong>{sub.substitute_name}</strong> accepted this substitute request
-                                        </div>
-                                      )}
-                                      {sub.reviewed_by && (
-                                        <div className="paw-excuse-reviewer"><i className="fas fa-user-shield"></i> Reviewed by {sub.reviewed_by}</div>
-                                      )}
-                                      {sub.thank_you_sent && sub.thank_you_message && (
-                                        <div className="paw-sub-thankyou-info"><i className="fas fa-heart"></i> Thank you: &ldquo;{sub.thank_you_message}&rdquo;</div>
-                                      )}
-                                    </div>
-                                    <div className="paw-excuse-card-footer">
-                                      <span className="paw-excuse-filed-time"><i className="fas fa-clock"></i> {new Date(sub.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                      {sub.status === 'Pending Admin' && (
-                                        <div className="paw-excuse-card-actions">
-                                          <button className="paw-action-sm approve" onClick={() => adminReviewSub(sub.id, 'approve')}><i className="fas fa-check"></i> Approve</button>
-                                          <button className="paw-action-sm reject" onClick={() => adminReviewSub(sub.id, 'reject')}><i className="fas fa-times"></i> Reject</button>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </>
-                  )}
-
-                  {/* ---- SONG LEADER: Excuse History (own excuses only) ---- */}
-                  {!isAdmin && (
-                    <>
-                      <div className="paw-history-header">
-                        <div className="paw-history-title">
-                          <i className="fas fa-history"></i>
-                          <h3>My Excuse &amp; Substitution History</h3>
-                        </div>
-                        <p className="paw-history-desc">Track all your filed excuses, substitute requests, and their status.</p>
-                      </div>
-
-                      {/* Mini Stats */}
-                      <div className="paw-stats-row mini">
-                        <div className="paw-stat-card pending">
-                          <div className="paw-stat-icon"><i className="fas fa-clock"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getMyExcuses().filter(e => e.status === 'Pending').length}</span>
-                            <span className="paw-stat-label">Pending</span>
-                          </div>
-                        </div>
-                        <div className="paw-stat-card approved">
-                          <div className="paw-stat-icon"><i className="fas fa-check-circle"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getMyExcuses().filter(e => e.status === 'Approved').length}</span>
-                            <span className="paw-stat-label">Approved</span>
-                          </div>
-                        </div>
-                        <div className="paw-stat-card sub-stat">
-                          <div className="paw-stat-icon"><i className="fas fa-people-arrows"></i></div>
-                          <div className="paw-stat-info">
-                            <span className="paw-stat-num">{getMySubRequests().length}</span>
-                            <span className="paw-stat-label">Sub Requests</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* My Sub Requests Section */}
-                      {getMySubRequests().length > 0 && (
-                        <div className="paw-sub-history-section">
-                          <h4 className="paw-sub-history-title"><i className="fas fa-people-arrows"></i> My Substitute Requests</h4>
-                          <div className="paw-excuse-grid">
-                            {getMySubRequests().map(sub => {
-                              const isPast = new Date(sub.schedule_date + 'T00:00:00') < new Date(new Date().toDateString());
-                              return (
-                                <div key={sub.id} className={`paw-excuse-card sub-card ${sub.status === 'Accepted' ? 'accepted' : sub.status === 'Open for Sub' ? 'open' : sub.status === 'Pending Admin' ? 'pending' : sub.status.toLowerCase()}${isPast ? ' past' : ''}`}>
-                                  <div className="paw-excuse-card-top">
-                                    <div className="paw-excuse-profile">
-                                      <div className="paw-excuse-avatar" style={{ borderColor: '#9c27b0' }}>
-                                        {userData?.profile_picture ? <img src={userData.profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(`${userData?.firstname} ${userData?.lastname}`)}</span>}
-                                      </div>
-                                      <div className="paw-excuse-user-info">
-                                        <strong>{userData?.firstname} {userData?.lastname}</strong>
-                                        <span className="paw-excuse-role-tag" style={{ background: 'rgba(156,39,176,0.1)', color: '#9c27b0' }}>
-                                          <i className="fas fa-people-arrows"></i> Sub Request
-                                        </span>
-                                      </div>
-                                    </div>
-                                    <span className={`paw-excuse-status ${sub.status === 'Pending Admin' ? 'pending' : sub.status === 'Open for Sub' ? 'open' : sub.status.toLowerCase()}`}>
-                                      {sub.status === 'Pending Admin' ? 'Pending' : sub.status}
-                                    </span>
-                                  </div>
-                                  <div className="paw-excuse-card-body">
-                                    <div className="paw-excuse-date-row">
-                                      <i className="fas fa-calendar-day"></i>
-                                      <span>{formatDate(sub.schedule_date)}</span>
-                                      {isPast && <span className="paw-past-tag">Past</span>}
-                                    </div>
-                                    <p className="paw-excuse-reason-text"><i className="fas fa-quote-left"></i> {sub.reason}</p>
-                                    {sub.substitute_name && (
-                                      <div className="paw-sub-accepted-info">
-                                        <i className="fas fa-user-check"></i> Substituted by <strong>{sub.substitute_name}</strong>
-                                      </div>
-                                    )}
-                                    {sub.admin_note && (
-                                      <div className="paw-excuse-admin-note"><i className="fas fa-comment-dots"></i> <strong>Admin:</strong> {sub.admin_note}</div>
-                                    )}
-                                  </div>
-                                  <div className="paw-excuse-card-footer">
-                                    <span className="paw-excuse-filed-time"><i className="fas fa-clock"></i> {new Date(sub.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                    {sub.status === 'Pending Admin' && !isPast && (
-                                      <button className="paw-action-sm cancel" onClick={() => cancelSubRequest(sub.id)}><i className="fas fa-times"></i> Cancel</button>
-                                    )}
-                                    {sub.status === 'Accepted' && !sub.thank_you_sent && !isPast && (
-                                      <button className="paw-action-sm thankyou" onClick={() => { setSubThankYouModal({ subId: sub.id, subName: sub.substitute_name }); setSubThankYouMessage(''); }}>
-                                        <i className="fas fa-heart"></i> Thank You
-                                      </button>
-                                    )}
-                                    {sub.thank_you_sent && (
-                                      <span className="lu-sub-thankyou-sent"><i className="fas fa-check-circle"></i> Thanked</span>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Search + filter */}
-                      <div className="paw-filters-bar">
-                        <div className="paw-search-box">
-                          <i className="fas fa-search"></i>
-                          <input type="text" placeholder="Search by date or reason..." value={pawLogsSearch} onChange={(e) => setPawLogsSearch(e.target.value)} />
-                          {pawLogsSearch && <button className="paw-search-clear" onClick={() => setPawLogsSearch('')}><i className="fas fa-times"></i></button>}
-                        </div>
-                        <div className="paw-filter-pills">
-                          {['All', 'Pending', 'Approved', 'Rejected'].map(s => (
-                            <button key={s} className={`paw-filter-pill ${pawLogsFilter === s ? 'active' : ''} ${s.toLowerCase()}`} onClick={() => setPawLogsFilter(s)}>{s}</button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* My Excuse List */}
-                      {(() => {
-                        const myFiltered = getMyExcuses().filter(e => {
-                          if (pawLogsFilter !== 'All' && e.status !== pawLogsFilter) return false;
-                          if (pawLogsSearch.trim()) {
-                            const q = pawLogsSearch.toLowerCase();
-                            return e.reason?.toLowerCase().includes(q) || e.excuse_date?.includes(q) || (e.role_type || '').toLowerCase().includes(q);
-                          }
-                          return true;
-                        });
-                        return myFiltered.length === 0 ? (
-                          <div className="paw-empty-state">
-                            <i className="fas fa-clipboard-check"></i>
-                            <h3>No Excuses Found</h3>
-                            <p>{pawLogsSearch || pawLogsFilter !== 'All' ? 'Try adjusting your search or filter.' : 'You haven\'t filed any excuses yet. Go to the calendar and tap a free date to file one.'}</p>
-                          </div>
-                        ) : (
-                          <div className="paw-excuse-grid">
-                            {myFiltered.map(exc => {
-                              const isPast = new Date(exc.excuse_date + 'T00:00:00') < new Date(new Date().toDateString());
-                              const roleColor = PAW_ROLE_COLORS[exc.role_type || 'Song Leader'] || '#926c15';
-                              return (
-                                <div key={exc.id} className={`paw-excuse-card ${exc.status.toLowerCase()}${isPast ? ' past' : ''}`}>
-                                  <div className="paw-excuse-card-top">
-                                    <div className="paw-excuse-profile">
-                                      <div className="paw-excuse-avatar" style={{ borderColor: roleColor }}>
-                                        {userData?.profile_picture ? <img src={userData.profile_picture} alt="" referrerPolicy="no-referrer" /> : <span>{getInitials(`${userData?.firstname} ${userData?.lastname}`)}</span>}
-                                      </div>
-                                      <div className="paw-excuse-user-info">
-                                        <strong>{userData?.firstname} {userData?.lastname}</strong>
-                                        <span className="paw-excuse-role-tag" style={{ background: `${roleColor}15`, color: roleColor }}>
-                                          <i className={`fas ${PAW_ROLE_ICONS[exc.role_type || 'Song Leader']}`}></i> {exc.role_type || 'Song Leader'}
-                                        </span>
-                                      </div>
-                                    </div>
-                                    <span className={`paw-excuse-status ${exc.status.toLowerCase()}`}>{exc.status}</span>
-                                  </div>
-                                  <div className="paw-excuse-card-body">
-                                    <div className="paw-excuse-date-row">
-                                      <i className="fas fa-calendar-day"></i>
-                                      <span>{formatDate(exc.excuse_date)}</span>
-                                      {isPast && <span className="paw-past-tag">Past</span>}
-                                    </div>
-                                    <p className="paw-excuse-reason-text"><i className="fas fa-quote-left"></i> {exc.reason}</p>
-                                    {exc.admin_note && (
-                                      <div className="paw-excuse-admin-note"><i className="fas fa-comment-dots"></i> <strong>Admin:</strong> {exc.admin_note}</div>
-                                    )}
-                                  </div>
-                                  <div className="paw-excuse-card-footer">
-                                    <span className="paw-excuse-filed-time"><i className="fas fa-clock"></i> {new Date(exc.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                    {exc.status === 'Pending' && !isPast && (
-                                      <button className="paw-action-sm cancel" onClick={() => cancelExcuse(exc.id)}><i className="fas fa-times"></i> Cancel</button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()}
-                    </>
-                  )}
-                </div>
-              )}
-
-           </section>
-          )}
+          {/* ========== LINEUP PLANNER (Schedule Plotter, admins) ==========
+              components/paw/PlannerView: plan the month by part, decide
+              excuses, subs and songs to OK, and Joy's rotation tips. */}
+          <section className={`content-section ${activeSection === 'create-lineup' ? 'active' : ''}`}>
+            {activeSection === 'create-lineup' && (
+              <PlannerView nav={pawNavFor('create-lineup')} onOpen={openNotificationLink} onBellChanged={refreshBell} showToast={showToast} confirm={askConfirm} />
+            )}
+          </section>
 
         </main>
       </div>

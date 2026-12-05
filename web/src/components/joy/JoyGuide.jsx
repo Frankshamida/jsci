@@ -4,7 +4,8 @@
 // .hp-chat in home.css), the same floating mascot and window, with what the
 // dashboard adds:
 //
-//   a tip for the page you are on (once a visit), and on Chat a short tour
+//   a tip for the page you are on (a gold dot on her until it is read, never
+//     a pop-up over the page), and on Chat a short tour
 //   "Try asking": starters for the page and the person's role (lib/joyAi),
 //     or the ones the Super Admin chose in Joy AI > Starters
 //   answers from /api/ai/chat (place 'dashboard'): the church's documents the
@@ -17,7 +18,8 @@
 //     and for an Admin or the Super Admin opens Joy AI (Teach Joy)
 //
 // She steps aside while her card is open in the chat (body.joy-busy), and
-// sits above Chat's message box (.lift).
+// sits above Chat's message box (.lift) while a conversation is open, and
+// above Book a service's Send bar on a phone.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useJoySrc } from '@/components/chat/chatUi';
@@ -25,6 +27,9 @@ import { getUserRoles } from '@/lib/permissions';
 import { describeRoleDetails, summarizeGroups } from '@/lib/userRoles';
 import { JOY_PAGES, pagesNamedIn, rememberRequest, startersFor } from '@/lib/joyAi';
 import './joyGuide.css';
+
+// Pages with a bar at the bottom of the screen, and the bar Joy sits above.
+const LIFT_ABOVE = { messages: '.ch-composer', 'book-a-service': '.bs-bar' };
 
 const TIPS = {
   home: 'Your week, your serving schedule and today’s verse are here.',
@@ -122,8 +127,34 @@ export default function JoyGuide({ section, viewer, churchName = 'our church', o
   const inputRef = useRef(null);
   const spot = useRef(null);
   const lastSection = useRef(section);
+  const rootRef = useRef(null);
 
   useEffect(() => { loadSettings().then((s) => setSettings(s || {})); }, []);
+
+  // On Chat she sits just above the open conversation's message box, by its
+  // real height (quick replies, a reply or Joy's note make it taller), and in
+  // her corner when no conversation is open. The page draws the box, so this
+  // looks for it a few times a second rather than knowing when it changes.
+  // On a phone, Book a service has a Send bar at the bottom: she sits above it
+  // the same way, so she never covers the Send button.
+  const liftAbove = LIFT_ABOVE[section];
+  useEffect(() => {
+    if (!liftAbove) return undefined;
+    const place = () => {
+      const el = rootRef.current;
+      if (!el) return;
+      const box = [...document.querySelectorAll(liftAbove)].map((c) => (c.offsetParent ? c.getBoundingClientRect() : null))
+        .find((r) => r && r.width > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth);
+      const want = box ? `${Math.max(0, Math.round(innerHeight - box.top + 8))}px` : '';
+      if (el.style.getPropertyValue('--jg-lift') === want) return;
+      if (want) el.style.setProperty('--jg-lift', want); else el.style.removeProperty('--jg-lift');
+    };
+    place();
+    const timer = setInterval(place, 250);
+    window.addEventListener('resize', place);
+    const root = rootRef.current;
+    return () => { clearInterval(timer); window.removeEventListener('resize', place); root?.style.removeProperty('--jg-lift'); };
+  }, [liftAbove]);
   const remembers = settings?.memPages !== false;
 
   // The conversation, from earlier on this visit.
@@ -144,21 +175,22 @@ export default function JoyGuide({ section, viewer, churchName = 'our church', o
   const starters = useMemo(() => startersFor(section, viewer, settings), [section, viewer, settings]);
   const can = useCallback((s) => (canOpen ? canOpen(s) : true), [canOpen]);
 
-  // A page's tip, once a visit.
+  // A page's tip. It no longer pops up over the page (it sat on top of the
+  // buttons in the corner): a gold dot on Joy says she has one, and opening
+  // her shows it. Read once, it stays read on this device.
+  const tipKey = uid ? `sh-joy-tip:${uid}:${section}` : null;
+  const [newTip, setNewTip] = useState(false);
   useEffect(() => {
     setTip(null);
-    const text = TIPS[section];
-    if (!text || settings?.dash === false) return undefined;
+    if (!tipKey || !TIPS[section] || settings?.dash === false) { setNewTip(false); return; }
     let seen = false;
-    try { seen = sessionStorage.getItem(`sh-joy-tip:${section}`) === '1'; } catch { /* private window */ }
-    if (seen) return undefined;
-    const t1 = setTimeout(() => {
-      setTip({ text });
-      try { sessionStorage.setItem(`sh-joy-tip:${section}`, '1'); } catch { /* private window */ }
-    }, 1400);
-    const t2 = setTimeout(() => setTip((x) => (x && x.step == null ? null : x)), 9500);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [section, settings?.dash]);
+    try { seen = localStorage.getItem(tipKey) === '1'; } catch { /* private window */ }
+    setNewTip(!seen);
+  }, [section, tipKey, settings?.dash]);
+  const markTipRead = () => {
+    setNewTip(false);
+    try { if (tipKey) localStorage.setItem(tipKey, '1'); } catch { /* private window */ }
+  };
 
   // A new page in the middle of a conversation: a line saying so.
   useEffect(() => {
@@ -196,7 +228,11 @@ export default function JoyGuide({ section, viewer, churchName = 'our church', o
     setTip(null);
     clearSpot();
     setOpen(true);
-    setMsgs((m) => (m.length ? m : [{ text: greeting }]));
+    // A conversation from another page already has its greeting, so the tip
+    // for this page is added after it, once.
+    const pageTip = newTip ? TIPS[section] : null;
+    setMsgs((m) => (!m.length ? [{ text: greeting }] : pageTip ? [...m, { text: pageTip }] : m));
+    if (newTip) markTipRead();
   };
   const say = (me, text) => setMsgs((m) => [...m, me ? { me: true, text } : { text }]);
   // "Open Joy" elsewhere in the dashboard (Joy AI's header).
@@ -310,7 +346,7 @@ export default function JoyGuide({ section, viewer, churchName = 'our church', o
   const serving = summarizeGroups(describeRoleDetails(viewer));
 
   return (
-    <div className={`jg${section === 'messages' ? ' lift' : ''}${open ? ' open' : ''}`}>
+    <div ref={rootRef} className={`jg${liftAbove ? ' lift' : ''}${open ? ' open' : ''}`}>
       {tip && !open && (
         <div className="jg-tip" role="status">
           <button type="button" className="jg-tip-x" onClick={() => { setTip(null); clearSpot(); }} aria-label="Close"><i className="fas fa-xmark"></i></button>
@@ -448,8 +484,9 @@ export default function JoyGuide({ section, viewer, churchName = 'our church', o
         )}
       </div>
 
-      <button type="button" className="jg-launcher" onClick={() => (open ? setOpen(false) : openPanel())} aria-label="Ask Joy, your SanctuaryHub guide" aria-expanded={open} title="Chat with Joy">
+      <button type="button" className="jg-launcher" onClick={() => (open ? setOpen(false) : openPanel())} aria-label={newTip ? 'Ask Joy, your SanctuaryHub guide. She has a tip for this page.' : 'Ask Joy, your SanctuaryHub guide'} aria-expanded={open} title={newTip ? `Joy has a tip: ${TIPS[section]}` : 'Chat with Joy'}>
         <img src={joy} alt="" draggable="false" width={104} height={104} />
+        {newTip && !open && <span className="jg-dot" aria-hidden="true"></span>}
       </button>
     </div>
   );

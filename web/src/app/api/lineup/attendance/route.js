@@ -4,6 +4,9 @@ import { shapeLineup, churchDate } from '@/lib/ministryApp';
 import { fullNameOf } from '@/lib/ministryAuth';
 import { getUserRoles } from '@/lib/permissions';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // ============================================================
 // Lineup attendance (Assign Lineup > My Lineups > Attendance)
 // List of Modules, Song Leader Functions 4: "Record and manage attendance".
@@ -13,17 +16,27 @@ import { getUserRoles } from '@/lib/permissions';
 // app's GPS check-in, so they show in Reports, the Pastor's overview and
 // Joyful Cares.
 //
-// GET  ?scheduleId=&date=&actorId=   the team, matched to accounts by name,
-//                                    with what is already recorded that day
-// POST { actorId, scheduleId, date, records: [{ userId, status }] }
+// GET  ?scheduleId=&date=&session=&actorId=   the team, matched to accounts by
+//                                    name, with what is already recorded that day
+// POST { actorId, scheduleId, date, session, records: [{ userId, status }] }
+//
+// session is 'Service' (the Sunday) or 'Practice'. A lineup saved without a
+// practice day can still have its practice recorded: the leader picks the day
+// (in the 6 days before the Sunday) and it is saved on the lineup with the marks.
 //
 // actorId is the browser's word (see lib/actor.js): it is checked against the
 // account and the lineup here, like the other lineup routes.
 // ============================================================
 
 const STATUSES = ['Present', 'Late', 'Absent', 'Excused'];
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const bad = (message, status = 400) => NextResponse.json({ success: false, message }, { status });
 const key = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const addDays = (ymd, n) => {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 
 // The caller and the lineup, or a reason they may not see it.
 async function loadContext(actorId, scheduleId) {
@@ -42,11 +55,23 @@ async function loadContext(actorId, scheduleId) {
   return { actor, row };
 }
 
-// Which day: the service (default) or the practice.
-function sessionFor(row, date) {
-  if (!date || date === row.schedule_date) return { date: row.schedule_date, session: 'Service' };
-  if (row.practice_date && date === row.practice_date) return { date: row.practice_date, session: 'Practice' };
-  return null;
+// Which day: the service (default) or the practice. { date, session,
+// newPracticeDay? } or { error }. Callers that send only a date (no session)
+// keep working: the service date or the lineup's saved practice date.
+const NOT_THIS_LINEUP = 'That date is not this lineup’s service or practice.';
+function sessionFor(row, date, session) {
+  const service = row.schedule_date;
+  if (session !== 'Practice' && (!date || date === service)) return { date: service, session: 'Service' };
+  if (row.practice_date) {
+    if (date === row.practice_date || (session === 'Practice' && !date)) return { date: row.practice_date, session: 'Practice' };
+    return { error: NOT_THIS_LINEUP };
+  }
+  if (session !== 'Practice') return { error: NOT_THIS_LINEUP };
+  // No practice day on the lineup yet: the one the leader picked.
+  if (!DAY.test(String(date || '')) || date >= service || date < addDays(service, -6)) {
+    return { error: 'Pick the practice day: one of the 6 days before the Sunday.' };
+  }
+  return { date, session: 'Practice', newPracticeDay: true };
 }
 
 // The lineup's team by part, each person matched to one account by full name.
@@ -96,8 +121,8 @@ export async function GET(request) {
     const ctx = await loadContext(searchParams.get('actorId'), searchParams.get('scheduleId'));
     if (ctx.error) return ctx.error;
     const { actor, row } = ctx;
-    const which = sessionFor(row, searchParams.get('date'));
-    if (!which) return bad('That date is not this lineup’s service or practice.');
+    const which = sessionFor(row, searchParams.get('date'), searchParams.get('session'));
+    if (which.error) return bad(which.error);
     const roster = await loadRoster(actor, row, which.date);
     const today = churchDate();
     return NextResponse.json({
@@ -109,6 +134,7 @@ export async function GET(request) {
         practiceTime: row.practice_time || null,
         date: which.date,
         session: which.session,
+        newPracticeDay: !!which.newPracticeDay,
         today,
         canSave: which.date <= today,
         roster,
@@ -127,8 +153,8 @@ export async function POST(request) {
     const ctx = await loadContext(body?.actorId, body?.scheduleId);
     if (ctx.error) return ctx.error;
     const { actor, row } = ctx;
-    const which = sessionFor(row, body?.date);
-    if (!which) return bad('That date is not this lineup’s service or practice.');
+    const which = sessionFor(row, body?.date, body?.session);
+    if (which.error) return bad(which.error);
     if (which.date > churchDate()) return bad(`Attendance for the ${which.session.toLowerCase()} can be recorded on the day itself or after.`);
 
     const roster = await loadRoster(actor, row, which.date);
@@ -136,6 +162,17 @@ export async function POST(request) {
     const records = (Array.isArray(body?.records) ? body.records : [])
       .filter((r) => r && onTeam.has(r.userId) && STATUSES.includes(r.status));
     if (!records.length) return bad('Mark at least one person first.');
+
+    // The practice day the leader picked becomes the lineup's practice day,
+    // unless someone set one in the meantime.
+    if (which.newPracticeDay) {
+      const { data: set, error } = await supabaseAdmin.from('schedules')
+        .update({ practice_date: which.date })
+        .eq('schedule_id', row.schedule_id).is('practice_date', null)
+        .select('schedule_id');
+      if (error) throw error;
+      if (!set || !set.length) return bad('A practice day was just set for this lineup. Close this window and open Attendance again.', 409);
+    }
 
     const marker = fullNameOf(actor);
     let saved = 0;
@@ -169,8 +206,9 @@ export async function POST(request) {
     }
     return NextResponse.json({
       success: true,
-      message: `Attendance saved for ${saved} ${saved === 1 ? 'person' : 'people'} (${which.session.toLowerCase()}).`,
-      data: { saved },
+      message: `Attendance saved for ${saved} ${saved === 1 ? 'person' : 'people'} (${which.session.toLowerCase()}).`
+        + (which.newPracticeDay ? ' The practice day was saved to this lineup.' : ''),
+      data: { saved, practiceDate: which.session === 'Practice' ? which.date : row.practice_date || null },
     });
   } catch (error) {
     console.error('POST /api/lineup/attendance error:', error);

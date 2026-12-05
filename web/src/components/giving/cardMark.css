@@ -1,0 +1,122 @@
+/* ==========================================================================
+   HOW A GIFT CAME IN - card marks, the Card / QR scan / In person chips, the
+   tiles and the drawn card (CardMark.js). Inside the Giving desk (.gd), so
+   body.dark-mode only swaps these tokens.
+   ========================================================================== */
+.gd {
+  --gc-card-ink: #23409a;   --gc-card-bg: #e8eefc;
+  --gc-qr-ink: #6a3d9a;     --gc-qr-bg: #f3ecfb;
+  --gc-person-ink: #4a4d5a; --gc-person-bg: #ececf0;
+  --gc-card-bar: #2b3f9e;   --gc-qr-bar: #9b6fd0;   --gc-person-bar: #b9b2a1;
+  --gc-test-bg: #23409a;    --gc-test-ink: #ffffff;
+  --gc-info-bg: #eef1fd;    --gc-info-line: #d3daf7; --gc-info-ink: #23409a;
+  --gc-good-bg: #e3f4ea;    --gc-good-ink: #11702a;
+  --gc-mark-line: #d6d8e1;
+  --gc-plain-bg: #f1f2f6;   --gc-plain-ink: #60636f;
+  --gc-seg-bg: #ececf0;     --gc-seg-on: #ffffff;
+  --gc-face-shadow: 0 10px 24px rgba(16, 16, 32, 0.18);
+}
+body.dark-mode .gd {
+  --gc-card-ink: #b3c3ff;   --gc-card-bg: rgba(96, 124, 240, 0.2);
+  --gc-qr-ink: #d9bfff;     --gc-qr-bg: rgba(155, 111, 208, 0.24);
+  --gc-person-ink: #cfcfdc; --gc-person-bg: rgba(255, 255, 255, 0.09);
+  --gc-card-bar: #7189f2;   --gc-qr-bar: #b993ea;   --gc-person-bar: #8f8878;
+  --gc-test-bg: #5b74e0;    --gc-test-ink: #ffffff;
+  --gc-info-bg: rgba(96, 124, 240, 0.14); --gc-info-line: rgba(140, 160, 255, 0.3); --gc-info-ink: #c2cfff;
+  --gc-good-bg: rgba(29, 138, 78, 0.22);  --gc-good-ink: #8fe0b2;
+  --gc-mark-line: rgba(255, 255, 255, 0.28);
+  --gc-plain-bg: #34345a;   --gc-plain-ink: #c9c9da;
+  --gc-seg-bg: rgba(255, 255, 255, 0.07); --gc-seg-on: #34345a;
+  --gc-face-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.gc-mark { display: block; flex: none; border-radius: 4px; }
+
+/* Card / QR scan / In person */
+.gc-chip {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 1px 7px 1px 5px; border-radius: 99px;
+  font-size: 11.5px; font-weight: 700; line-height: 1.45; white-space: nowrap;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.gc-chip.is-card { color: var(--gc-card-ink); background: var(--gc-card-bg); }
+.gc-chip.is-qr { color: var(--gc-qr-ink); background: var(--gc-qr-bg); }
+.gc-chip.is-person { color: var(--gc-person-ink); background: var(--gc-person-bg); }
+.gc-test {
+  flex: none; padding: 0 5px; border-radius: 4px; background: var(--gc-test-bg); color: var(--gc-test-ink);
+  font-size: 10px; font-weight: 800; letter-spacing: 0.06em; line-height: 16px;
+}
+
+/* The small picture before a method */
+.gc-tile { width: 44px; height: 29px; border-radius: 5px; display: grid; place-items: center; flex: none; color: #fff; }
+.gc-tile.is-qr { background: #6a5acd; }
+.gc-tile.is-cash { background: var(--gc-person-bg); color: var(--gc-person-ink); }
+.gc-tile.is-big { width: 64px; height: 64px; border-radius: 12px; }
+
+/* "Paid through" in the table */
+.gc-pay { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.gc-pay-text { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.gc-pay-text > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-pay-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gc-pay-ref { font-size: 12.5px; color: var(--gd-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-auto { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--gd-ok); white-space: nowrap; }
+
+/* "Came in through": the channel filter */
+.gc-chbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 9px 14px; border-bottom: 1px solid var(--gd-line); background: var(--gd-head); }
+.gc-chbar-k { font-size: 13px; font-weight: 600; color: var(--gd-muted); }
+.gc-seg { display: inline-flex; flex-wrap: wrap; padding: 3px; gap: 2px; border-radius: 10px; background: var(--gc-seg-bg); }
+.gc-seg button {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--gd-muted); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.gc-seg button:hover { color: var(--gd-ink); }
+.gc-seg button[aria-pressed='true'] { background: var(--gc-seg-on); color: var(--gd-ink); box-shadow: 0 1px 2px rgba(16, 16, 32, 0.14); }
+.gc-seg em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--gd-muted); font-variant-numeric: tabular-nums; }
+.gc-chbar-note { font-size: 13px; color: var(--gd-muted); }
+
+/* Notes */
+.gc-info { display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 14px; border-radius: 10px; background: var(--gc-info-bg); border: 1px solid var(--gc-info-line); color: var(--gc-info-ink); font-size: 14px; }
+.gc-info svg { flex: none; }
+.gc-good { display: flex; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--gc-good-bg); color: var(--gc-good-ink); font-size: 13.5px; line-height: 1.45; }
+.gc-good.is-off { background: var(--gd-of-bg); color: var(--gd-of); }
+.gc-good svg { flex: none; margin-top: 1px; }
+
+/* QR / cash in the details */
+.gc-how { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 12px; border: 1px solid var(--gd-line); background: var(--gd-head); }
+.gc-how b { display: block; margin-top: 4px; font-size: 16px; }
+.gc-how p { margin: 2px 0 0; font-size: 13px; color: var(--gd-muted); line-height: 1.4; }
+
+/* The card, drawn */
+.gc-face {
+  position: relative; width: 100%; max-width: 340px; aspect-ratio: 1.586; box-sizing: border-box; padding: 18px 20px;
+  border-radius: 16px; color: #fff; overflow: hidden; isolation: isolate;
+  display: flex; flex-direction: column; justify-content: space-between;
+  background: #3a3d4c; box-shadow: var(--gc-face-shadow);
+}
+.gc-face::before, .gc-face::after { content: ""; position: absolute; z-index: -1; border-radius: 50%; background: rgba(255, 255, 255, 0.06); }
+.gc-face::before { width: 240px; height: 240px; right: -90px; top: -130px; }
+.gc-face::after { width: 160px; height: 160px; right: -70px; top: -30px; background: rgba(255, 255, 255, 0.045); }
+.gc-face.is-visa { background: #1d2470; }
+.gc-face.is-mastercard { background: #24242e; }
+.gc-face.is-amex { background: #0e3f6e; }
+.gc-face.is-discover { background: #2c2c35; }
+.gc-face.is-jcb { background: #123a63; }
+.gc-face.is-unionpay { background: #0b3554; }
+.gc-face.is-diners { background: #20324a; }
+.gc-face-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gc-face-brand { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.9; }
+.gc-face-test { padding: 2px 7px; border-radius: 5px; background: rgba(255, 255, 255, 0.18); font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; }
+.gc-face-chip {
+  width: 40px; height: 30px; border-radius: 6px; background: #d8b45c; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  background-image: linear-gradient(90deg, transparent 32%, rgba(120, 90, 20, 0.55) 32%, rgba(120, 90, 20, 0.55) 35%, transparent 35%, transparent 65%, rgba(120, 90, 20, 0.55) 65%, rgba(120, 90, 20, 0.55) 68%, transparent 68%),
+    linear-gradient(0deg, transparent 32%, rgba(120, 90, 20, 0.55) 32%, rgba(120, 90, 20, 0.55) 36%, transparent 36%, transparent 64%, rgba(120, 90, 20, 0.55) 64%, rgba(120, 90, 20, 0.55) 68%, transparent 68%);
+}
+.gc-face-num { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 19px; font-weight: 600; letter-spacing: 0.12em; white-space: nowrap; }
+.gc-face-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
+.gc-face-name { min-width: 0; }
+.gc-face-name small { display: block; font-size: 10px; letter-spacing: 0.12em; opacity: 0.75; }
+.gc-face-name span { display: block; font-size: 14px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 380px) { .gc-face-num { font-size: 16px; } }
+@media (prefers-reduced-motion: reduce) { .gc-chip, .gc-seg button { transition: none; } }
+.gc-mono { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 13px; }

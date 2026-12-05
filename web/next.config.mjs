@@ -51,6 +51,14 @@ const DASHBOARD_SECTIONS = [
   'sermons',
   'joyful-cares',
   'give',
+  // Book a Pastor: what this account booked; a pastor's requests, calendar
+  // and open days (components/bookings). /church-services is the public page;
+  // signed in, it is Book a service (/book-a-service, /book-a-service/<slug>).
+  'my-bookings',
+  'book-a-service',
+  'pastor-bookings',
+  'my-calendar',
+  'my-availability',
   // Dashboard > Live: the Sunday Service live and every past service. /live
   // itself is the old address of /sunday-service (src/app/live).
   'live-services',
@@ -127,6 +135,8 @@ const nextConfig = {
           destination: '/dashboard',
         })),
         { source: '/church-news/:slug', destination: '/dashboard' },
+        // Church Services > Book a service > one service's form.
+        { source: '/book-a-service/:slug', destination: '/dashboard' },
         // JSCI Ministry, the web app (built by ministry-app/scripts/build-web.mjs
         // into public/ministrysystem). Its files are served as they are; every
         // other /ministrysystem address (/ministrysystem/lineup/..., a reload,

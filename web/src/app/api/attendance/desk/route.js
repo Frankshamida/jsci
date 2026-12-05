@@ -15,7 +15,8 @@ import { checkIn, findByCard, findByQr, loadDesk, loadMarks, saveMarks } from '@
 // POST { actorId, date, service, action, ... }
 //        action 'mark'  records: [{ userId, status | 'Clear', note? }]
 //        action 'qr'    code: the scanned text (the ID card's /id/<code> link)
-//        action 'card'  uid: the card number, how: 'keyboard' | 'manual'
+//        action 'card'  uid: the card number, how: 'keyboard' | 'serial' (the
+//                       Arduino on the USB serial port) | 'nfc' | 'manual'
 // ============================================================
 
 export const dynamic = 'force-dynamic';

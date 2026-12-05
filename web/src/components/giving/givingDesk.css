@@ -91,7 +91,7 @@ body.dark-mode .gd {
 
 /* ---- The summary strip (the money) ---- */
 .gd-strip { margin-bottom: 14px; overflow: hidden; }
-.gd-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gd-stats { display: grid; grid-template-columns: repeat(var(--gd-cols, 3), minmax(0, 1fr)); }
 .gd-stat { position: relative; padding: 13px 18px; border-left: 1px solid var(--gd-line); min-width: 0; }
 .gd-stat:first-child { border-left: 0; }
 .gd-stat-k { font-size: 13px; color: var(--gd-muted); }
@@ -225,6 +225,8 @@ button.gd-drv:hover .gd-drv-name { text-decoration: underline; }
 .gd-pm-top { display: flex; align-items: center; gap: 12px; }
 .gd-logo { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; flex-shrink: 0; color: #fff; font-weight: 700; font-size: 13px; }
 .gd-logo img { width: 100%; height: 100%; object-fit: cover; }
+.gd-logo.is-wallet { box-shadow: inset 0 0 0 1px rgba(26, 26, 46, 0.14); }
+.gd-logo.is-wallet img { width: 66%; height: 66%; object-fit: contain; }
 .gd-pm-name { flex: 1; min-width: 0; }
 .gd-pm-name strong { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gd-pm-name small { color: var(--gd-muted); font-size: 13px; }
@@ -358,3 +360,14 @@ button.gd-drv:hover .gd-drv-name { text-decoration: underline; }
 
 /* The kit's "More" menu, the same size as the buttons beside it. */
 .gd-drive-acts .sm-btn { height: auto; padding: 5px 11px; font-size: 13.5px; line-height: 1.2; border-radius: 8px; border-color: var(--gd-line); background: var(--gd-card); color: var(--gd-ink); }
+
+/* Four figures (Gifts): two by two before they get too narrow. */
+@container gd (max-width: 880px) {
+  .gd-stats.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gd-stats.is-four .gd-stat:nth-child(3) { border-left: 0; }
+  .gd-stats.is-four .gd-stat:nth-child(n + 3) { border-top: 1px solid var(--gd-line); }
+}
+@container gd (max-width: 460px) {
+  .gd-stats.is-four .gd-stat:first-child { grid-column: auto; border-bottom: 0; }
+  .gd-stats.is-four .gd-stat:nth-child(2) { border-left: 1px solid var(--gd-line); }
+}

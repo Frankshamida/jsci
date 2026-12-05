@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // GET - Fetch users who can be backup singers OR song leaders
 // type=song-leaders -> Ministry: Praise And Worship, Sub Role: Song Leaders
 // type=backupers -> Ministry: Praise And Worship, Sub Role: Backup Singer

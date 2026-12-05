@@ -15,7 +15,36 @@ import { nextGathering, phDayLabel, untilLabel } from '@/lib/serviceTimes';
 import { REG_LABEL, REG_TONE, evtDay, useMyRegistrations, useUpcomingEvents, useAnnouncements } from '@/components/home/churchData';
 import './guestOverview.css';
 
-const MESSENGER_URL = 'https://m.me/CebuCityJoyfulSound';
+// "Member Request": the Guest asks to become a church member and the Super
+// Admin hears about it (api/profile/member-request, lib/memberRequests.js).
+function useMemberRequest(viewerId) {
+  const [state, setState] = useState({ loading: true, at: null, canAsk: true, sending: false, error: '' });
+  useEffect(() => {
+    if (!viewerId) return undefined;
+    let live = true;
+    fetch(`/api/profile/member-request?actorId=${encodeURIComponent(viewerId)}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => { if (live && j.success) setState((s) => ({ ...s, loading: false, at: j.data.requestedAt, canAsk: j.data.canAsk })); else if (live) setState((s) => ({ ...s, loading: false })); })
+      .catch(() => { if (live) setState((s) => ({ ...s, loading: false })); });
+    return () => { live = false; };
+  }, [viewerId]);
+  const send = async () => {
+    setState((s) => ({ ...s, sending: true, error: '' }));
+    try {
+      const r = await fetch('/api/profile/member-request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actorId: viewerId }),
+      });
+      const j = await r.json();
+      if (!j.success) throw new Error(j.message);
+      setState((s) => ({ ...s, sending: false, at: j.data.requestedAt, canAsk: false }));
+    } catch (e) {
+      setState((s) => ({ ...s, sending: false, error: e.message || 'Your request could not be sent just now. Please try again.' }));
+    }
+  };
+  return { ...state, send };
+}
+
+const shortDay = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Manila' });
 
 function DateTile({ value }) {
   const d = evtDate(value);
@@ -47,6 +76,8 @@ export default function GuestOverview({ viewer, verified = false, go, openGive, 
   const regs = useMyRegistrations(viewer?.id);
   const events = useUpcomingEvents();
   const notices = useAnnouncements();
+  const ask = useMemberRequest(viewer?.id);
+  const asked = Boolean(ask.at);
 
   const first = String(viewer?.firstname || '').trim().split(/\s+/)[0];
   const phHour = Number(new Date(nowMs).toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'Asia/Manila' }));
@@ -70,16 +101,25 @@ export default function GuestOverview({ viewer, verified = false, go, openGive, 
       </header>
 
       <div className="go-notice" role="note">
-        <span className="go-notice-ic" aria-hidden="true"><i className={`fas ${verified ? 'fa-circle-info' : 'fa-hourglass-half'}`}></i></span>
+        <span className="go-notice-ic" aria-hidden="true"><i className={`fas ${asked ? 'fa-paper-plane' : verified ? 'fa-circle-info' : 'fa-hourglass-half'}`}></i></span>
         <div className="go-notice-text">
-          <strong>{verified ? 'You have a Guest account' : 'Your account is being reviewed'}</strong>
+          <strong>{asked ? 'Your member request was sent' : verified ? 'You have a Guest account' : 'Your account is being reviewed'}</strong>
           <span>
-            {verified
-              ? 'The church office welcomes new members. Once you are a member, the Community Hub, Chat and the ministries open here, in this same dashboard.'
-              : 'The church office checks new accounts, usually within 24 to 48 hours. Meanwhile you can see the events, read the announcements and give.'}
+            {asked
+              ? `You asked on ${shortDay(ask.at)}. The church office will ${verified ? '' : 'check your account and '}give you your member role, usually within 24 to 48 hours. The bell tells you when it is done.`
+              : verified
+                ? 'The church office welcomes new members. Press Member Request, and once you are a member the Community Hub, Chat and the ministries open here, in this same dashboard.'
+                : 'The church office checks new accounts, usually within 24 to 48 hours. Press Member Request to ask to join as a church member. Meanwhile you can see the events, read the announcements and give.'}
           </span>
+          {ask.error && <span className="go-notice-err" role="alert">{ask.error}</span>}
         </div>
-        <a className="go-btn is-primary" href={MESSENGER_URL} target="_blank" rel="noopener noreferrer">Message the church office</a>
+        {asked && !ask.canAsk ? (
+          <button type="button" className="go-btn is-sent" disabled><i className="fas fa-check" aria-hidden="true"></i> Request sent</button>
+        ) : (
+          <button type="button" className="go-btn is-primary" onClick={ask.send} disabled={ask.loading || ask.sending}>
+            {ask.sending ? 'Sending…' : asked ? 'Send request again' : 'Member Request'}
+          </button>
+        )}
       </div>
 
       <div className="go-kpis">

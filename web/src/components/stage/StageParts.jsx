@@ -21,7 +21,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import MidweekThumbnail from '@/components/midweek/MidweekThumbnail';
-import { GiveModal } from '@/components/giving/GiveModal';
+import { GiveModal, useGiveReturn } from '@/components/giving/GiveModal';
 import { PRESET_AMOUNTS, peso } from '@/lib/giving';
 import { serviceDate } from '@/lib/serviceVideos';
 import { SUNDAY_TIME } from '@/lib/sundayService';
@@ -310,6 +310,8 @@ export function StageMeta({ item, watched = false, children, aside = null }) {
 // "Tithes & Offering" link).
 export function TithesStrip({ signedIn, giverName, next = '/sunday-service#give', myGivingHref, onMyGiving }) {
   const [open, setOpen] = useState(null); // null, or { amount }
+  // Back from HitPay with a tithe or offering: the window opens again by itself.
+  const [resume, clearResume] = useGiveReturn({ mode: 'tithes', off: !signedIn });
   if (!signedIn) {
     return (
       <section id="give" className="sg-plate is-locked" aria-labelledby="sg-give-title">
@@ -340,7 +342,7 @@ export function TithesStrip({ signedIn, giverName, next = '/sunday-service#give'
         {PRESET_AMOUNTS.map((n) => <button key={n} type="button" onClick={() => setOpen({ amount: n })}>{peso(n)}</button>)}
       </div>
       <button type="button" className="sg-btn sg-plate-give" onClick={() => setOpen({})}>Give</button>
-      {open && <GiveModal mode="tithes" preset={open.amount ? { fund: 'Tithes', amount: open.amount } : null} onClose={() => setOpen(null)} />}
+      {(open || resume) && <GiveModal mode="tithes" preset={open?.amount ? { fund: 'Tithes', amount: open.amount } : null} resume={open ? null : resume} onClose={() => { setOpen(null); clearResume(); }} />}
     </section>
   );
 }

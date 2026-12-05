@@ -335,6 +335,20 @@ async function trustedArtistIds() {
 }
 export const forgetTrustedArtists = () => cacheInvalidate('spotify:trusted-artists');
 
+// For the worship-song check (lib/songCheck.js), which also reads YouTube
+// channel names: "ElevationWorship", "Hillsong Worship - Topic", "BethelMusicVEVO".
+// 'artist' when the artist / channel is a worship act, 'title' when only the
+// title or album has worship words, else null.
+const squash = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const CHRISTIAN_SQUASHED = new Set([...CHRISTIAN_ARTISTS].map(squash));
+export function soundsLikeWorship({ artists = '', title = '', album = '' } = {}) {
+  const names = String(artists).toLowerCase().replace(/\s*-\s*topic\b/g, '').replace(/vevo\b/g, '')
+    .split(/\s*,\s*/).map((n) => n.trim()).filter(Boolean);
+  if (names.some((n) => CHRISTIAN_ARTISTS.has(n) || CHRISTIAN_SQUASHED.has(squash(n)) || CHRISTIAN_NAME.test(n))) return 'artist';
+  if (CHRISTIAN_TITLE.test(String(title)) || CHRISTIAN_TITLE.test(String(album))) return 'title';
+  return null;
+}
+
 function isChristian(track, trusted) {
   if (track.explicit) return false;
   if (track.artistIds.some((id) => trusted.has(id))) return true;

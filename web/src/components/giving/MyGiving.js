@@ -6,6 +6,8 @@
 
 import { useViewer } from '@/lib/viewer';
 import { useMyGifts, givingTotals } from '@/lib/givingClient';
+import GiftFromPicture from './GiftFromPicture';
+import PayLogo from './PayLogo';
 import { DONATION_PATH, MY_GIVING_PATH, TITHES_PATH, STATUSES, fundLabel, giftDate, giftTime, methodLabel, peso, phYear, receiptPath, statusLabel } from '@/lib/giving';
 
 function Gate() {
@@ -86,7 +88,7 @@ export default function MyGiving({ onGive } = {}) {
                   <td>{giftDate(g.given_at)}<small>{giftTime(g.given_at)}</small></td>
                   <td><strong>{peso(g.amount)}</strong></td>
                   <td data-wide>{fundLabel(g)}</td>
-                  <td>{methodLabel(g)}</td>
+                  <td><span className="gp-paid"><PayLogo gift={g} /><span className="gp-paid-text">{methodLabel(g)}</span></span></td>
                   <td><span className={`gv-status ${STATUSES[g.status]?.tone || 'warn'}`}>{statusLabel(g.status)}</span></td>
                   <td className="gv-mono">{g.reference_no || '—'}<small>{g.receipt_no}</small></td>
                   {/* Inside the dashboard (onGive), the receipt opens beside it. */}
@@ -97,6 +99,12 @@ export default function MyGiving({ onGive } = {}) {
           </table>
         )}
       </section>
+
+      {/* A gift sent before signing in, or with no account: add it from the
+          Gift QR or a screenshot of its receipt. */}
+      <div className="gv-gfp-slot">
+        <GiftFromPicture viewer={viewer} onAdded={() => reload({ quiet: true })} />
+      </div>
     </>
   );
 }

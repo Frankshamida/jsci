@@ -8,12 +8,13 @@ import { supabaseAdmin } from '@/lib/supabase';
 import { getUserRoles } from '@/lib/permissions';
 import { cached, cacheInvalidate } from '@/lib/serverCache';
 import { slugify } from '@/lib/serviceVideos';
-import { brandFor } from '@/lib/branding';
+import { CHURCH_FULL_NAME, PLATFORM_NAME, PLATFORM_TAGLINE, brandFor } from '@/lib/branding';
+import { giftReceipt, receiptBrand, receiptClosing } from '@/lib/receiptKit';
 import { readBranding } from '@/lib/brandingServer';
 import { absoluteUrl, siteOrigin } from '@/lib/socialCard';
 import { sendEmail } from '@/lib/mailer';
 import {
-  campaignOpen, fundLabel, giftWhen, jarPath, methodLabel, peso, receiptPath, statusLabel, verseFor,
+  campaignOpen, jarPath, peso, receiptPath, verseFor,
 } from '@/lib/giving';
 
 export const CAMPAIGNS = 'giving_campaigns';
@@ -148,7 +149,8 @@ export async function safely(fn, fallback) {
 }
 
 // ---- Where to send it: the church's accounts in Mode of Payment ----
-// Bank and online channels only - cash is given in person, not here.
+// Bank and online channels only - cash is given in person, and card has the
+// Give window's own lane (lib/givingStripe), so neither is listed here.
 async function loadMethods() {
   const { data, error } = await supabaseAdmin
     .from('payment_methods')
@@ -157,9 +159,19 @@ async function loadMethods() {
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true });
   if (error) throw error;
-  return (data || []).filter((m) => m.category !== 'cash').map(({ sort_order: _s, created_at: _c, ...m }) => m);
+  return (data || []).filter((m) => !['cash', 'card', 'hitpay'].includes(m.category)).map(({ sort_order: _s, created_at: _c, ...m }) => m);
 }
 const METHODS_KEY = 'giving:methods';
+
+// { [methodId]: { logo_url, logo_color } } for the channels some gifts went
+// through, switched off or not: My giving shows each gift's own logo.
+export async function methodLogos(ids) {
+  const want = [...new Set((ids || []).filter(Boolean).map(String))];
+  if (!want.length) return {};
+  const { data, error } = await supabaseAdmin.from('payment_methods').select('id, logo_url, logo_color').in('id', want);
+  if (error) return {};
+  return Object.fromEntries((data || []).map((m) => [String(m.id), { logo_url: m.logo_url || null, logo_color: m.logo_color || null }]));
+}
 export const givingMethods = () => cached(METHODS_KEY, 60_000, loadMethods);
 
 // One drive's jar as it is this moment - not cached - for the giver who has
@@ -227,59 +239,107 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 export async function confirmedEmail(gift) {
   const brand = brandFor(await safely(readBranding, null));
+  const rb = receiptBrand(brand);
   const origin = siteOrigin();
   // A donation's button goes back to its drive, where the giver's hearts drop
   // into the jar; a tithe or an offering's to its receipt.
   const drive = gift.campaign_id ? await safely(() => campaignNow(gift.campaign_id), null) : null;
   const jarUrl = drive?.is_published ? `${origin}${jarPath(drive.slug, gift.token)}` : null;
   const receiptUrl = `${origin}${receiptPath(gift.token)}`;
+  // The QR is a linked picture: mail apps do not show images written into the email.
+  const qrUrl = `${origin}/api/giving/receipt-qr/${encodeURIComponent(gift.token)}`;
   const logo = absoluteUrl('/assets/LOGO.png', origin);
   const first = String(gift.is_anonymous ? '' : gift.donor_name || '').trim().split(/\s+/)[0];
   const verse = verseFor(gift.receipt_no);
-  const when = giftWhen(gift.given_at);
-  const rows = [
-    ['Amount', peso(gift.amount)],
-    ['For', fundLabel(gift)],
-    ['Sent through', methodLabel(gift)],
-    gift.reference_no ? ['Reference number', gift.reference_no] : null,
-    ['Date and time', when],
-    ['Receipt number', gift.receipt_no],
-    ['Status', statusLabel(gift.status)],
-  ].filter(Boolean);
+  // The receipt itself, worded as the receipt page words it (lib/receiptKit).
+  const r = giftReceipt(giftView(gift, { fullEmail: true }));
+  const closing = receiptClosing({ noun: 'gift', no: r.no, via: rb.via });
   const isDonation = gift.fund === 'Donation';
-  const subject = `Your ${isDonation ? 'donation' : 'gift'} of ${peso(gift.amount)} is confirmed. Thank you!`;
+  const noun = isDonation ? 'donation' : 'gift';
+  const subject = `Your ${noun} of ${peso(gift.amount)} is confirmed. Thank you!`;
   const button = jarUrl
     ? { href: jarUrl, label: 'See your gift fill the jar' }
-    : { href: receiptUrl, label: 'View your receipt' };
+    : { href: receiptUrl, label: 'View it online' };
+  const OK = ['#E7F4EC', '#1E6A3A', '#2E8B57', '#9CCFAE'];
+  const tone = {
+    ok: OK,
+    wait: ['#FFF3D1', '#7A5200', '#D49A00', '#EFD27A'],
+    fail: ['#FCE8E6', '#9B2C1F', '#C8412F', '#F0B4AC'],
+    gone: ['#EEEEF2', '#4A4A58', '#8A8A99', '#D3D3DC'],
+  }[r.tone] || OK;
+  // Email-safe throughout (design canvas, board "EmailReceipt"): tables, the
+  // fonts every mail app has, and a border on the pill and the button so they
+  // still show when the email is printed without its colours.
+  const SANS = "'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif";
+  const MONO = "Consolas,Menlo,'Courier New',monospace";
+  const platform = rb.mode === 'platform';
+  const rowsHtml = r.rows.map((row) => `<tr>
+<td valign="top" style="padding:9px 12px 9px 0;border-top:1px solid #EFE7D6;font-family:${SANS};font-size:13px;color:#6B6B7B;white-space:nowrap;">${esc(row.label)}</td>
+<td valign="top" align="right" style="padding:9px 0;border-top:1px solid #EFE7D6;font-family:${row.mono ? MONO : SANS};font-size:${row.mono ? '13px' : '14px'};font-weight:${row.mono ? '400' : '600'};color:#1a1a2e;word-break:break-word;">${esc(row.value)}</td>
+</tr>`).join('');
   // Only the message, no <html>/<body>: the EmailJS template places it
   // (as {{{html}}}) inside its own page, whichever editor it was saved in.
-  const html = `<div style="margin:0;padding:0;background:#f6f3ec;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f3ec;padding:28px 12px;font-family:Segoe UI,Helvetica,Arial,sans-serif;">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #ece6d8;">
-<tr><td style="background:#16161f;padding:26px 28px;" align="left">
-<img src="${esc(logo)}" width="44" height="44" alt="" style="vertical-align:middle;border:0;">
-<span style="vertical-align:middle;margin-left:10px;color:#ffffff;font-size:17px;font-weight:700;">${esc(brand.church)}</span>
+  const html = `<div style="margin:0;padding:0;background:#F6F3EC;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F6F3EC;font-family:${SANS};">
+<tr><td align="center" style="padding:28px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border:1px solid #E6DCC6;border-radius:16px;">
+<tr><td align="center" style="padding:28px 28px 0;">
+<img src="${esc(logo)}" width="40" height="40" alt="${esc(rb.logoAlt)}" style="display:block;border:0;margin:0 auto;">
+<div style="margin-top:6px;font-family:${SANS};font-size:${platform ? '20px' : '17px'};font-weight:${platform ? '800' : '700'};line-height:1.15;color:#1a1a2e;">${esc(rb.name)}</div>
+<div style="margin-top:4px;font-family:${SANS};font-size:9px;font-weight:700;letter-spacing:${platform ? '0.24em' : '0.3em'};text-transform:uppercase;color:#926C15;">${esc(rb.sub)}</div>
+<div style="margin-top:4px;font-family:${SANS};font-size:12px;color:#6B6B7B;">${esc(rb.line)}</div>
 </td></tr>
-<tr><td style="padding:30px 28px 6px;">
-<p style="margin:0 0 6px;color:#926c15;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;">${isDonation ? 'Donation' : 'Gift'} confirmed</p>
-<h1 style="margin:0 0 12px;color:#1a1a2e;font-size:26px;line-height:1.25;">Thank you${first ? `, ${esc(first)}` : ''}!</h1>
-<p style="margin:0;color:#4a4a57;font-size:16px;line-height:1.6;">We have received your ${isDonation ? 'donation' : 'gift'} of <strong style="color:#1a1a2e;">${esc(peso(gift.amount))}</strong> for <strong style="color:#1a1a2e;">${esc(gift.campaign_title || fundLabel(gift))}</strong>, sent on ${esc(when)}. It is confirmed${jarUrl ? ', and it is in the jar now' : ', and it is already at work in the ministry'}.</p>
+<tr><td style="padding:14px 28px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td style="border-top:1px solid #E6D6AE;font-size:0;line-height:0;">&nbsp;</td>
+<td width="24" align="center" style="font-size:9px;line-height:1;color:#926C15;">&#9670;</td>
+<td style="border-top:1px solid #E6D6AE;font-size:0;line-height:0;">&nbsp;</td>
+</tr></table>
 </td></tr>
-<tr><td style="padding:22px 28px 4px;" align="center">
-<a href="${esc(button.href)}" style="display:inline-block;background:#ffc300;color:#1a1a2e;text-decoration:none;font-weight:700;font-size:16px;padding:14px 26px;border-radius:999px;">${esc(button.label)}</a>
+<tr><td align="center" style="padding:0 28px;">
+<h1 style="margin:0;font-family:${SANS};font-size:24px;line-height:1.25;font-weight:700;color:#1a1a2e;">Thank you${first ? `, ${esc(first)}` : ''}!</h1>
+<p style="margin:4px 0 0;font-family:${SANS};font-size:14.5px;line-height:1.5;color:#3A3A4A;">Your ${noun} is confirmed. This email is your receipt.</p>
 </td></tr>
-<tr><td style="padding:22px 28px 0;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #ece6d8;border-radius:12px;">
-${rows.map(([k, v], i) => `<tr><td style="padding:11px 14px;${i ? 'border-top:1px solid #f0ebe0;' : ''}color:#6b6b76;font-size:14px;">${esc(k)}</td><td align="right" style="padding:11px 14px;${i ? 'border-top:1px solid #f0ebe0;' : ''}color:#1a1a2e;font-size:14px;font-weight:600;">${esc(v)}</td></tr>`).join('')}
+<tr><td style="padding:18px 28px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E6DCC6;border-radius:12px;">
+<tr><td style="padding:18px 22px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td style="font-family:${SANS};font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#926C15;">${esc(r.kind)}</td>
+<td align="right" style="font-family:${MONO};font-size:13px;color:#1a1a2e;white-space:nowrap;">No. ${esc(r.no)}</td>
+</tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:14px 0 12px;">
+<div style="font-family:${SANS};font-size:38px;line-height:1.15;font-weight:600;color:#1a1a2e;">${esc(r.amount)}</div>
+<div style="margin-top:4px;font-family:${SANS};font-size:15px;color:#3A3A4A;">${esc(r.purpose)}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:10px auto 0;"><tr>
+<td style="padding:4px 12px 4px 10px;border:1px solid ${tone[3]};border-radius:999px;background:${tone[0]};font-family:${SANS};font-size:12.5px;font-weight:700;color:${tone[1]};"><span style="font-size:9px;color:${tone[2]};">&#9679;</span>&nbsp;&nbsp;${esc(r.status)}</td>
+</tr></table>
+</td></tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rowsHtml}</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:4px;border-top:1px dashed #E2D2A6;"><tr>
+<td valign="bottom" style="padding:14px 14px 0 0;font-family:${SANS};font-size:12px;line-height:1.5;color:#5C5C6C;">${esc(closing)}</td>
+<td width="120" align="center" valign="bottom" style="padding-top:14px;">
+<a href="${esc(receiptUrl)}" style="text-decoration:none;"><img src="${esc(qrUrl)}" width="120" height="120" alt="QR code that opens this receipt online" style="display:block;width:120px;height:120px;border:1px solid #E6DCC6;border-radius:10px;padding:8px;box-sizing:border-box;background:#FFFFFF;"></a>
+<div style="margin-top:4px;font-family:${SANS};font-size:11px;font-weight:600;color:#5C5C6C;">Scan to check it</div>
+</td>
+</tr></table>
+</td></tr>
 </table>
-${jarUrl ? `<p style="margin:12px 0 0;font-size:14px;"><a href="${esc(receiptUrl)}" style="color:#926c15;">View your receipt</a></p>` : ''}
 </td></tr>
-<tr><td style="padding:24px 28px 30px;">
-<p style="margin:0;padding:16px 18px;background:#faf7f0;border-left:3px solid #ffc300;border-radius:8px;color:#4a4a57;font-size:15px;line-height:1.6;font-style:italic;">&ldquo;${esc(verse.text)}&rdquo;<br><span style="font-style:normal;font-weight:700;color:#926c15;font-size:13px;">${esc(verse.ref)}</span></p>
+<tr><td align="center" style="padding:18px 28px 0;">
+<a href="${esc(button.href)}" style="display:inline-block;padding:12px 26px;border:1px solid #D9A400;border-radius:999px;background:#FFC300;color:#1a1a2e;text-decoration:none;font-family:${SANS};font-size:14.5px;font-weight:700;">${esc(button.label)}</a>
+${jarUrl ? `<div style="margin-top:10px;font-family:${SANS};font-size:13.5px;"><a href="${esc(receiptUrl)}" style="color:#926C15;">View your receipt online</a></div>` : ''}
 </td></tr>
-<tr><td style="padding:16px 28px 24px;border-top:1px solid #f0ebe0;color:#8a8a95;font-size:12px;line-height:1.6;">
-You are getting this because a gift was sent to ${esc(brand.church)} with this email address. Keep the receipt number, ${esc(gift.receipt_no)}, if you ever need to ask us about this gift.
+<tr><td align="center" style="padding:18px 28px 24px;">
+<div style="padding-top:14px;border-top:1px solid #F0E9DA;">
+<div style="max-width:460px;margin:0 auto;font-family:${SANS};font-size:13.5px;line-height:1.55;font-style:italic;color:#3A3A4A;">&ldquo;${esc(verse.text)}&rdquo;</div>
+<div style="margin-top:6px;font-family:${SANS};font-size:12px;font-weight:700;letter-spacing:0.06em;color:#926C15;">${esc(verse.ref)}</div>
+</div>
+</td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;">
+<tr><td align="center" style="padding:16px 12px 0;font-family:${SANS};font-size:12px;line-height:1.55;color:#6B6B7B;">
+You are getting this because a gift was sent to ${esc(CHURCH_FULL_NAME)} with this email address.<br>
+${platform ? `Sent by ${esc(PLATFORM_NAME)} · ${esc(PLATFORM_TAGLINE)}, for ${esc(CHURCH_FULL_NAME)} · Cebu City, Philippines` : `${esc(CHURCH_FULL_NAME)} · Cebu City, Philippines`}
 </td></tr>
 </table>
 </td></tr>
@@ -287,16 +347,20 @@ You are getting this because a gift was sent to ${esc(brand.church)} with this e
 </div>`;
   const text = [
     `Thank you${first ? `, ${first}` : ''}!`,
-    `Your gift of ${peso(gift.amount)} for ${fundLabel(gift)} (${when}) is confirmed.`,
+    `Your ${noun} is confirmed. This email is your receipt.`,
     '',
-    ...rows.map(([k, v]) => `${k}: ${v}`),
+    `${r.kind} · No. ${r.no}`,
+    `${r.amount} · ${r.purpose} · ${r.status}`,
+    ...r.rows.map((row) => `${row.label}: ${row.value}`),
+    '',
+    closing,
     '',
     jarUrl ? `See your gift fill the jar: ${jarUrl}` : null,
     `Your receipt: ${receiptUrl}`,
     '',
     `"${verse.text}" - ${verse.ref}`,
   ].filter((l) => l !== null).join('\n');
-  return { subject, html, text, fromName: brand.church };
+  return { subject, html, text, fromName: rb.from };
 }
 
 // Sends it and notes when. { sent, reason? }

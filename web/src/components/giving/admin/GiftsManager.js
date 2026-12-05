@@ -1,22 +1,38 @@
 'use client';
 
-// Dashboard > Giving > Gifts: every gift sent to the church, newest first,
-// in a table with pages. Match each with the church's GCash, Maya or bank
-// history by its reference number, then Confirm it: the giver is emailed a
-// thank-you with a link to the giving jar. Mark it failed if the money never
-// came, refunded if it was given back. Record a gift handed over in person
-// (cash, a card at church) with "Record a gift".
+// Dashboard > Giving > Gifts: every gift sent to the church, newest first.
+// Match each with the church's GCash, Maya or bank history by its reference
+// number, then Confirm it: the giver is emailed a thank-you with a link to the
+// giving jar. Mark it failed if the money never came, refunded if it was given
+// back. Record a gift handed over in person (cash, a card at church) with
+// "Record a gift".
+//
+// The page fits the window, with no page scroll (useDeskFit, givingFit.css):
+// the list shows as many rows as fit ("Rows: Fit the screen"), with pages for
+// the rest. On a wide screen a gift's details stay beside the list; narrower,
+// they open in a side drawer, and on a phone in a sheet from the bottom.
 //
 // A donation shows its drive, with the drive's photo; clicking it shows only
-// that drive's gifts. A row opens the gift's details in a side panel.
+// that drive's gifts.
+//
+// Every gift says how it came in (CardMark.js): by card through Stripe (the
+// card's brand mark; confirmed by Stripe, nothing to check), by QR scan from
+// GCash, Maya or a bank (a QR tile in the method's colour; you confirm it),
+// or in person (recorded by staff). "Came in through" shows one kind only.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FUNDS, giftWhen, jarPath, methodLabel, peso, phYear, receiptPath,
 } from '@/lib/giving';
-import { Field, Modal, Notice, Switch } from '@/components/social/kit';
-import { DeskHead, Drawer, DriveThumb, Pager, Pill, Strip, Tabs, pageOf } from '@/components/giving/desk';
+import { Field, Modal, Switch } from '@/components/social/kit';
+import { Drawer, DriveThumb, Pill, pageOf } from '@/components/giving/desk';
+import {
+  BRAND_NAMES, CHANNELS, CardFace, ChannelChip, IconCard, IconShield, PayTile, TestTag,
+  cardBrand, giftChannel, isTestCardGift, stripePaymentUrl,
+} from '@/components/giving/CardMark';
 import { visitorView } from '@/lib/insidePaths';
+import { joyCover, useDeskFit, useMeasure } from './useDeskFit';
+import { FitPager, IconExternal, IconFilter, IconPlus, IconSearch, Toast } from './fitParts';
 
 const API = '/api/giving/manage/gifts';
 const FORM_ID = 'gvg';
@@ -27,22 +43,60 @@ const STATUS = {
   failed: { tone: 'ba', label: 'Failed' },
   refunded: { tone: 'of', label: 'Refunded' },
 };
+const STATUS_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'pending', label: 'To confirm' },
+  { key: 'successful', label: 'Confirmed' },
+  { key: 'failed', label: 'Failed' },
+  { key: 'refunded', label: 'Refunded' },
+];
 const FUND_COLORS = { Tithes: 'var(--gd-f1)', Offering: 'var(--gd-f2)', Donation: 'var(--gd-f3)' };
+const CHANNEL_BAR = { card: 'var(--gc-card-bar)', qr: 'var(--gc-qr-bar)', person: 'var(--gc-person-bar)' };
 const FIXED_FUNDS = ['all', 'Tithes', 'Offering', 'drives'];
+const TZ = 'Asia/Manila';
 
 // "2026-11-26T15:30", in Philippine time, for <input type="datetime-local">.
 const phLocal = (iso) => {
   const d = iso ? new Date(iso) : new Date();
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(d).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 };
-const phMonth = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit' }).format(iso ? new Date(iso) : new Date());
-const monthName = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+const phMonth = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' }).format(iso ? new Date(iso) : new Date());
 const prevMonth = (ym) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return d.toISOString().slice(0, 7); };
+const DAY = new Intl.DateTimeFormat('en-US', { timeZone: TZ, month: 'short', day: 'numeric' });
+const shortDay = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? DAY.format(d) : ''; };
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 const isDonation = (g) => !!g.campaign_id || g.fund === 'Donation';
+const share = (v, total) => (total ? Math.round((v / total) * 100) : 0);
+
+// What "Paid through" says: the card and its last digits, or the method.
+const shortId = (id) => (id && id.length > 16 ? `${id.slice(0, 9)}…${id.slice(-4)}` : id || '');
+const payTitle = (g) => {
+  if (giftChannel(g) !== 'card') return methodLabel(g);
+  const b = cardBrand(g.method_name);
+  return `${b === 'card' ? 'Card' : BRAND_NAMES[b]}${g.card_last4 ? ` •••• ${g.card_last4}` : ''}`;
+};
+// Paid by GCash, Maya or QR Ph through HitPay (lib/givingHitpay). QR Ph cannot
+// be refunded through HitPay: the treasurer sends that back by hand.
+const byHitpay = (g) => !!g?.hitpay_payment_id;
+const hitpayRefundable = (g) => byHitpay(g) && !/QR Ph|InstaPay/i.test(String(g.method_name || ''));
+const paySub = (g) => {
+  if (giftChannel(g) === 'card') return `Stripe · ${shortId(g.stripe_payment_intent || g.stripe_session_id)}`;
+  if (byHitpay(g)) return `HitPay · ${shortId(g.hitpay_payment_id)}`;
+  if (g.reference_no) return `Ref ${g.reference_no}`;
+  return g.source === 'admin' ? `Recorded by ${g.recorded_by_name || 'staff'}` : 'No reference';
+};
+// The line under a status: who settled it.
+const statusBy = (g) => {
+  const card = giftChannel(g) === 'card';
+  if (g.status === 'successful') return card ? 'by Stripe' : g.confirmed_by_name ? `by ${g.confirmed_by_name}` : g.recorded_by_name ? `by ${g.recorded_by_name}` : '';
+  if (g.status === 'refunded') return card ? 'through Stripe' : hitpayRefundable(g) ? 'through HitPay' : '';
+  return '';
+};
+const CHANNEL_NOTE = { card: 'by card', qr: 'by QR scan', person: 'in person' };
+const CHANNEL_HEAD = { card: 'By card', qr: 'By QR scan', person: 'In person' };
 
 const blank = (methods) => ({
   amount: '',
@@ -106,9 +160,12 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
   // confirm first, when there are any (set once they load).
   const [filter, setFilter] = useState(fund !== 'all' ? 'all' : null);
   const [query, setQuery] = useState('');
+  const [channel, setChannel] = useState('all'); // 'all', 'card', 'qr' or 'person'
   const [page, setPage] = useState(1);
-  const [per, setPer] = useState(10);
+  const [rowsChoice, setRowsChoice] = useState('fit'); // 'fit', 25 or 50
   const [openId, setOpenId] = useState(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [form, setForm] = useState(null);
   const [pristine, setPristine] = useState('');
@@ -117,6 +174,23 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
   const [ask, setAsk] = useState(null); // { gift, action }
   const [askNote, setAskNote] = useState('');
   const [askEmail, setAskEmail] = useState(true);
+
+  // ---- The window: which layout, and how many rows fit ----
+  const [fitRef, fit] = useDeskFit();
+  const mode = fit.w && fit.w < 640 ? 'phone' : fit.w >= 1080 ? 'panel' : 'table';
+  const short = fit.h > 0 && fit.h < (mode === 'phone' ? 660 : 690);
+  const rowH = mode === 'phone' ? (short ? 60 : 64) : short ? 46 : 52;
+  const bodyRef = useRef(null);
+  const cardRef = useRef(null);
+  const boxRef = useRef(null);
+  const pagerRef = useRef(null);
+  const panelRef = useRef(null);
+  // shrink: how far the list stops short of the bottom, to end above Joy;
+  // n: rows that fit; joyPager: the pager runs under Joy (keep its right end
+  // clear); panelCover: how much of the details' bottom she covers.
+  const [lay, setLay] = useState({ shrink: 0, n: 0, joyPager: false, panelCover: 0, listW: 0 });
+  const layRef = useRef(lay);
+  layRef.current = lay;
 
   const load = useCallback(async () => {
     if (!actorId) return;
@@ -146,18 +220,22 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
     const c = driveById.get(g.campaign_id);
     return { id: g.campaign_id, title: c?.title || g.campaign_title || 'Donation drive', image: c?.image_url || c?.images?.[0] || null };
   };
+  const forText = (g) => driveOf(g)?.title || g.fund || 'Offering';
 
-  // The strip: what waits, this month against last, this year by fund.
+  // The summary: what waits, this year by how it came in and by fund.
   const sums = useMemo(() => {
     const month = phMonth();
     const before = prevMonth(month);
     const year = phYear();
-    const c = { pending: 0, successful: 0, failed: 0, refunded: 0, waiting: 0 };
+    const c = { pending: 0, successful: 0, failed: 0, refunded: 0, waiting: 0, waitingQr: 0 };
     const m = { now: 0, nowN: 0, prev: 0 };
     const y = { total: 0, n: 0, Tithes: 0, Offering: 0, Donation: 0 };
+    const ch = { card: { v: 0, n: 0 }, qr: { v: 0, n: 0 }, person: { v: 0, n: 0 } };
+    let testCards = 0;
     gifts.forEach((g) => {
       c[g.status] = (c[g.status] || 0) + 1;
-      if (g.status === 'pending') c.waiting += g.amount;
+      if (isTestCardGift(g)) testCards += 1;
+      if (g.status === 'pending') { c.waiting += g.amount; if (giftChannel(g) === 'qr') c.waitingQr += 1; }
       if (g.status !== 'successful') return;
       const gm = phMonth(g.given_at);
       if (gm === month) { m.now += g.amount; m.nowN += 1; }
@@ -165,23 +243,64 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
       if (phYear(g.given_at) === year) {
         y.total += g.amount; y.n += 1;
         y[isDonation(g) ? 'Donation' : g.fund === 'Tithes' ? 'Tithes' : 'Offering'] += g.amount;
+        const k = ch[giftChannel(g)];
+        k.v += g.amount; k.n += 1;
       }
     });
-    return { c, m, y, month, before, year };
+    return { c, m, y, ch, testCards, month, before, year };
   }, [gifts]);
   useEffect(() => { onPending?.(sums.c.pending); }, [sums.c.pending, onPending]);
 
-  const shown = gifts.filter((g) => {
+  // What a search looks through, once per gift rather than once per keystroke.
+  const hay = useMemo(() => {
+    const m = new Map();
+    gifts.forEach((g) => {
+      const brand = giftChannel(g) === 'card' ? BRAND_NAMES[cardBrand(g.method_name)] : '';
+      m.set(g.id, [g.donor_name, g.donor_email, g.reference_no, g.receipt_no, g.method_name, brand, g.card_last4, g.stripe_payment_intent, g.hitpay_payment_id, String(g.amount), peso(g.amount)]
+        .filter(Boolean).join(' ').toLowerCase());
+    });
+    return m;
+  }, [gifts]);
+  const q = useDeferredValue(query).trim().toLowerCase();
+
+  const shown = useMemo(() => gifts.filter((g) => {
     if (filter && filter !== 'all' && g.status !== filter) return false;
+    if (channel !== 'all' && giftChannel(g) !== channel) return false;
     if (fund === 'drives' && !isDonation(g)) return false;
     if ((fund === 'Tithes' || fund === 'Offering') && (g.fund !== fund || g.campaign_id)) return false;
     if (!FIXED_FUNDS.includes(fund) && g.campaign_id !== fund) return false;
-    const q = query.trim().toLowerCase();
-    return !q || [g.donor_name, g.donor_email, g.reference_no, g.receipt_no, g.method_name, String(g.amount), peso(g.amount)]
-      .filter(Boolean).join(' ').toLowerCase().includes(q);
-  });
+    return !q || (hay.get(g.id) || '').includes(q);
+  }), [gifts, filter, channel, fund, q, hay]);
+  // The counts on the tabs: each status within the kind chosen, each kind
+  // within the status chosen.
+  const counts = useMemo(() => {
+    const st = { all: 0, pending: 0, successful: 0, failed: 0, refunded: 0 };
+    const ch = { all: 0, card: 0, qr: 0, person: 0 };
+    gifts.forEach((g) => {
+      const k = giftChannel(g);
+      if (channel === 'all' || k === channel) { st.all += 1; st[g.status] = (st[g.status] || 0) + 1; }
+      if (!filter || filter === 'all' || g.status === filter) { ch.all += 1; ch[k] = (ch[k] || 0) + 1; }
+    });
+    return { st, ch };
+  }, [gifts, filter, channel]);
+
+  // Rows on a page: as many as fit, or 25 or 50 that scroll in the list.
+  const fitN = Math.max(1, lay.n || 8);
+  const per = mode === 'phone' || rowsChoice === 'fit' ? fitN : rowsChoice;
+  const scrolls = mode !== 'phone' && rowsChoice !== 'fit';
   // Back to the first page whenever what is shown changes.
-  useEffect(() => { setPage(1); }, [filter, fund, query, per]);
+  useEffect(() => { setPage(1); }, [filter, fund, query, channel]);
+  // When the rows on a page change (the window was resized), keep the first
+  // gift you were looking at on the page.
+  const lastPer = useRef(per);
+  useEffect(() => {
+    if (lastPer.current === per) return;
+    const first = (page - 1) * lastPer.current;
+    lastPer.current = per;
+    setPage(Math.floor(first / per) + 1);
+    // Only when `per` changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [per]);
   const paged = pageOf(shown, page, per);
   const drive = !FIXED_FUNDS.includes(fund) ? (driveById.get(fund) || null) : null;
 
@@ -236,6 +355,7 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
       if (!json.success) throw new Error(json.message || 'Could not delete it.');
       setGifts((list) => list.filter((g) => g.id !== gift.id));
       setOpenId(null);
+      setDrawerOpen(false);
       setNotice({ type: 'ok', text: `The gift ${gift.receipt_no} was deleted.` });
     } catch (err) {
       setNotice({ type: 'error', text: err.message });
@@ -294,148 +414,445 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
   };
 
   const method = form ? methods.find((m) => m.id === form.how) : null;
-  const change = sums.m.prev ? Math.round(((sums.m.now - sums.m.prev) / sums.m.prev) * 100) : null;
-  const open = openId ? gifts.find((g) => g.id === openId) : null;
+  const open = openId ? gifts.find((g) => g.id === openId) || null : null;
+  // Beside the list: the gift picked, or the first one on the page.
+  const panelGift = mode === 'panel' ? (open || paged.rows[0] || null) : null;
+  const colorOf = (g) => methods.find((m) => m.id === g.method_id)?.logo_color || null;
+  const pick = (g) => { setOpenId(g.id); if (mode !== 'panel') setDrawerOpen(true); };
+  const closeDrawer = () => { setDrawerOpen(false); setOpenId(null); };
+  // The drawer is for narrower windows: widening the window closes it, and
+  // narrowing it never opens one on its own.
+  useEffect(() => { setDrawerOpen(false); }, [mode]);
+
+  // ---- Measure: rows that fit, and Joy's corner ----
+  const notesKey = `${setupNote ? 1 : 0}${!setupNote && !emailReady && !loading ? 1 : 0}${!setupNote && sums.testCards > 0 ? 1 : 0}`;
+  useMeasure(() => {
+    const body = bodyRef.current;
+    const card = cardRef.current;
+    const box = boxRef.current;
+    if (!body || !card || !box) return;
+    const prev = layRef.current;
+    const b = body.getBoundingClientRect();
+    const c = card.getBoundingClientRect();
+    const pagerH = pagerRef.current ? pagerRef.current.offsetHeight : 0;
+    // How much of the list's full height Joy would cover, from the bottom.
+    const cover = joyCover(c, fit.joy, b.bottom);
+    const shrink = Math.max(0, cover - pagerH);
+    const room = Math.max(0, box.clientHeight - (shrink - prev.shrink));
+    const n = Math.max(1, Math.floor(room / rowH));
+    const panel = panelRef.current ? panelRef.current.getBoundingClientRect() : null;
+    const panelCover = panel ? joyCover(panel, fit.joy) : 0;
+    const next = { shrink, n, joyPager: cover > 0, panelCover, listW: Math.round(c.width) };
+    if (next.shrink !== prev.shrink || next.n !== prev.n || next.joyPager !== prev.joyPager || next.panelCover !== prev.panelCover || next.listW !== prev.listW) {
+      layRef.current = next;
+      setLay(next);
+    }
+  }, [bodyRef, cardRef, boxRef, panelRef], [mode, fit.h, fit.w, fit.joy, rowH, notesKey, !!drive, loading]);
+  const narrow = mode !== 'phone' && lay.listW > 0 && lay.listW < 760;
 
   const forCell = (g, close = false) => {
     const d = driveOf(g);
     if (!d) return g.fund || 'Offering';
     return (
       <button type="button" className="gd-drv" title={`${d.title}: show only its gifts`}
-        onClick={(e) => { e.stopPropagation(); onFund?.(d.id); if (close) setOpenId(null); }}>
+        onClick={(e) => { e.stopPropagation(); onFund?.(d.id); if (close) closeDrawer(); }}>
         <DriveThumb src={d.image} /><span className="gd-drv-name">{d.title}</span>
       </button>
     );
   };
 
-  return (
-    <div className="gd gd-page">
-      <DeskHead title="Gifts" sub="Confirm each gift once you find it in the church's account.">
-        <a className="gd-btn" href={visitorView('/donation')} target="_blank" rel="noopener noreferrer">View the giving page</a>
-        <button type="button" className="gd-btn is-primary" onClick={() => openForm()} disabled={!!setupNote || loading}>Record a gift</button>
-      </DeskHead>
-
-      {setupNote && <Notice notice={{ type: 'warn', text: setupNote }} />}
-      {!setupNote && !emailReady && !loading && (
-        <Notice notice={{ type: 'warn', text: 'Thank-you emails are not set up yet, so confirming a gift sends nothing. Until they are, copy the thank-you link from the gift\'s details and send it yourself.' }} />
-      )}
-
-      {!setupNote && (
-        <Strip
-          stats={[
-            {
-              k: 'To confirm',
-              v: peso(sums.c.waiting),
-              s: sums.c.pending ? <>{plural(sums.c.pending, 'gift')}<button type="button" className="gd-link" onClick={() => setFilter('pending')}>Review</button></> : 'Nothing waiting',
-              hot: sums.c.pending > 0,
-            },
-            {
-              k: `Confirmed in ${monthName(sums.month)}`,
-              v: peso(sums.m.now),
-              s: <>{plural(sums.m.nowN, 'gift')}{change != null && <span><b className={change >= 0 ? 'gd-up' : 'gd-down'}>{change >= 0 ? '+' : '−'}{Math.abs(change)}%</b> vs {monthName(sums.before)}</span>}</>,
-            },
-            { k: `Confirmed in ${sums.year}`, v: peso(sums.y.total), s: plural(sums.y.n, 'gift') },
-          ]}
-          split={{
-            label: `${sums.year} by fund`,
-            parts: [
-              { name: 'Tithes', value: sums.y.Tithes, color: FUND_COLORS.Tithes },
-              { name: 'Offerings', value: sums.y.Offering, color: FUND_COLORS.Offering },
-              { name: 'Donation drives', value: sums.y.Donation, color: FUND_COLORS.Donation },
-            ],
-          }}
-        />
-      )}
-
-      <Notice notice={notice} onClose={() => setNotice(null)} />
-
-      <section className="gd-card" aria-label="Gifts">
-        <div className="gd-tools-bar">
-          <Tabs
-            label="Status"
-            value={filter || 'all'}
-            onChange={setFilter}
-            items={[
-              { key: 'all', label: 'All', count: gifts.length },
-              { key: 'pending', label: 'To confirm', count: sums.c.pending },
-              { key: 'successful', label: 'Confirmed', count: sums.c.successful },
-              { key: 'failed', label: 'Failed', count: sums.c.failed },
-              { key: 'refunded', label: 'Refunded', count: sums.c.refunded },
-            ]}
-          />
-          <div className="gd-tools">
-            <select className="gd-input" value={fund} onChange={(e) => onFund?.(e.target.value)} aria-label="Fund">
-              <option value="all">All funds</option>
-              <option value="Tithes">Tithes</option>
-              <option value="Offering">Offering</option>
-              <option value="drives">All donation drives</option>
-              {campaigns.length > 0 && (
-                <optgroup label="One drive">
-                  {campaigns.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-                </optgroup>
-              )}
-            </select>
-            <input className="gd-input gd-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, email or reference" aria-label="Search gifts" />
-          </div>
-        </div>
-
-        {drive && (
-          <div className="gd-filter">
-            <DriveThumb src={drive.image_url || drive.images?.[0]} />
-            <span className="gd-filter-text">Gifts to <b>{drive.title}</b>: {peso(gifts.filter((g) => g.campaign_id === drive.id && g.status === 'successful').reduce((a, g) => a + g.amount, 0))} confirmed{drive.goal_amount ? ` of ${peso(drive.goal_amount)}` : ''}</span>
-            {onOpenDrives && <button type="button" className="gd-link" onClick={onOpenDrives}>Open drives</button>}
-            <button type="button" className="gd-link" onClick={() => onFund?.('all')}>Clear</button>
-          </div>
+  // ---- A gift's details: the same in the panel, the drawer and the sheet ----
+  const actionsFor = (g) => {
+    const ch = giftChannel(g);
+    const busy = busyId === g.id;
+    if (ch === 'card' && g.status !== 'pending') {
+      return g.status === 'successful' ? (
+        <>
+          {g.donor_email && <button type="button" className="gd-btn" onClick={() => act(g, 'resend')} disabled={busy}>Resend thank-you</button>}
+          <button type="button" className="gd-btn is-danger" onClick={() => openAsk(g, 'refund')} disabled={busy}>Refund through Stripe</button>
+        </>
+      ) : null;
+    }
+    return (
+      <>
+        {(g.status === 'pending' || g.status === 'failed') && (
+          <button type="button" className="gd-btn is-primary" onClick={() => openAsk(g, 'confirm')} disabled={busy}>{g.status === 'failed' ? 'Confirm it after all' : 'Confirm — it arrived'}</button>
         )}
+        {g.status === 'pending' && <button type="button" className="gd-btn" onClick={() => openAsk(g, 'fail')} disabled={busy}>Not found</button>}
+        {g.status === 'successful' && g.donor_email && <button type="button" className="gd-btn" onClick={() => act(g, 'resend')} disabled={busy}>Resend thank-you</button>}
+        {g.status === 'successful' && <button type="button" className="gd-btn" onClick={() => openAsk(g, 'refund')} disabled={busy}>Mark refunded</button>}
+        {g.status !== 'pending' && <button type="button" className="gd-btn" onClick={() => act(g, 'reopen')} disabled={busy}>Back to To confirm</button>}
+      </>
+    );
+  };
 
-        {loading ? (
-          <div className="gd-empty">Loading…</div>
-        ) : shown.length === 0 ? (
-          <div className="gd-empty">
-            {gifts.length === 0 && !setupNote ? (
-              <><strong>No gifts yet</strong>Tithes, offerings and donations sent online appear here, waiting for you to confirm them.</>
-            ) : !setupNote && (filter === 'pending' && !query && fund === 'all' ? <><strong>Nothing to confirm</strong>Every gift has been checked.</> : <><strong>No gifts match</strong>Try another status or fund, or clear the search.</>)}
-          </div>
-        ) : (
+  const detailsBody = (g) => {
+    const ch = giftChannel(g);
+    return (
+      <>
+        {ch === 'card' && (
           <>
-            <table className="gd-table">
-              <colgroup><col style={{ width: '22%' }} /><col /><col style={{ width: '17%' }} /><col style={{ width: '104px' }} /><col style={{ width: '124px' }} /><col style={{ width: '100px' }} /></colgroup>
-              <thead>
-                <tr><th scope="col">Giver</th><th scope="col">For</th><th scope="col">Paid through</th><th scope="col" className="gd-r">Amount</th><th scope="col">Status</th><th scope="col"><span className="gd-sr">Action</span></th></tr>
-              </thead>
-              <tbody>
-                {paged.rows.map((g) => (
-                  <tr
-                    key={g.id}
-                    className={`is-link ${g.status === 'pending' ? 'is-pending' : ''} ${g.status === 'failed' || g.status === 'refunded' ? 'is-off' : ''} ${busyId === g.id ? 'is-busy' : ''}`}
-                    onClick={() => setOpenId(g.id)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setOpenId(g.id); }}
-                    tabIndex={0}
-                    aria-label={`${peso(g.amount)} from ${who(g)}, ${STATUS[g.status]?.label}. Open details`}
-                  >
-                    <td className="gd-c1"><b>{who(g)}</b><small>{giftWhen(g.given_at, { short: true })}</small></td>
-                    <td className="gd-c2">{forCell(g)}</td>
-                    <td className="gd-c3">{methodLabel(g)}<small>{g.reference_no || (g.source === 'admin' ? `Recorded by ${g.recorded_by_name || 'staff'}` : 'No reference')}</small></td>
-                    <td className="gd-c4 gd-r gd-amt">{peso(g.amount)}</td>
-                    <td className="gd-c5"><Pill tone={STATUS[g.status]?.tone || 'wa'}>{STATUS[g.status]?.label || 'To confirm'}</Pill></td>
-                    <td className="gd-act">
-                      {g.status === 'pending' && (
-                        <button type="button" className="gd-btn is-primary is-small" onClick={(e) => { e.stopPropagation(); openAsk(g, 'confirm'); }} disabled={busyId === g.id}>Confirm</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pager total={shown.length} page={paged.page} per={per} onPage={setPage} onPer={setPer} />
+            <CardFace brand={g.method_name} last4={g.card_last4} name={g.donor_name || 'Anonymous'} test={isTestCardGift(g)} />
+            {g.status === 'successful' && (
+              <div className="gc-good" role="note"><IconShield size={18} /><span>Stripe confirmed this payment{g.email_sent_at ? ' and the thank-you went out on its own' : ''}. There is nothing to check.</span></div>
+            )}
+            {g.status === 'refunded' && (
+              <div className="gc-good is-off" role="note"><IconShield size={18} /><span>{g.status_note || 'Refunded through Stripe.'} It reaches the card in 5–10 days.</span></div>
+            )}
           </>
         )}
-      </section>
+        {ch === 'qr' && (
+          <div className="gc-how">
+            <PayTile gift={g} color={colorOf(g)} big />
+            <div>
+              <ChannelChip channel="qr" />
+              <b>{g.method_name || 'App transfer'}</b>
+              <p>{g.source === 'admin'
+                ? `Found in the church's ${g.method_name || 'account'} history and recorded by ${g.recorded_by_name || 'staff'}.`
+                : `The giver scanned the church's ${g.method_name || ''} QR, or sent to its number, and added the reference.`}</p>
+            </div>
+          </div>
+        )}
+        {ch === 'person' && (
+          <div className="gc-how">
+            <PayTile gift={g} big />
+            <div>
+              <ChannelChip channel="person" />
+              <b>{methodLabel(g)}, given in person</b>
+              <p>Recorded by {g.recorded_by_name || 'staff'}.</p>
+            </div>
+          </div>
+        )}
+        {g.status === 'pending' && ch !== 'card' && (
+          <div className="gd-check">
+            Find <b>{peso(g.amount)}</b> in the {g.method_name || 'account'} history{g.reference_no ? <> with reference <b>{g.reference_no}</b></> : ''}, then confirm.
+          </div>
+        )}
+        <dl className="gd-kv">
+          <div><dt>For</dt><dd>{forCell(g, true)}</dd></div>
+          <div><dt>Email</dt><dd>{g.donor_email || '—'}</dd></div>
+          <div><dt>Came in</dt><dd><ChannelChip channel={ch} />{isTestCardGift(g) && <TestTag />}</dd></div>
+          {ch === 'card' ? (
+            <>
+              <div><dt>Card</dt><dd>{payTitle(g)}</dd></div>
+              <div><dt>Stripe payment</dt><dd className="gc-mono">{g.stripe_payment_intent ? <>{shortId(g.stripe_payment_intent)}<button type="button" className="gd-copy" onClick={() => copyText(g.stripe_payment_intent)} aria-label="Copy the Stripe payment id">Copy</button></> : '—'}</dd></div>
+            </>
+          ) : (
+            <>
+              <div><dt>Paid through</dt><dd>{methodLabel(g)}</dd></div>
+              <div><dt>Reference</dt><dd>{g.reference_no ? <>{g.reference_no}<button type="button" className="gd-copy" onClick={() => copyText(g.reference_no)} aria-label="Copy the reference">Copy</button></> : '—'}</dd></div>
+            </>
+          )}
+          <div><dt>Receipt no.</dt><dd>{g.receipt_no}</dd></div>
+          <div><dt>{ch === 'card' ? 'Paid' : 'Sent'}</dt><dd>{giftWhen(g.given_at, { short: true })}</dd></div>
+          {g.source === 'admin' && <div><dt>Recorded by</dt><dd>{g.recorded_by_name || 'Staff'}</dd></div>}
+          {g.status === 'successful' && g.donor_email && <div><dt>Thank-you</dt><dd>{g.email_sent_at ? 'Emailed' : 'Not emailed'}</dd></div>}
+          {g.status_note && !(ch === 'card' && g.status === 'refunded') && <div><dt>Note</dt><dd>{g.status_note}</dd></div>}
+        </dl>
+        {g.message && <p className="gd-msg">&ldquo;{g.message}&rdquo;</p>}
+        {g.proof_url && (
+          <a className="gd-proof" href={g.proof_url} target="_blank" rel="noopener noreferrer" aria-label="Open the screenshot the giver sent">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={g.proof_url} alt="The screenshot the giver sent" />
+          </a>
+        )}
+        <div className="gd-dr-links">
+          <a className="gd-link" href={receiptPath(g.token)} target="_blank" rel="noopener noreferrer">View receipt</a>
+          {stripePaymentUrl(g) && <a className="gd-link" href={stripePaymentUrl(g)} target="_blank" rel="noopener noreferrer">Open in Stripe ↗</a>}
+          {g.status === 'successful' && <button type="button" className="gd-link" onClick={() => copyLink(g)}>Copy thank-you link</button>}
+          {/* A card gift's card and payment come from Stripe: not edited here. */}
+          {ch !== 'card' && <button type="button" className="gd-link" onClick={() => openForm(g)}>Edit details</button>}
+          <button type="button" className="gd-link is-danger" onClick={() => openAsk(g, 'delete')}>Delete</button>
+        </div>
+      </>
+    );
+  };
 
-      {open && (
+  // ---- The parts of the page ----
+  const phone = mode === 'phone';
+  const chanTotal = sums.ch.card.v + sums.ch.qr.v + sums.ch.person.v;
+  const showPending = () => { setChannel('all'); setFilter('pending'); };
+  const filtersOn = (channel !== 'all' ? 1 : 0) + (fund !== 'all' ? 1 : 0);
+  const fundSelect = (id, className) => (
+    <select id={id} className={className} value={fund} onChange={(e) => onFund?.(e.target.value)} aria-label={id ? undefined : 'Fund'}>
+      <option value="all">All funds</option>
+      <option value="Tithes">Tithes</option>
+      <option value="Offering">Offering</option>
+      <option value="drives">All donation drives</option>
+      {campaigns.length > 0 && (
+        <optgroup label="One drive">
+          {campaigns.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+        </optgroup>
+      )}
+    </select>
+  );
+  const channelSeg = (labelId) => (
+    <div className="gc-seg" role="group" aria-labelledby={labelId}>
+      <button type="button" aria-pressed={channel === 'all'} onClick={() => setChannel('all')}>All<em>{counts.ch.all}</em></button>
+      {CHANNELS.map((c) => (
+        <button key={c.key} type="button" aria-pressed={channel === c.key} onClick={() => setChannel(c.key)}
+          title={c.key === 'card' ? 'Card gifts never need confirming. Stripe already did.' : undefined}>
+          <c.Icon size={15} />{c.label}<em>{counts.ch[c.key] || 0}</em>
+        </button>
+      ))}
+    </div>
+  );
+  const search = (
+    <label className="gf-search">
+      <IconSearch />
+      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, reference or card ending" aria-label="Search gifts" />
+    </label>
+  );
+
+  const notes = [];
+  if (setupNote) notes.push(<div key="setup" className="gf-note is-warn" role="note">{setupNote}</div>);
+  if (!setupNote && !emailReady && !loading) {
+    notes.push(<div key="mail" className="gf-note is-warn" role="note">Thank-you emails are not set up yet, so confirming a gift sends nothing. Copy the thank-you link from a gift&apos;s details and send it yourself.</div>);
+  }
+  if (!setupNote && sums.testCards > 0) {
+    notes.push(<div key="test" className="gf-note" role="note"><IconCard size={16} /><span><b>Card giving is in Stripe test mode.</b> Card gifts tagged <TestTag /> moved no real money.</span></div>);
+  }
+
+  const summary = !setupNote && (
+    <section className="gf-sum" aria-label="Summary">
+      <div className={`gf-cell is-confirm ${sums.c.pending ? 'is-hot' : ''}`}>
+        <div className="gf-k"><span>To confirm{sums.c.pending > 0 && <span className="gf-k-n"> · {sums.c.pending}</span>}</span></div>
+        <div className="gf-v">{peso(sums.c.waiting)}</div>
+        <div className="gf-s"><span>{sums.c.pending ? plural(sums.c.pending, sums.c.waitingQr === sums.c.pending ? 'QR gift' : 'gift') : 'Nothing waiting'}</span></div>
+        {sums.c.pending > 0 && <button type="button" className="gf-review" onClick={showPending}>Review</button>}
+      </div>
+      {CHANNELS.map((c) => {
+        const v = sums.ch[c.key];
+        const pct = share(v.v, chanTotal);
+        const how = { card: 'confirmed by Stripe', qr: 'confirmed by you', person: 'recorded' }[c.key];
+        return (
+          <div key={c.key} className="gf-cell is-chan" title={`${plural(v.n, 'gift')} ${CHANNEL_NOTE[c.key]} in ${sums.year} · ${how}`}>
+            <div className="gf-k"><c.Icon size={14} /><span>{phone ? `${c.label} · ${sums.year}` : `${CHANNEL_HEAD[c.key]} in ${sums.year}`}<span className="gf-pct">{phone ? '' : ` · ${pct}%`}</span></span></div>
+            <div className="gf-v">{peso(v.v)}</div>
+            <div className="gf-s">
+              <span className="gf-share" role="img" aria-label={`${pct}% of this year's gifts`}><i style={{ width: `${pct}%`, background: CHANNEL_BAR[c.key] }}></i></span>
+              <span>{pct}% · {plural(v.n, 'gift')}</span>
+            </div>
+          </div>
+        );
+      })}
+      <div className="gf-cell is-fund">
+        <div className="gf-k"><span>{sums.year} by fund</span><span className="gf-k-total">{peso(sums.y.total)}</span></div>
+        <div className="gf-fund-bar" role="img" aria-label={`Tithes ${peso(sums.y.Tithes)}, offerings ${peso(sums.y.Offering)}, donation drives ${peso(sums.y.Donation)}`}>
+          {[['Tithes', sums.y.Tithes], ['Offering', sums.y.Offering], ['Donation', sums.y.Donation]].filter(([, v]) => v > 0).map(([k, v]) => (
+            <i key={k} style={{ flex: v, background: FUND_COLORS[k] }}></i>
+          ))}
+        </div>
+        <div className="gf-legend">
+          <span title={peso(sums.y.Tithes)}><i style={{ background: FUND_COLORS.Tithes }}></i>Tithes <b>{share(sums.y.Tithes, sums.y.total)}%</b></span>
+          <span title={peso(sums.y.Offering)}><i style={{ background: FUND_COLORS.Offering }}></i>Offerings <b>{share(sums.y.Offering, sums.y.total)}%</b></span>
+          <span title={peso(sums.y.Donation)}><i style={{ background: FUND_COLORS.Donation }}></i>Drives <b>{share(sums.y.Donation, sums.y.total)}%</b></span>
+        </div>
+      </div>
+    </section>
+  );
+
+  const empty = loading ? (
+    <div className="gf-empty">Loading…</div>
+  ) : shown.length === 0 ? (
+    <div className="gf-empty">
+      {gifts.length === 0 && !setupNote ? (
+        <><strong>No gifts yet</strong>Tithes, offerings and donations sent online appear here, waiting for you to confirm them.</>
+      ) : !setupNote && (filter === 'pending' && !query && fund === 'all' && channel !== 'card'
+        ? <><strong>Nothing to confirm</strong>Every gift has been checked.</>
+        : <><strong>No gifts match</strong>{channel !== 'all' ? `No gifts came in ${CHANNEL_NOTE[channel]} with this status or fund.` : 'Try another status or fund, or clear the search.'}</>)}
+    </div>
+  ) : null;
+
+  const rowsStyle = { '--gf-n': per };
+
+  const driveBanner = drive && (
+    <div className="gd-filter">
+      <DriveThumb src={drive.image_url || drive.images?.[0]} />
+      <span className="gd-filter-text">Gifts to <b>{drive.title}</b>: {peso(gifts.filter((g) => g.campaign_id === drive.id && g.status === 'successful').reduce((a, g) => a + g.amount, 0))} confirmed{drive.goal_amount ? ` of ${peso(drive.goal_amount)}` : ''}</span>
+      {onOpenDrives && !phone && <button type="button" className="gd-link" onClick={onOpenDrives}>Open drives</button>}
+      <button type="button" className="gd-link" onClick={() => onFund?.('all')}>Clear</button>
+    </div>
+  );
+
+  const pager = (
+    <FitPager
+      ref={pagerRef}
+      phone={phone}
+      total={shown.length}
+      page={paged.page}
+      per={per}
+      onPage={setPage}
+      rowsChoice={rowsChoice}
+      fitN={fitN}
+      onRows={phone ? null : setRowsChoice}
+      joy={lay.joyPager}
+      noun="gifts"
+    />
+  );
+
+  return (
+    <div ref={fitRef} className="gd gf" data-mode={mode} data-short={short ? '' : undefined}>
+      <header className="gf-head">
+        <div className="gf-head-text">
+          <h2 className="gf-title">Gifts</h2>
+          <p className="gf-sub gf-ell">Confirm QR gifts once you find them in the church&apos;s account. Card gifts confirm themselves through Stripe.</p>
+        </div>
+        <div className="gf-head-act">
+          <a className="gd-btn gf-ext" href={visitorView('/donation')} target="_blank" rel="noopener noreferrer"><IconExternal /><span className="gf-btn-text">View the giving page</span></a>
+          <button type="button" className="gd-btn is-primary" onClick={() => openForm()} disabled={!!setupNote || loading}>
+            <IconPlus /><span className="gf-btn-long">Record a gift</span><span className="gf-btn-short">Record</span>
+          </button>
+        </div>
+      </header>
+
+      {notes.length > 0 && <div className="gf-notes">{notes}</div>}
+      {summary}
+
+      {phone && (
+        <>
+          <div className="gf-ptabs" role="group" aria-label="Status">
+            {STATUS_TABS.map((t) => (
+              <button key={t.key} type="button" className="gf-ptab" aria-pressed={(filter || 'all') === t.key} onClick={() => setFilter(t.key)}>
+                {t.label}<em>{counts.st[t.key] || 0}</em>
+              </button>
+            ))}
+          </div>
+          <div className="gf-ptools">
+            {search}
+            <button type="button" className="gf-filters" onClick={() => setFiltersOpen(true)} aria-label={filtersOn ? `Filters, ${filtersOn} on` : 'Filters'}>
+              <IconFilter />Filters{filtersOn > 0 && <b>{filtersOn}</b>}
+            </button>
+          </div>
+        </>
+      )}
+
+      <div className="gf-body" ref={bodyRef}>
+        <section
+          ref={cardRef}
+          className={`gd-card gf-list ${narrow ? 'is-narrow' : ''}`}
+          aria-label="Gifts"
+          style={lay.shrink > 0 ? { '--gf-card-h': `calc(100% - ${lay.shrink}px)` } : undefined}
+        >
+          {!phone && (
+            <>
+              <div className="gf-bar">
+                <div className="gf-tabs" role="group" aria-label="Status">
+                  {STATUS_TABS.map((t) => (
+                    <button key={t.key} type="button" className="gf-tab" aria-pressed={(filter || 'all') === t.key} onClick={() => setFilter(t.key)}>
+                      {t.label}<em>{counts.st[t.key] || 0}</em>
+                    </button>
+                  ))}
+                </div>
+                {search}
+              </div>
+              <div className="gf-bar2">
+                <span className="gf-bar2-k" id="gvg-channel">Came in through</span>
+                {channelSeg('gvg-channel')}
+                <label className="gf-fund">Fund{fundSelect()}</label>
+              </div>
+            </>
+          )}
+          {driveBanner}
+          {!phone && (
+            <div className="gf-thead" aria-hidden="true">
+              <span>Giver</span><span className="gf-c-for">For</span><span>Paid through</span><span className="gf-c-amt">Amount</span><span>Status</span><span></span>
+            </div>
+          )}
+          <div ref={boxRef} className={`gf-box ${scrolls ? 'is-scroll' : ''}`}>
+            {empty || (
+              <ul className="gf-rows" style={rowsStyle}>
+                {paged.rows.map((g) => {
+                  const ch = giftChannel(g);
+                  const st = STATUS[g.status] || STATUS.pending;
+                  const on = !!panelGift && panelGift.id === g.id;
+                  const cls = `${g.status === 'pending' ? ' is-pending' : ''}${g.status === 'failed' || g.status === 'refunded' ? ' is-off' : ''}${busyId === g.id ? ' is-busy' : ''}${on ? ' is-on' : ''}`;
+                  const label = `${peso(g.amount)} from ${who(g)}, ${CHANNEL_NOTE[ch]}, ${st.label}. Open details`;
+                  if (phone) {
+                    return (
+                      <li key={g.id} className={`gf-prow${cls}`}>
+                        <button type="button" className="gf-open" onClick={() => pick(g)} aria-label={label}></button>
+                        <PayTile gift={g} color={colorOf(g)} />
+                        <span className="gf-prow-main">
+                          <span className="gf-prow-top"><b className="gf-ell">{who(g)}</b><b className="gf-amt">{peso(g.amount)}</b></span>
+                          <span className="gf-prow-sub">
+                            <span className="gf-ell">{[forText(g), payTitle(g), shortDay(g.given_at)].filter(Boolean).join(' · ')}</span>
+                            <Pill tone={st.tone}>{st.label}</Pill>
+                          </span>
+                        </span>
+                        {g.status === 'pending' && (
+                          <button type="button" className="gf-tick" onClick={() => openAsk(g, 'confirm')} disabled={busyId === g.id} aria-label={`Confirm ${peso(g.amount)} from ${who(g)}`}>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                          </button>
+                        )}
+                      </li>
+                    );
+                  }
+                  return (
+                    <li key={g.id} className={`gf-row${cls}`}>
+                      <button type="button" className="gf-open" onClick={() => pick(g)} aria-label={label} aria-current={on ? 'true' : undefined}></button>
+                      <span className="gf-c-giver">
+                        <b className="gf-ell">{who(g)}</b>
+                        <small className="gf-ell">{narrow ? `${shortDay(g.given_at)} · ${forText(g)}` : giftWhen(g.given_at, { short: true })}</small>
+                      </span>
+                      <span className="gf-c-for">{forCell(g)}</span>
+                      <span className="gf-c-pay">
+                        <span className="gc-pay">
+                          <PayTile gift={g} color={colorOf(g)} />
+                          <span className="gc-pay-text">
+                            <b>{payTitle(g)}</b>
+                            <span className="gc-pay-sub">
+                              <ChannelChip channel={ch} />
+                              {isTestCardGift(g) && <TestTag />}
+                              <span className="gc-pay-ref">{paySub(g)}</span>
+                            </span>
+                          </span>
+                        </span>
+                      </span>
+                      <span className="gf-c-amt">{peso(g.amount)}</span>
+                      <span className="gf-c-st"><Pill tone={st.tone}>{st.label}</Pill>{statusBy(g) && <small className="gf-ell">{statusBy(g)}</small>}</span>
+                      <span className="gf-c-act">
+                        {g.status === 'pending' && (
+                          <button type="button" className="gd-btn is-primary" onClick={() => openAsk(g, 'confirm')} disabled={busyId === g.id}>Confirm</button>
+                        )}
+                        {g.status === 'successful' && ch === 'card' && (
+                          <span className="gc-auto" title="Stripe confirmed this payment: nothing to check"><IconShield size={14} />Auto</span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          {pager}
+        </section>
+
+        {mode === 'panel' && (
+          <aside ref={panelRef} className="gd-card gf-panel" aria-label={panelGift ? `Gift from ${who(panelGift)}` : 'Gift details'}>
+            {panelGift ? (
+              <>
+                <div className="gf-p-head">
+                  <div className="gf-p-top"><Pill tone={STATUS[panelGift.status]?.tone || 'wa'}>{STATUS[panelGift.status]?.label || 'To confirm'}</Pill><span className="gf-p-no">{panelGift.receipt_no}</span></div>
+                  <div className="gf-p-big">{peso(panelGift.amount)}</div>
+                  <div className="gf-p-who">from <b>{who(panelGift)}</b></div>
+                  {(() => { const a = actionsFor(panelGift); return a ? <div className="gf-p-acts">{a}</div> : null; })()}
+                </div>
+                <div className="gf-p-body" style={lay.panelCover > 0 ? { paddingBottom: 14 + lay.panelCover } : undefined}>{detailsBody(panelGift)}</div>
+              </>
+            ) : (
+              <p className="gf-p-empty">{loading ? 'Loading…' : 'Pick a gift to see its details here.'}</p>
+            )}
+          </aside>
+        )}
+      </div>
+
+      <Toast notice={notice} onClose={() => setNotice(null)} />
+
+      {mode !== 'panel' && drawerOpen && open && (
         <Drawer
           label={`Gift from ${who(open)}`}
-          onClose={() => setOpenId(null)}
+          onClose={closeDrawer}
           head={(
             <>
               <Pill tone={STATUS[open.status]?.tone || 'wa'}>{STATUS[open.status]?.label}</Pill>
@@ -443,48 +860,34 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
               <div className="gd-dr-who">from {who(open)}</div>
             </>
           )}
-          foot={(
+          foot={actionsFor(open)}
+        >
+          {detailsBody(open)}
+        </Drawer>
+      )}
+
+      {filtersOpen && (
+        <Modal
+          small
+          title="Filters"
+          onClose={() => setFiltersOpen(false)}
+          footer={(
             <>
-              {(open.status === 'pending' || open.status === 'failed') && (
-                <button type="button" className="gd-btn is-primary" onClick={() => openAsk(open, 'confirm')} disabled={busyId === open.id}>{open.status === 'failed' ? 'Confirm it after all' : 'Confirm'}</button>
-              )}
-              {open.status === 'pending' && <button type="button" className="gd-btn" onClick={() => openAsk(open, 'fail')} disabled={busyId === open.id}>Not found</button>}
-              {open.status === 'successful' && open.donor_email && <button type="button" className="gd-btn" onClick={() => act(open, 'resend')} disabled={busyId === open.id}>Resend thank-you</button>}
-              {open.status === 'successful' && <button type="button" className="gd-btn" onClick={() => openAsk(open, 'refund')} disabled={busyId === open.id}>Mark refunded</button>}
-              {open.status !== 'pending' && <button type="button" className="gd-btn" onClick={() => act(open, 'reopen')} disabled={busyId === open.id}>Back to To confirm</button>}
+              <button type="button" className="sm-btn" onClick={() => { setChannel('all'); onFund?.('all'); }} disabled={!filtersOn}>Clear</button>
+              <button type="button" className="sm-btn is-primary" onClick={() => setFiltersOpen(false)}>Show {plural(shown.length, 'gift')}</button>
             </>
           )}
         >
-          {open.status === 'pending' && (
-            <div className="gd-check">
-              Find <b>{peso(open.amount)}</b> in the {open.method_name || 'account'} history{open.reference_no ? <> with reference <b>{open.reference_no}</b></> : ''}, then confirm.
+          <div className="gd gf-fsheet">
+            <div>
+              <p className="sm-label" id="gvg-fchannel">Came in through</p>
+              {channelSeg('gvg-fchannel')}
             </div>
-          )}
-          <dl className="gd-kv">
-            <div><dt>For</dt><dd>{forCell(open, true)}</dd></div>
-            <div><dt>Email</dt><dd>{open.donor_email || '—'}</dd></div>
-            <div><dt>Paid through</dt><dd>{methodLabel(open)}</dd></div>
-            <div><dt>Reference</dt><dd>{open.reference_no ? <>{open.reference_no}<button type="button" className="gd-copy" onClick={() => copyText(open.reference_no)} aria-label="Copy the reference">Copy</button></> : '—'}</dd></div>
-            <div><dt>Receipt no.</dt><dd>{open.receipt_no}</dd></div>
-            <div><dt>Sent</dt><dd>{giftWhen(open.given_at, { short: true })}</dd></div>
-            {open.source === 'admin' && <div><dt>Recorded by</dt><dd>{open.recorded_by_name || 'Staff'}</dd></div>}
-            {open.status === 'successful' && open.donor_email && <div><dt>Thank-you</dt><dd>{open.email_sent_at ? 'Emailed' : 'Not emailed'}</dd></div>}
-            {open.status_note && <div><dt>Note</dt><dd>{open.status_note}</dd></div>}
-          </dl>
-          {open.message && <p className="gd-msg">&ldquo;{open.message}&rdquo;</p>}
-          {open.proof_url && (
-            <a className="gd-proof" href={open.proof_url} target="_blank" rel="noopener noreferrer" aria-label="Open the screenshot the giver sent">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={open.proof_url} alt="The screenshot the giver sent" />
-            </a>
-          )}
-          <div className="gd-dr-links">
-            <a className="gd-link" href={receiptPath(open.token)} target="_blank" rel="noopener noreferrer">View receipt</a>
-            {open.status === 'successful' && <button type="button" className="gd-link" onClick={() => copyLink(open)}>Copy thank-you link</button>}
-            <button type="button" className="gd-link" onClick={() => openForm(open)}>Edit details</button>
-            <button type="button" className="gd-link is-danger" onClick={() => openAsk(open, 'delete')}>Delete</button>
+            <Field id="gvg-ffund" label="Fund">
+              {fundSelect('gvg-ffund', 'sm-input')}
+            </Field>
           </div>
-        </Drawer>
+        </Modal>
       )}
 
       {ask && (
@@ -493,7 +896,7 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
           title={{
             confirm: 'Confirm this gift?',
             fail: 'Mark this gift as failed?',
-            refund: 'Mark this gift as refunded?',
+            refund: giftChannel(ask.gift) === 'card' ? 'Refund this card gift?' : hitpayRefundable(ask.gift) ? 'Refund this HitPay gift?' : 'Mark this gift as refunded?',
             delete: 'Delete this gift?',
           }[ask.action]}
           onClose={() => { if (busyId !== ask.gift.id) setAsk(null); }}
@@ -508,7 +911,7 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
                 onClick={runAsk}
                 disabled={busyId === ask.gift.id}
               >
-                {busyId === ask.gift.id ? 'Working…' : { confirm: 'Yes, it arrived', fail: 'Mark as failed', refund: 'Mark as refunded', delete: 'Delete' }[ask.action]}
+                {busyId === ask.gift.id ? 'Working…' : { confirm: 'Yes, it arrived', fail: 'Mark as failed', refund: giftChannel(ask.gift) === 'card' ? 'Refund through Stripe' : hitpayRefundable(ask.gift) ? 'Refund through HitPay' : 'Mark as refunded', delete: 'Delete' }[ask.action]}
               </button>
             </>
           )}
@@ -533,6 +936,15 @@ export default function GiftsManager({ actorId, onPending, fund = 'all', onFund,
                   />
                 )}
               </>
+            )}
+            {ask.action === 'refund' && giftChannel(ask.gift) === 'card' && (
+              <p className="sm-confirm-text">Stripe sends {peso(ask.gift.amount)} back to the {payTitle(ask.gift)} card. The giver sees it in 5–10 days.</p>
+            )}
+            {ask.action === 'refund' && hitpayRefundable(ask.gift) && (
+              <p className="sm-confirm-text">HitPay sends {peso(ask.gift.amount)} back to the giver&apos;s {String(ask.gift.method_name || 'GCash').replace(/\s*\(HitPay\)$/, '')}.</p>
+            )}
+            {ask.action === 'refund' && byHitpay(ask.gift) && !hitpayRefundable(ask.gift) && (
+              <p className="sm-confirm-text">QR Ph payments cannot be refunded through HitPay. Send {peso(ask.gift.amount)} back to the giver yourself, then mark it here.</p>
             )}
             {(ask.action === 'fail' || ask.action === 'refund') && (
               <Field id="gvm-ask-note" label="A note for the giver" optional below={<p className="sm-hint">Shown on their receipt.</p>}>

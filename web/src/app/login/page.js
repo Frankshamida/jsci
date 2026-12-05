@@ -208,12 +208,19 @@ function LoginContent() {
         // Tapping the splash skips the rest (see onClick below).
         splashTimer.current = setTimeout(goToDashboard, 1600);
       } else {
-        showAlert(result.message || 'Invalid username or password', 'danger');
+        // In plain words: a wrong password says so, and a fault on our side
+        // never shows the server's own text.
+        const said = response.status === 401 ? 'That email and password don’t match. Try again, or use Forgot Password.'
+          : response.status >= 500 ? 'We couldn’t sign you in just now. Please try again in a minute.'
+            : (result.message || 'That email and password don’t match. Try again, or use Forgot Password.');
+        showAlert(said, 'danger');
         setLoading(false);
       }
     } catch (error) {
       console.error('Login error:', error);
-      showAlert('An error occurred. Please try again.', 'danger');
+      showAlert(typeof navigator !== 'undefined' && navigator.onLine === false
+        ? 'You are offline. Connect to the internet, then sign in again.'
+        : 'We couldn’t reach the server. Check your connection and try again.', 'danger');
       setLoading(false);
     }
   };

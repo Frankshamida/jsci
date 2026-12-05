@@ -4,6 +4,9 @@ import { requireMinistryUser, fullNameOf } from '@/lib/ministryAuth';
 import { shapeLineup, ministryKeys, churchDate, addDays } from '@/lib/ministryApp';
 import { limit, tooManyRequests } from '@/lib/rateLimiter';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // ============================================================
 // JSCI Ministry app - attendance by GPS
 // On a service or practice day, a Ministry Member at church marks themself

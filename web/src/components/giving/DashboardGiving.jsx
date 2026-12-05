@@ -7,13 +7,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GiveButton, GiveModal, loadGivingInfo, loadMethods } from './GiveModal';
+import { CardGlyph, GiveButton, GiveModal, WALLET_MAX, WALLET_MIN, loadGivingInfo, loadMethods, useGiveReturn } from './GiveModal';
+import { QrPhMark } from './PayMarks';
 import GivingJar from './GivingJar';
+import PayLogo from './PayLogo';
+import GiftFromPicture from './GiftFromPicture';
 import { useJarMeter } from './useJarMeter';
 import { useViewer } from '@/lib/viewer';
 import { useMyGifts } from '@/lib/givingClient';
 import {
-  MAX_AMOUNT, MIN_AMOUNT, PRESET_AMOUNTS, TITHE_FUNDS, campaignEnds, giftDate, giftTime, jarProps,
+  CARD_MAX, CARD_MIN, MAX_AMOUNT, MIN_AMOUNT, PRESET_AMOUNTS, TITHE_FUNDS, campaignEnds, giftDate, giftTime, jarProps,
   methodLabel, parseAmount, peso, phYear, receiptPath, verseFor,
 } from '@/lib/giving';
 import { DeskHead, DriveThumb, Pager, Pill, Strip, pageOf, sized } from './desk';
@@ -31,9 +34,9 @@ const GIVER_STATUS = {
 
 function MethodMark({ m }) {
   return (
-    <span className="gd-logo" style={{ background: m.logo_url ? '#fff' : m.logo_color || '#1e3a8a' }} aria-hidden="true">
+    <span className={`gd-logo${m.wallet ? ' is-wallet' : ''}`} style={{ background: m.logo_url || m.wallet ? '#fff' : m.logo_color || '#1e3a8a' }} aria-hidden="true">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {m.logo_url ? <img src={m.logo_url} alt="" /> : String(m.name || '?').trim().charAt(0).toUpperCase()}
+      {m.card ? <CardGlyph /> : m.wallet ? <QrPhMark /> : m.logo_url ? <img src={m.logo_url} alt="" /> : String(m.name || '?').trim().charAt(0).toUpperCase()}
     </span>
   );
 }
@@ -42,6 +45,8 @@ function MethodMark({ m }) {
 function Tithes({ onMy }) {
   const verse = verseFor(new Date().toDateString());
   const { viewer, ready } = useViewer();
+  // Back from HitPay with a tithe or offering: the window opens again by itself.
+  const [resume, clearResume] = useGiveReturn({ mode: 'tithes' });
   const { gifts } = useMyGifts(ready ? viewer : null);
   const [methods, setMethods] = useState(null);
   const [fund, setFund] = useState('Tithes');
@@ -69,6 +74,8 @@ function Tithes({ onMy }) {
     if (!value || value < MIN_AMOUNT) { setError('Choose or type an amount.'); return; }
     if (value > MAX_AMOUNT) { setError(`For more than ${peso(MAX_AMOUNT)}, please message the church office.`); return; }
     if (!method) { setError('Choose where you are sending it.'); return; }
+    if (method.card && (value < CARD_MIN || value > CARD_MAX)) { setError(`By card, a gift is from ${peso(CARD_MIN)} to ${peso(CARD_MAX)}.`); return; }
+    if (method.wallet && (value < WALLET_MIN || value > WALLET_MAX)) { setError(`Through GCash, Maya or QR Ph, a gift is from ${peso(WALLET_MIN)} to ${peso(WALLET_MAX)}.`); return; }
     setError('');
     setOpen(true);
   };
@@ -128,7 +135,7 @@ function Tithes({ onMy }) {
           </p>
         </aside>
       </div>
-      {open && <GiveModal mode="tithes" preset={{ fund, amount: value, methodId }} onClose={() => setOpen(false)} />}
+      {(open || resume) && <GiveModal mode="tithes" preset={{ fund, amount: value, methodId }} resume={open ? null : resume} onClose={() => { setOpen(false); clearResume(); }} />}
     </>
   );
 }
@@ -385,7 +392,7 @@ function MyGivingDesk({ onTab }) {
         ) : (
           <>
             <table className="gd-table">
-              <colgroup><col style={{ width: '20%' }} /><col /><col style={{ width: '18%' }} /><col style={{ width: '104px' }} /><col style={{ width: '120px' }} /><col style={{ width: '84px' }} /></colgroup>
+              <colgroup><col style={{ width: '18%' }} /><col /><col style={{ width: '24%' }} /><col style={{ width: '104px' }} /><col style={{ width: '120px' }} /><col style={{ width: '84px' }} /></colgroup>
               <thead>
                 <tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Paid through</th><th scope="col" className="gd-r">Amount</th><th scope="col">Status</th><th scope="col"><span className="gd-sr">Receipt</span></th></tr>
               </thead>
@@ -400,7 +407,7 @@ function MyGivingDesk({ onTab }) {
                           ? <span className="gd-drv"><DriveThumb src={photos[g.campaign_id]} /><span className="gd-drv-name">{g.campaign_title || 'Donation drive'}</span></span>
                           : g.fund || 'Offering'}
                       </td>
-                      <td className="gd-c3">{methodLabel(g)}<small>{g.reference_no || 'No reference'}</small></td>
+                      <td className="gd-c3"><span className="gp-paid"><PayLogo gift={g} /><span className="gp-paid-text">{methodLabel(g)}<small>{g.reference_no || 'No reference'}</small></span></span></td>
                       <td className="gd-c4 gd-r gd-amt">{peso(g.amount)}</td>
                       <td className="gd-c5"><Pill tone={st.tone}>{st.label}</Pill></td>
                       <td className="gd-act"><a className="gd-link" href={receiptPath(g.token)} target="_blank" rel="noopener noreferrer">Receipt</a></td>
@@ -413,6 +420,11 @@ function MyGivingDesk({ onTab }) {
           </>
         )}
       </section>
+      {/* A gift sent before signing in, or with no account: add it from the
+          Gift QR or a screenshot of its receipt (GiftFromPicture). */}
+      <div className="gv-gfp-slot">
+        <GiftFromPicture viewer={viewer} onAdded={() => reload({ quiet: true })} />
+      </div>
     </>
   );
 }

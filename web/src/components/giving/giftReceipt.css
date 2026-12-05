@@ -1,0 +1,29 @@
+/* /giving/receipt/<token>: the words and buttons on the left, the receipt
+   (components/receipts/Receipt) on the right, in the dark band - which is
+   dark in both modes, so the white paper reads the same either way. */
+
+.gv-rcp-head { padding: 112px 0 72px; min-height: 70vh; }
+.gv-rcp-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 56px; }
+.gv-rcp-intro { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.gv-rcp-intro h1 { margin: 0; }
+.gv-rcp-intro p { margin: 0; max-width: 460px; }
+.gv-rcp-crumb { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: rgba(255, 255, 255, 0.66); }
+.gv-rcp-crumb a { color: var(--accent, #ffc300) !important; text-decoration: none; }
+.gv-rcp-crumb a:hover { text-decoration: underline; }
+.gv-rcp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 6px; }
+.gv-rcp-actions .gv-btn { min-height: 48px; }
+.gv-rcp-actions .gv-btn i { margin-right: 4px; }
+.gv-rcp-head .gv-btn.gv-rcp-ghost { background: transparent; border-color: rgba(255, 255, 255, 0.28); color: #f4f1ea !important; }
+.gv-rcp-head .gv-btn.gv-rcp-ghost:hover { border-color: var(--accent, #ffc300); }
+.gv-rcp-note { flex-basis: 100%; font-size: 0.88rem; color: #b8e6c8; }
+.gv-rcp-note.is-bad { color: #ffb4a8; }
+.gv-rcp-links { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.gv-rcp-links a { display: inline-flex; align-items: center; min-height: 44px; font-size: 0.95rem; font-weight: 600; color: #f4d58a !important; text-decoration: none; }
+.gv-rcp-links a:hover { color: #ffe3a3 !important; text-decoration: underline; }
+.gv-rcp-paper { flex: 0 1 440px; min-width: 0; max-width: 100%; margin: 0 auto; }
+
+@media (max-width: 860px) {
+  .gv-rcp-head { padding: 96px 0 48px; }
+  .gv-rcp-grid { gap: 32px; }
+  .gv-rcp-paper { flex-basis: 100%; }
+}

@@ -30,7 +30,8 @@ export async function listVisibleChannels() {
     .eq('is_active', true)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true });
-  return data || [];
+  // Card is paid in Stripe's window, which only events (and giving) do.
+  return (data || []).filter((m) => m.category !== 'card' && m.category !== 'hitpay');
 }
 
 // The channels one item accepts, as live rows in the order they were ticked.

@@ -66,9 +66,15 @@ export function ministryKeysOf(user) {
   return keys;
 }
 
+// A Praise And Worship meeting includes Media: Lyrics, Live and Technical
+// serve every Sunday with the singers, musicians and dancers.
+const PAW_KEY = ministryKey('Praise And Worship');
+const MEDIA_KEY = ministryKey('Media');
 const isFor = (user, row) => {
   const mine = ministryKeysOf(user);
-  return splitMinistries(row.ministry).some((m) => mine.has(ministryKey(m)));
+  const wanted = new Set(splitMinistries(row.ministry).map(ministryKey));
+  if (wanted.has(PAW_KEY)) wanted.add(MEDIA_KEY);
+  return [...wanted].some((k) => mine.has(k));
 };
 
 export const canSee = (user, row) => Boolean(user && row && (isStaff(user) || row.created_by === user.id || isFor(user, row)));
@@ -149,9 +155,50 @@ export async function notify(userIds, { title, message, type = 'info' }) {
   }));
   if (!rows.length) return 0;
   try {
-    const { error } = await supabaseAdmin.from('notifications').insert(rows);
+    let { error } = await supabaseAdmin.from('notifications').insert(rows);
+    // A database whose type rule predates the newer types: save as info.
+    if (error && (error.code === '23514' || /type_check/i.test(error.message || ''))) {
+      ({ error } = await supabaseAdmin.from('notifications').insert(rows.map((r) => ({ ...r, type: ['info', 'success', 'warning', 'danger'].includes(r.type) ? r.type : 'info' }))));
+    }
     return error ? 0 : rows.length;
   } catch {
     return 0;
   }
+}
+
+// ---- Clashes with worship ----
+// A meeting for Praise And Worship or Media that lands on a practice (within
+// two hours of its start) or on Sunday morning service. Times are Manila.
+const MANILA = 'Asia/Manila';
+const manilaParts = (iso) => {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: MANILA, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' });
+  const p = Object.fromEntries(f.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, minutes: (Number(p.hour) % 24) * 60 + Number(p.minute), weekday: p.weekday };
+};
+// "4:00 PM", "16:00", "4pm" -> minutes after midnight, or null.
+export function clockMinutes(text) {
+  const m = String(text || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?\s*m?\.?$/i);
+  if (!m) return null;
+  let h = Number(m[1]) % 24;
+  const min = Number(m[2] || 0);
+  if (m[3]) { h %= 12; if (/p/i.test(m[3])) h += 12; }
+  return h * 60 + min;
+}
+const clockLabel = (mins) => { const h = Math.floor(mins / 60); const m = mins % 60; return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+
+/** What a worship meeting at `iso` would clash with: a sentence, or null. */
+export async function worshipClash(iso, ministries) {
+  const keys = new Set((ministries || []).map(ministryKey));
+  if (!keys.has(PAW_KEY) && !keys.has(MEDIA_KEY)) return null;
+  const at = manilaParts(iso);
+  if (at.weekday === 'Sun' && at.minutes >= 6 * 60 && at.minutes < 13 * 60) return 'That is during Sunday service.';
+  const { data } = await supabaseAdmin.from('schedules').select('schedule_date, practice_date, practice_time').eq('practice_date', at.date);
+  for (const s of data || []) {
+    const start = clockMinutes(s.practice_time);
+    if (start == null || Math.abs(start - at.minutes) < 120) {
+      const day = new Date(`${s.schedule_date}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      return `Practice for ${day} is that day${start != null ? ` at ${clockLabel(start)}` : ''}.`;
+    }
+  }
+  return null;
 }

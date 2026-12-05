@@ -50,6 +50,7 @@ export async function POST(request) {
     return NextResponse.json({ success: true, data: userData });
   } catch (error) {
     console.error('Login error:', error);
-    return NextResponse.json({ success: false, message: 'Server error: ' + error.message }, { status: 500 });
+    // Logged above; the person never sees the server's own words.
+    return NextResponse.json({ success: false, message: 'We couldn’t sign you in just now. Please try again in a minute.' }, { status: 500 });
   }
 }

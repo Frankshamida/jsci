@@ -19,6 +19,8 @@ import GiftsManager from './GiftsManager';
 import CampaignsManager from './CampaignsManager';
 import '@/components/social/social.css';
 import './givingAdmin.css';
+// Both pages fit the window, with no page scroll (useDeskFit.js).
+import './givingFit.css';
 
 export const GIVING_TABS = ['gifts', 'drives'];
 

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { cacheInvalidate } from '@/lib/serverCache';
+import { paidByCard, refundEventCard } from '@/lib/eventStripe';
+import { paidByWallet, refundEventWallet } from '@/lib/eventHitpay';
 
 const EVENT_MANAGER_ROLES = ['Admin', 'Super Admin'];
 const PENDING_ALERTS_KEY = 'events:pending-registrations';
@@ -218,6 +220,23 @@ export async function PATCH(request) {
     }
 
     const amount = refundAmount != null && refundAmount !== '' ? Number(refundAmount) : refundableAmount(reg);
+    // Paid by card: the money goes back through Stripe first, so "Refunded"
+    // is never only a label. Stripe's refund id is not needed - the payment's
+    // own reference already ties the two together.
+    const byCard = paidByCard(reg);
+    if (byCard && Number(amount) > 0) {
+      const back = await refundEventCard(reg, amount);
+      if (!back.ok) return NextResponse.json({ success: false, message: back.message }, { status: 502 });
+    }
+    // Paid by GCash through HitPay: the same, through HitPay. QR Ph cannot be
+    // refunded there, so it is marked and the office sends it back by hand.
+    const byWallet = !byCard && paidByWallet(reg);
+    let walletNote = null;
+    if (byWallet && Number(amount) > 0) {
+      const back = await refundEventWallet(reg, amount);
+      if (!back.ok) return NextResponse.json({ success: false, message: back.message }, { status: 502 });
+      walletNote = back.manual ? 'QR Ph through HitPay: send it back by hand' : 'Refunded through HitPay';
+    }
     const { error } = await supabase
       .from('event_registrations')
       .update({
@@ -226,7 +245,7 @@ export async function PATCH(request) {
         cancel_reviewed_by: actor.id,
         cancel_reviewed_by_name: actorName,
         refund_amount: Number.isFinite(amount) ? amount : 0,
-        refund_reference: (refundReference || '').trim() || null,
+        refund_reference: (refundReference || '').trim() || (byCard ? 'Refunded to the card through Stripe' : walletNote),
         refund_note: (note || '').trim() || null,
         // Refunded means it is over: the seat goes back to the event and the row
         // goes to the recycle bin, where a delete can still be undone.
@@ -241,7 +260,9 @@ export async function PATCH(request) {
 
     cacheInvalidate(PENDING_ALERTS_KEY);
     await logAudit(actor, 'refund_cancel_registration', registrationId, `₱${amount}${refundReference ? ` · ref ${refundReference}` : ''}`);
-    return NextResponse.json({ success: true, message: 'Refund recorded and the registration was cancelled.' });
+    return NextResponse.json({ success: true, message: byCard && Number(amount) > 0
+      ? 'Refunded to their card through Stripe, and the registration was cancelled.'
+      : 'Refund recorded and the registration was cancelled.' });
   } catch (e) {
     return NextResponse.json({ success: false, message: e.message }, { status: 500 });
   }

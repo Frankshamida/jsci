@@ -4,10 +4,12 @@
 
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { loadActor, canSee, loadPeople, loadRsvps, shapeMeeting } from '@/lib/meetingsServer';
-import { RSVP_CHOICES, STILL_ON_MS } from '@/lib/meetings';
+import { loadActor, canSee, loadPeople, loadRsvps, shapeMeeting, notify, fullName } from '@/lib/meetingsServer';
+import { RSVP_CHOICES, STILL_ON_MS, whenLabel } from '@/lib/meetings';
 
 export const dynamic = 'force-dynamic';
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
 
 const bad = (message, status = 400) => NextResponse.json({ success: false, message }, { status });
 
@@ -37,9 +39,21 @@ export async function POST(request) {
       return bad('This meeting has already happened.');
     }
 
+    const { data: before } = await supabaseAdmin.from('meeting_rsvps').select('status')
+      .eq('meeting_id', row.id).eq('user_id', user.id).maybeSingle();
     const { error } = await supabaseAdmin.from('meeting_rsvps')
       .upsert({ meeting_id: row.id, user_id: user.id, status }, { onConflict: 'meeting_id,user_id' });
     if (error) throw error;
+
+    // A "Can't go" reaches the organizer at once, not only when they open
+    // Who's coming.
+    if (status === 'Not Going' && before?.status !== 'Not Going' && row.created_by && row.created_by !== user.id) {
+      await notify([row.created_by], {
+        title: `${fullName(user)} can't go: ${row.title}`,
+        message: `${whenLabel(row.meeting_date)}.`,
+        type: 'warning',
+      });
+    }
 
     const [people, rsvps] = await Promise.all([loadPeople(), loadRsvps([row.id])]);
     const data = shapeMeeting(row, { viewer: user, people, rsvps: rsvps.get(row.id) || [] });

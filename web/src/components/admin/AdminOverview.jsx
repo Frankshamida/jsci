@@ -18,7 +18,8 @@ import { useHomeSections } from '@/components/HomeSectionsProvider';
 import './adminOverview.css';
 
 const TZ = 'Asia/Manila';
-const RANGES = [3, 6, 12];
+// The chart periods, in months; the first is the default.
+const RANGES = [4, 6, 12];
 const RANGE_KEY = 'sh-admin-home-range';
 const ANIM_MS = 2200;
 
@@ -417,7 +418,7 @@ export default function AdminOverview({ userId, firstname, isSuper, active, go, 
     try {
       const [res, usage] = await Promise.all([
         fetch(`/api/admin/overview?actorId=${encodeURIComponent(userId)}`, { cache: 'no-store' }),
-        isSuper ? fetch('/api/cloudinary/usage').then((r) => r.json()).catch(() => null) : null,
+        isSuper ? fetch(`/api/cloudinary/usage?actorId=${encodeURIComponent(userId)}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null) : null,
       ]);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) throw new Error(json.message || 'Your dashboard could not be loaded.');
@@ -441,7 +442,7 @@ export default function AdminOverview({ userId, firstname, isSuper, active, go, 
 // ---- What it draws, from the route's answer (null while loading) ----
 
 export function AdminOverviewView({ data, storage, error, onRetry, firstname, isSuper, go, canOpen }) {
-  const [range, setRange] = useState(3);
+  const [range, setRange] = useState(RANGES[0]);
   const [tables, setTables] = useState({});
   const [anim, setAnim] = useState(true); // the charts draw in
   const [intro, setIntro] = useState(true); // the first load only: attention and figures too

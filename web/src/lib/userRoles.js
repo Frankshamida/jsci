@@ -7,7 +7,7 @@
 // role change deletes. An account can hold several roles (users.role plus
 // users.additional_roles); each detail is kept while ANY held role owns it.
 // ============================================
-import { ROLES, ASSIGNABLE_ROLES, LEGACY_ROLES, SONG_LEADER_POSITION, SCHEDULE_PLOTTER_POSITION, splitSubRole, getUserRoles, roleRank, canAccessSection } from './permissions';
+import { ROLES, GIVABLE_ROLES, LEGACY_ROLES, SONG_LEADER_POSITION, SCHEDULE_PLOTTER_POSITION, splitSubRole, getUserRoles, roleRank, canAccessSection } from './permissions';
 
 const PAW = 'Praise And Worship';
 
@@ -135,14 +135,14 @@ const MEMBERSHIP_ROLES = [ROLES.CHURCH_MEMBER, ROLES.MINISTRY_MEMBER];
 
 /**
  * The roles a Super Admin may add on top of an account's main role. Nothing
- * for a Guest (they get a main role first), never Guest, nothing held
- * already, and no second kind of membership.
+ * for a Guest (they get a main role first), never Guest or Super Admin (there
+ * is only one), nothing held already, and no second kind of membership.
  */
 export function getAddableRoles(user) {
   if (!user?.role || user.role === ROLES.GUEST) return [];
   const held = getUserRoles(user);
   const hasMembership = held.some((r) => MEMBERSHIP_ROLES.includes(r));
-  return ASSIGNABLE_ROLES.filter((r) => r !== ROLES.GUEST
+  return GIVABLE_ROLES.filter((r) => r !== ROLES.GUEST
     && !held.includes(r)
     && !(hasMembership && MEMBERSHIP_ROLES.includes(r)));
 }

@@ -60,3 +60,36 @@ export function sameAddon(held, offered) {
   return String(held.question || '').trim().toLowerCase() === String(offered.question || '').trim().toLowerCase()
     && !!String(held.question || '').trim();
 }
+
+/**
+ * Is this the event's accommodation extra - the one the event form's
+ * Accommodation tab looks after (hotel, map pin, price), rather than one of
+ * the ordinary Add-On Questions? Read from the wording, the same way the
+ * rest of this file reads it: "Accommodation", "Do you want accommodation?"
+ * and "Accommodation (2 nights)" all are; "Extra bed" is not. Narrower than
+ * lib/rooms' test on purpose - that one decides who gets a bed, this one only
+ * which tab an extra is edited in.
+ *
+ * @param {{question?: string}} addon
+ * @returns {boolean}
+ */
+export function isStayAddon(addon) {
+  return /^accommodation\b/.test(addonKey(addon?.question));
+}
+
+/**
+ * A map link for a place attendees stay at: the pin when there is one, else
+ * the name and address as a search. Null when there is nothing to find.
+ *
+ * @param {{accommodation_latitude?: number, accommodation_longitude?: number, accommodation_hotel?: string, accommodation_address?: string}} evt
+ * @returns {string|null}
+ */
+export function stayMapUrl(evt) {
+  const lat = Number(evt?.accommodation_latitude);
+  const lng = Number(evt?.accommodation_longitude);
+  const pinned = evt?.accommodation_latitude != null && evt?.accommodation_longitude != null
+    && Number.isFinite(lat) && Number.isFinite(lng);
+  if (pinned) return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+  const words = [evt?.accommodation_hotel, evt?.accommodation_address].filter(Boolean).join(', ').trim();
+  return words ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(words)}` : null;
+}

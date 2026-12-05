@@ -6,6 +6,10 @@ import ProofDrop from '@/components/ProofDrop';
 import { isImageProof, isPdfProof, proofFileName } from '@/lib/proofFile';
 import { bedWaitDue } from '@/lib/rooms';
 import { receiptOf, receiptPeso } from '@/lib/receipt';
+import Receipt from '@/components/receipts/Receipt';
+import { useBranding } from '@/components/BrandingProvider';
+import { eventReceiptNo, methodMark, receiptBrand, receiptMoney, receiptWhen, receiptWords } from '@/lib/receiptKit';
+import { printReceipt } from '@/lib/printReceipt';
 import './eventPayments.css';
 
 // Event -> Payments (Super Admin). One sum of money, and the attendees it pays
@@ -1052,7 +1056,9 @@ export default function EventPaymentsTab({
 const signedPeso = receiptPeso;
 const TAG_ICON = { exempt: 'fa-id-badge', free: 'fa-gift', discount: 'fa-tag', info: 'fa-user-pen' };
 
-function RecordReceipt({ rec, regById, eventTitle, onClose, formatName, formatChurch, showToast }) {
+function RecordReceipt({ rec, regById, eventTitle, onClose, formatName, formatChurch }) {
+  const siteBrand = useBranding();
+  const brand = useMemo(() => receiptBrand(siteBrand), [siteBrand]);
   const items = Array.isArray(rec.items) ? rec.items : [];
   const cash = rec.kind === 'cash';
   const fromReg = rec.source === 'registration';
@@ -1067,6 +1073,9 @@ function RecordReceipt({ rec, regById, eventTitle, onClose, formatName, formatCh
   });
   const by = fromReg ? (rec.recorded_by_name ? `verified by ${formatName(rec.recorded_by_name)}` : 'verified')
     : `recorded by ${formatName(rec.recorded_by_name) || 'Super Admin'}`;
+  // Paid in full for everybody on it, or only part for somebody.
+  const partial = people.some((p) => p.reg && cents(p.paid - p.bed) < cents(p.total));
+  const receiptNo = eventReceiptNo(rec.id, rec.created_at);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -1074,35 +1083,49 @@ function RecordReceipt({ rec, regById, eventTitle, onClose, formatName, formatCh
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // The receipt (components/receipts/Receipt), as every receipt in the app is
+  // drawn: the amount (in words too, for cash), who it was from, how it came,
+  // who was paid for, and who received it.
+  const r = {
+    kind: cash ? 'Cash receipt' : 'Payment receipt',
+    noun: 'payment',
+    no: receiptNo,
+    amount: receiptMoney(rec.total_amount),
+    words: cash ? receiptWords(rec.total_amount) : '',
+    purpose: eventTitle,
+    status: partial ? 'Partial' : 'Paid',
+    tone: partial ? 'part' : 'ok',
+    rows: [
+      { label: 'Date', value: receiptWhen(rec.created_at) },
+      cash
+        ? { label: 'Cash from', value: formatName(rec.holder_name) }
+        : fromReg
+          ? { label: 'Sent by', value: formatName(rec.sender_name) || 'The attendee' }
+          : { label: 'Sent to', value: rec.recipient_name },
+      { label: 'Paid through', value: cash ? 'Cash' : rec.bank_name, mark: cash ? 'cash' : methodMark({ method_name: rec.bank_name }) },
+      !cash && rec.reference ? { label: 'Reference', value: rec.reference, mono: true } : null,
+    ].filter(Boolean),
+    itemsTitle: 'Paid for',
+    items: people.map((p) => ({
+      name: formatName(p.it.name),
+      sub: [
+        formatChurch(p.it.church),
+        ...p.tags.map((t) => t.text),
+        p.bed > 0 ? `incl. ${receiptMoney(p.bed)} accommodation` : '',
+        !p.reg ? 'No longer on the event' : (cents(p.paid - p.bed) < cents(p.total) ? `of ${receiptMoney(p.total)}` : ''),
+      ].filter(Boolean).join(' · '),
+      amount: receiptMoney(p.paid),
+    })),
+    totals: [{ label: cash ? 'Total money on hand' : 'Total amount sent', value: receiptMoney(rec.total_amount), strong: true }],
+    notes: rec.notes ? [`Notes: ${rec.notes}`] : [],
+    seal: 'sign',
+    signer: formatName(rec.recorded_by_name) || '',
+    signerRole: fromReg ? 'Verified by' : 'Received by',
+  };
+  const elementId = `pay-receipt-${rec.id}`;
   const print = () => {
-    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const row = (label, amount, cls = '') => `<tr class="${cls}"><td>${esc(label)}</td><td class="amt">${esc(signedPeso(amount))}</td></tr>`;
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Receipt - ${esc(title)}</title>
-<style>
-  body { font-family: Arial, sans-serif; color: #222; max-width: 440px; margin: 24px auto; padding: 0 16px; font-size: 13px; }
-  h1 { font-size: 17px; margin: 0; } .sub { color: #666; margin: 2px 0 14px; } .ref { margin: 0 0 12px; }
-  h2 { font-size: 13px; margin: 14px 0 2px; } .church { color: #777; font-size: 11px; margin-bottom: 4px; }
-  .tags { margin: 0 0 4px; } .tag { display: inline-block; margin: 0 4px 3px 0; padding: 1px 7px; border: 1px solid #999; border-radius: 9px; font-size: 10px; font-weight: bold; }
-  .tag.exempt { border-color: #1d5f9c; color: #1d5f9c; } .tag.free { border-color: #15803d; color: #15803d; } .tag.discount { border-color: #b45309; color: #b45309; }
-  .note { color: #15803d; font-size: 11px; } .deduct td { color: #15803d; }
-  table { width: 100%; border-collapse: collapse; } td { padding: 3px 0; } .amt { text-align: right; white-space: nowrap; }
-  .paid td { border-top: 1px dashed #bbb; font-weight: bold; } .grand td { border-top: 2px solid #222; font-size: 15px; font-weight: bold; padding-top: 6px; }
-  .notes { margin-top: 12px; color: #444; white-space: pre-wrap; } .muted { color: #777; font-size: 11px; margin-top: 12px; }
-</style></head><body>
-<h1>${esc(eventTitle)}</h1>
-<div class="sub">${esc(title)} · ${esc(stamp(rec.created_at))} · ${esc(by)}</div>
-${!cash && rec.reference ? `<div class="ref">Reference: <b>${esc(rec.reference)}</b></div>` : ''}
-${people.map((p) => `<h2>${esc(formatName(p.it.name))}</h2><div class="church">${esc(formatChurch(p.it.church) || '')}</div>${p.tags.length ? `<div class="tags">${p.tags.map((t) => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}</div>` : ''}<table>${p.lines.map((l) => `<tr class="${l.deduct ? 'deduct' : ''}"><td>${esc(l.label)}${l.tag ? ` <span class="note">(${esc(l.tag)})</span>` : ''}</td><td class="amt">${esc(signedPeso(l.amount))}</td></tr>`).join('')}${p.bed > 0 ? row('Accommodation (waiting list)', p.bed) : ''}${row('Paid on this payment', p.paid, 'paid')}</table>`).join('')}
-<table style="margin-top:14px">${row(cash ? 'Total money on hand' : 'Total amount sent', rec.total_amount, 'grand')}</table>
-${rec.notes ? `<div class="notes"><b>Notes:</b> ${esc(rec.notes)}</div>` : ''}
-<div class="muted">${items.length} attendee${items.length === 1 ? '' : 's'}</div>
-</body></html>`;
-    const w = window.open('', '_blank', 'width=540,height=720');
-    if (!w) { showToast?.('Allow pop-ups to print the receipt', 'warning'); return; }
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    setTimeout(() => w.print(), 250);
+    const el = document.getElementById(elementId);
+    if (el) printReceipt(el, { title: `Receipt ${receiptNo}` });
   };
 
   if (typeof document === 'undefined') return null;
@@ -1112,50 +1135,49 @@ ${rec.notes ? `<div class="notes"><b>Notes:</b> ${esc(rec.notes)}</div>` : ''}
         <div className="pay-modal-head">
           <div>
             <h3><i className="fas fa-receipt"></i> Receipt</h3>
-            <p>{eventTitle}</p>
+            <p>{title} · {by}</p>
           </div>
           <button type="button" className="pay-modal-x" onClick={onClose} aria-label="Close"><i className="fas fa-xmark"></i></button>
         </div>
         <div className="pay-modal-body">
-          <div className="pay-receipt-top">
-            <b>{title}</b>
-            <span>{stamp(rec.created_at)} · {by}</span>
-            {!cash && rec.reference && <span>Reference <code>{rec.reference}</code></span>}
-          </div>
-          {people.map((p) => (
-            <div key={p.it.id} className="pay-receipt-person">
-              <div className="pay-receipt-name">
-                <b>{formatName(p.it.name)}</b>
-                <em>{formatChurch(p.it.church) || 'No church given'}</em>
-              </div>
-              {p.tags.length > 0 && (
-                <div className="pay-receipt-tags">
-                  {p.tags.map((t) => (
-                    <span key={t.text} className={`pay-receipt-tag ${t.tone}`}><i className={`fas ${TAG_ICON[t.tone] || 'fa-circle-info'}`}></i> {t.text}</span>
+          <Receipt id={elementId} r={r} brand={brand} />
+          {/* For the desk, not the printout: each person's fees line by line,
+              as their registration reads now. */}
+          {people.length > 0 && (
+            <details className="pay-receipt-more">
+              <summary>Each person&apos;s fees</summary>
+              {people.map((p) => (
+                <div key={p.it.id} className="pay-receipt-person">
+                  <div className="pay-receipt-name">
+                    <b>{formatName(p.it.name)}</b>
+                    <em>{formatChurch(p.it.church) || 'No church given'}</em>
+                  </div>
+                  {p.tags.length > 0 && (
+                    <div className="pay-receipt-tags">
+                      {p.tags.map((t) => (
+                        <span key={t.text} className={`pay-receipt-tag ${t.tone}`}><i className={`fas ${TAG_ICON[t.tone] || 'fa-circle-info'}`}></i> {t.text}</span>
+                      ))}
+                    </div>
+                  )}
+                  {p.lines.map((l, i) => (
+                    // eslint-disable-next-line react/no-array-index-key
+                    <div key={i} className={`pay-receipt-line ${l.deduct ? 'minus' : ''}`}>
+                      <span>{l.label}{l.tag && <small> · {l.tag}</small>}</span>
+                      <b>{signedPeso(l.amount)}</b>
+                    </div>
                   ))}
-                </div>
-              )}
-              {p.lines.map((l, i) => (
-                <div key={i} className={`pay-receipt-line ${l.deduct ? 'minus' : ''}`}>
-                  <span>{l.label}{l.tag && <small> · {l.tag}</small>}</span>
-                  <b>{signedPeso(l.amount)}</b>
+                  {p.bed > 0 && (
+                    <div className="pay-receipt-line"><span>Accommodation · waiting list</span><b>{peso(p.bed)}</b></div>
+                  )}
+                  {!p.reg && <div className="pay-receipt-line"><span><small>No longer on the event</small></span><b /></div>}
+                  <div className="pay-receipt-line paid">
+                    <span>Paid on this payment{p.reg && cents(p.paid - p.bed) < cents(p.total) ? <small> · of {peso(p.total)}</small> : null}</span>
+                    <b>{peso(p.paid)}</b>
+                  </div>
                 </div>
               ))}
-              {p.bed > 0 && (
-                <div className="pay-receipt-line"><span>Accommodation · waiting list</span><b>{peso(p.bed)}</b></div>
-              )}
-              {!p.reg && <div className="pay-receipt-line"><span><small>No longer on the event</small></span><b /></div>}
-              <div className="pay-receipt-line paid">
-                <span>Paid on this payment{p.reg && cents(p.paid - p.bed) < cents(p.total) ? <small> · of {peso(p.total)}</small> : null}</span>
-                <b>{peso(p.paid)}</b>
-              </div>
-            </div>
-          ))}
-          <div className="pay-receipt-total">
-            <span>{cash ? 'Total money on hand' : 'Total amount sent'}</span>
-            <b>{peso(rec.total_amount)}</b>
-          </div>
-          {rec.notes && <p className="pay-receipt-notes"><i className="fas fa-note-sticky"></i> {rec.notes}</p>}
+            </details>
+          )}
           {rec.proof_url && (
             <a href={rec.proof_url} target="_blank" rel="noopener noreferrer" className="pay-link">
               <i className={`fas ${isImageProof(rec.proof_url) ? 'fa-image' : 'fa-file-lines'}`}></i> View proof of payment

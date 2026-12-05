@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabase';
+import { cardSetup } from '@/lib/eventStripe';
+import { walletSetup } from '@/lib/hitpay';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,18 +12,34 @@ const MANAGER_ROLES = ['Admin', 'Super Admin'];
 // 'bank' and 'online' are accounts you send money TO. 'cash' is money handed to
 // a person at a desk, so it carries a name and instructions and nothing else -
 // see CASH_BLANKS below.
-const CATEGORIES = ['bank', 'online', 'cash'];
+// 'card' is paid inside the window through Stripe: no account, no QR, and
+// only one of it (lib/eventStripe). 'hitpay' is GCash, Maya and QR Ph on
+// HitPay's own page: the same, and only one of it too (lib/hitpay).
+const CATEGORIES = ['bank', 'online', 'cash', 'card', 'hitpay'];
+const SINGLE = { card: 'Card payment', hitpay: 'GCash · Maya · QR Ph (HitPay)' };
 
 // Cash has no account to pay into and no QR to scan. Rather than trust the form
 // to send empty strings, the columns are blanked here, so switching an existing
 // bank channel over to cash cannot leave a stale account number behind for a
 // payer to copy.
 const CASH_BLANKS = { account_number: null, account_name: null, qr_url: null };
+const NO_ACCOUNT = (category) => category === 'cash' || category === 'card' || category === 'hitpay';
 
 // Cash is drawn in amber everywhere it appears (.pm-logo-cash) - green already
 // means "online payment" - so a cash row with no logo defaults to amber rather
 // than to the bank blue.
-const DEFAULT_COLOR = (category) => (category === 'cash' ? '#d97706' : '#1e3a8a');
+const DEFAULT_COLOR = (category) => {
+  if (category === 'cash') return '#d97706';
+  if (category === 'hitpay') return '#0a5cff';
+  return category === 'card' ? '#635bff' : '#1e3a8a';
+};
+
+// One card channel is enough: it is the same Stripe account whatever it is
+// called. The same for HitPay. -> the existing one, or null.
+async function existingSingle(category, exceptId = null) {
+  const { data } = await supabase.from('payment_methods').select('id, name').eq('category', category);
+  return (data || []).find((m) => m.id !== exceptId) || null;
+}
 
 async function verifyManager(actorId) {
   if (!actorId) return null;
@@ -71,9 +89,12 @@ const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 // "Bank name" is wrong for the other two - a cash entry is named for where the
 // money is handed over, not for a bank.
-const nameRequired = (category) => (category === 'cash'
-  ? 'Give this cash option a name, e.g. "Cash on the day"'
-  : 'Bank / channel name is required');
+const nameRequired = (category) => {
+  if (category === 'cash') return 'Give this cash option a name, e.g. "Cash on the day"';
+  if (category === 'card') return 'Give card payment a name payers will see, e.g. "Credit / Debit Card"';
+  if (category === 'hitpay') return 'Give it a name payers will see, e.g. "GCash · Maya · QR Ph"';
+  return 'Bank / channel name is required';
+};
 
 // GET                 -> active payment methods (public, for payers)
 // GET ?actorId=..     -> all payment methods incl. inactive (managers only)
@@ -97,13 +118,14 @@ export async function GET(request) {
 
     // Managers see where each channel is in use, so they know what a change or
     // a delete would affect.
+    // Whether card payment can work here (Stripe's keys), never the keys.
     if (actor) {
       const usage = await usageByMethod();
       const withUsage = (data || []).map((m) => ({ ...m, used_by_events: usage[m.id] || [] }));
-      return NextResponse.json({ success: true, data: withUsage, canManage: true });
+      return NextResponse.json({ success: true, data: withUsage, canManage: true, card: cardSetup({ full: true }), wallet: walletSetup({ full: true }) });
     }
 
-    return NextResponse.json({ success: true, data: data || [], canManage: false }, {
+    return NextResponse.json({ success: true, data: data || [], canManage: false, card: cardSetup(), wallet: walletSetup() }, {
       headers: { 'Cache-Control': 'public, max-age=0, s-maxage=60, stale-while-revalidate=600' },
     });
   } catch (error) {
@@ -122,6 +144,10 @@ export async function POST(request) {
     if (!clean(body.name)) {
       return NextResponse.json({ success: false, message: nameRequired(category) }, { status: 400 });
     }
+    if (SINGLE[category]) {
+      const one = await existingSingle(category);
+      if (one) return NextResponse.json({ success: false, message: `${SINGLE[category]} is already set up as "${one.name}". Edit that one instead.` }, { status: 409 });
+    }
 
     const { data, error } = await supabase.from('payment_methods').insert({
       category,
@@ -132,7 +158,7 @@ export async function POST(request) {
       qr_url: clean(body.qrUrl),
       logo_color: clean(body.logoColor) || DEFAULT_COLOR(category),
       notes: clean(body.notes),
-      ...(category === 'cash' ? CASH_BLANKS : {}),
+      ...(NO_ACCOUNT(category) ? CASH_BLANKS : {}),
       is_active: body.isActive !== false,
       sort_order: Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0,
       created_by: actor.id,
@@ -167,6 +193,10 @@ export async function PATCH(request) {
         return NextResponse.json({ success: false, message: 'Invalid category' }, { status: 400 });
       }
       update.category = body.category;
+      if (SINGLE[body.category] && existing?.category !== body.category) {
+        const one = await existingSingle(body.category, body.id);
+        if (one) return NextResponse.json({ success: false, message: `${SINGLE[body.category]} is already set up as "${one.name}". Edit that one instead.` }, { status: 409 });
+      }
     }
     if (body.name !== undefined) {
       if (!clean(body.name)) {
@@ -189,7 +219,7 @@ export async function PATCH(request) {
     // so without this the old number would stay in the row - invisible to the
     // Admin who changed it, and still shown to everyone asked to pay.
     const nextCategory = update.category || existing?.category;
-    if (nextCategory === 'cash') Object.assign(update, CASH_BLANKS);
+    if (NO_ACCOUNT(nextCategory)) Object.assign(update, CASH_BLANKS);
 
     const { data, error } = await supabase.from('payment_methods').update(update).eq('id', body.id).select().single();
     if (error) throw error;

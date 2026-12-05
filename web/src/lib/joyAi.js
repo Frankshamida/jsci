@@ -99,7 +99,7 @@ export const JOY_PAGES = {
   home: 'Home', live: 'Live', messages: 'Chat', 'community-hub': 'Community Hub', events: 'Events',
   'community-events': 'Community Events', announcements: 'Announcements', 'praise-worship': 'Praise & Worship',
   'create-lineup': 'Assign Lineup', 'song-playlist': 'Song Playlist', 'ministry-meetings': 'Ministry Meetings',
-  'weekly-schedule': 'Weekly Schedule', recordings: 'Recordings', sermons: 'Sermons', 'joyful-cares': 'Joyful Cares',
+  'weekly-schedule': 'Weekly Schedule', recordings: 'Recordings', sermons: 'Sermons', 'joyful-cares': 'Joyful Cares', 'my-bookings': 'My bookings', 'book-a-service': 'Book a service', 'pastor-bookings': 'Bookings', 'my-calendar': 'My Calendar', 'my-availability': 'My availability',
   give: 'Give', 'giving-management': 'Giving', 'bible-reader': 'Bible Reader', 'my-profile': 'My Profile',
   'user-management': 'User Management', 'visit-requests': 'First-time Visitors', 'social-media': 'Social Media',
   'joy-ai': 'Joy AI', 'system-config': 'System Configuration', reports: 'Reports',

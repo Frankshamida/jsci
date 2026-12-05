@@ -2,11 +2,11 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { supabaseAdmin } from '@/lib/supabase';
-import { ADMIN_ROLES, actorIdOf, denied, requireRole } from '@/lib/actor';
+import { actorIdOf, denied, requireRole } from '@/lib/actor';
 import { limit, tooManyRequests } from '@/lib/rateLimiter';
 
-// The access password that opens Permissions Control - an Admin's or Super
-// Admin's own, for their own account only.
+// The access password that opens Permissions Control - the Super Admin's own,
+// for their own account only (List of Modules G1, G2: Super Admin only).
 //
 //   POST { userId, actorId, password }   set or change it
 //   PUT  { userId, actorId, password }   check it
@@ -18,10 +18,10 @@ import { limit, tooManyRequests } from '@/lib/rateLimiter';
 const isOldHash = (v) => /^[0-9a-f]{64}$/.test(String(v || ''));
 const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 
-// The caller must be signed in as an Admin or Super Admin, and asking about
-// their own account.
+// The caller must be signed in as the Super Admin, and asking about their own
+// account.
 async function self(request, body, userId) {
-  const gate = await requireRole(actorIdOf(request, body), ADMIN_ROLES);
+  const gate = await requireRole(actorIdOf(request, body), ['Super Admin']);
   if (gate.error) return gate;
   if (!userId || String(gate.user.id) !== String(userId)) return { error: 'You can only manage your own access password.', status: 403 };
   return gate;

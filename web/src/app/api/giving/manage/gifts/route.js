@@ -8,6 +8,8 @@ import {
   CAMPAIGNS, GIFTS, GIVING_MIGRATION_NOTE, cleanEmail, forgetGiving, givingAdmin, givingTablesMissing, logGiving,
   newReceiptNo, newToken, note, plain, sendConfirmedEmail,
 } from '@/lib/givingServer';
+import { refundCardGift } from '@/lib/givingStripe';
+import { refundWalletGift } from '@/lib/givingHitpay';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -108,7 +110,8 @@ export async function GET(request) {
     }
     const [gifts, methods, campaigns] = await Promise.all([
       supabaseAdmin.from(GIFTS).select('*').order('given_at', { ascending: false }).limit(2000),
-      supabaseAdmin.from('payment_methods').select('id, name, category, is_active').order('sort_order', { ascending: true }),
+      // Its colour too: a QR gift's tile is drawn in its method's colour.
+      supabaseAdmin.from('payment_methods').select('id, name, category, is_active, logo_color').order('sort_order', { ascending: true }),
       // The photo and goal too: a donation shows its drive's photo, and a
       // drive's gifts show what it has raised of its goal.
       supabaseAdmin.from(CAMPAIGNS).select('id, slug, title, ends_on, is_published, image_url, images, goal_amount').order('created_at', { ascending: false }),
@@ -191,8 +194,16 @@ export async function PUT(request) {
       log = `Marked ${gift.receipt_no} failed`;
     } else if (body.action === 'refund') {
       if (gift.status !== 'successful') return reply({ success: false, message: 'Only a confirmed gift can be refunded.' }, 409);
-      patch = { status: 'refunded', refunded_at: now, status_note: why };
-      log = `Marked ${gift.receipt_no} refunded`;
+      // Paid by card through Stripe, or by GCash through HitPay: the money goes
+      // back the same way first. (QR Ph cannot be refunded through HitPay: the
+      // gift is only marked, and the treasurer sends it back by hand.)
+      const wallet = !!gift.hitpay_payment_id;
+      const back = wallet ? await refundWalletGift(gift) : await refundCardGift(gift);
+      if (!back.ok) return reply({ success: false, message: back.message }, 502);
+      patch = { status: 'refunded', refunded_at: now, status_note: why || (back.manual ? back.message : null) };
+      log = back.skipped
+        ? `Marked ${gift.receipt_no} refunded${back.manual ? ' (QR Ph through HitPay: to be sent back by hand)' : ''}`
+        : wallet ? `Refunded ${gift.receipt_no} (${peso(gift.amount)}) through HitPay` : `Refunded ${gift.receipt_no} (${peso(gift.amount)}) to the card through Stripe`;
     } else if (body.action === 'reopen') {
       patch = { status: 'pending', confirmed_at: null, confirmed_by: null, confirmed_by_name: null, refunded_at: null, status_note: null };
       log = `Put ${gift.receipt_no} back to pending`;

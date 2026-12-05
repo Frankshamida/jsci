@@ -1,0 +1,29 @@
+/* PayMarks: the real logos of the ways to pay, on white chips that read the
+   same on the light and the dark theme. */
+.pk-marks { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.pk-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 22px; min-width: 34px; padding: 4px 5px; box-sizing: border-box;
+  border-radius: 5px; background: #fff; border: 1px solid rgba(26, 26, 46, 0.14);
+}
+.pk-chip img { display: block; height: 100%; width: auto; max-width: 54px; object-fit: contain; }
+.pk-card { display: inline-flex; line-height: 0; }
+.pk-card svg { display: block; }
+
+/* QR Ph as the picture for paying in your app. */
+.pk-qrph {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  flex-shrink: 0; width: 62px; height: 40px; padding: 6px 7px; box-sizing: border-box;
+  border-radius: 8px; background: #fff; border: 1px solid rgba(26, 26, 46, 0.12);
+}
+.pk-qrph-logo { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; }
+.pk-qrph.is-big { width: 150px; height: 95px; padding: 14px 12px; border-radius: 12px; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.16); }
+.pk-qrph.is-big .pk-qrph-logo { max-width: 110px; max-height: 28px; }
+.pk-qrph-also { display: flex; align-items: center; justify-content: center; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(26, 26, 46, 0.1); width: 100%; }
+.pk-qrph-also img { display: block; height: 13px; width: auto; max-width: 54px; }
+.pk-qrph-mark { display: block; width: 62%; height: 62%; object-fit: contain; }
+
+@media (max-width: 560px) {
+  .pk-qrph.is-big { width: 120px; height: 80px; padding: 10px; }
+  .pk-qrph.is-big .pk-qrph-logo { max-width: 92px; max-height: 22px; }
+}

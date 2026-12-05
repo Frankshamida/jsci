@@ -4,6 +4,9 @@ import { requireMinistryUser, fullNameOf } from '@/lib/ministryAuth';
 import { canEditLyrics } from '@/lib/ministryApp';
 import { formatLyrics, matchLyrics, sectionsOf, videoIdOf } from '@/lib/ministryLyrics';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 const bad = (message, status = 400) => NextResponse.json({ success: false, message }, { status });
 const shape = (row) => ({
   id: row.id,

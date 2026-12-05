@@ -19,16 +19,20 @@ import './contributions.css';
 // One reading of what a proof of payment is, shared with the main dashboard:
 // a receipt can be a photo, a PDF from a bank, or another file entirely.
 import { isImageProof, isPdfProof, proofFileName } from '@/lib/proofFile';
+import { readCommitteeSession, isStaleCommitteeSession, dropCommitteeSession } from '@/lib/committeeSession';
 import ProofDrop from '@/components/ProofDrop';
 import {
   PAYMENT_CATEGORIES, isCashChannel, isCashPayment, channelTypeLabel, channelTypeIcon,
   channelHasAccount, channelNameLabel, channelNamePlaceholder, channelNotesLabel,
   channelNotesPlaceholder, defaultChannelColor,
 } from '@/lib/paymentChannels';
-// The figures on a receipt, said again in words. A receipt carries the amount
-// twice because a pen stroke can turn 100 into 1000 and cannot do that to
-// "One Hundred Pesos Only".
-import { amountInWords } from '@/lib/amountInWords';
+// The one receipt every part of the app draws, and printing it with no pop-up.
+// A receipt carries the amount twice - in figures and in words - because a pen
+// stroke can turn 100 into 1000 and cannot do that to "One hundred pesos only".
+import Receipt from '@/components/receipts/Receipt';
+import { methodMark, receiptBrand, receiptDate, receiptMoney, receiptWords } from '@/lib/receiptKit';
+import { printReceipt } from '@/lib/printReceipt';
+import { useBranding } from '@/components/BrandingProvider';
 // The event door, shared with the Admin dashboard: the RFID reader, the
 // per-day attendance columns, the kit and meal counters and the corrections
 // lock. One component, so the two desks cannot drift apart again.
@@ -383,6 +387,9 @@ const EMPTY_ADD_FORM = {
 
 export default function CommitteeDashboardPage() {
   const router = useRouter();
+  // The receipt's header: the church, or SanctuaryHub naming the church.
+  const siteBrand = useBranding();
+  const slipBrand = useMemo(() => receiptBrand(siteBrand), [siteBrand]);
 
   // `undefined` = still reading storage, `null` = signed out. The two are kept
   // apart so the gate does not flash before we know either way.
@@ -608,10 +615,10 @@ export default function CommitteeDashboardPage() {
 
   /* ---------------- Session + theme ---------------- */
   useEffect(() => {
-    let saved = null;
-    try {
-      saved = JSON.parse(sessionStorage.getItem('committeeUser') || localStorage.getItem('committeeUser') || 'null');
-    } catch { saved = null; }
+    let saved = readCommitteeSession();
+    // Left behind by another account on this browser (lib/committeeSession):
+    // not this person's, so it is dropped and they sign in as themselves.
+    if (isStaleCommitteeSession(saved)) { dropCommitteeSession(); saved = null; }
 
     if (!saved || !saved.id) {
       setMe(null);
@@ -1920,9 +1927,10 @@ export default function CommitteeDashboardPage() {
   useEffect(() => { setTeamPage(1); }, [teamQuery, teamRole]);
 
   // Roles and tasks for the whole committee, in one read each. Both are read
-  // alongside the member list rather than per row.
+  // alongside the member list rather than per row. A volunteer gets their own
+  // only (the API narrows them), for Home > Your roles & tasks.
   const loadAssignments = useCallback(async () => {
-    if (!me || !isManager) return;
+    if (!me) return;
     try {
       const res = await fetch(`/api/event-committee/assignments?actorId=${encodeURIComponent(me.id)}`);
       const data = await res.json();
@@ -1934,12 +1942,12 @@ export default function CommitteeDashboardPage() {
       setAssignments(data.data || []);
       if (Array.isArray(data.roles) && data.roles.length > 0) setCommitteeRoles(data.roles);
     } catch { /* the table falls back to showing no roles */ }
-  }, [me, isManager]);
+  }, [me]);
 
   const loadTasks = useCallback(async () => {
-    if (!me || !isManager) return;
+    if (!me) return;
     try {
-      const res = await fetch(`/api/event-committee/tasks?actorId=${encodeURIComponent(me.id)}&all=1`);
+      const res = await fetch(`/api/event-committee/tasks?actorId=${encodeURIComponent(me.id)}${isManager ? '&all=1' : ''}`);
       const data = await res.json();
       if (!data.success) {
         if (data.code === 'NEEDS_MIGRATION') setTeamError(data.message);
@@ -1956,6 +1964,15 @@ export default function CommitteeDashboardPage() {
 
   const tasksFor = useCallback((userId) => tasks
     .filter((tk) => String(tk.user_id) === String(userId)), [tasks]);
+
+  // List of Modules C8, "View event committee roles and tasks": a volunteer
+  // sees theirs on Home, re-read each time they come back to it.
+  const onHome = activeSection === 'home';
+  useEffect(() => {
+    if (!me || isManager || !onHome) return;
+    loadAssignments();
+    loadTasks();
+  }, [me, isManager, onHome, loadAssignments, loadTasks]);
 
   const updateMember = async (userId, patch, label) => {
     try {
@@ -3049,6 +3066,110 @@ export default function CommitteeDashboardPage() {
                 </table>
               </div>
             )}
+
+            {/* List of Modules C8: what this volunteer does on each event, and
+                what an Admin has asked them to do. Managers see everyone's
+                under Committee Team instead. */}
+            {!isManager && (() => {
+              const myRoles = rolesFor(me.id);
+              const myTasks = tasksFor(me.id);
+              return (
+                <>
+                  <h2 className="section-title" style={{ marginTop: 30 }}>Your roles &amp; tasks</h2>
+                  {myRoles.length === 0 && myTasks.length === 0 ? (
+                    <p className="events-empty-msg">
+                      No committee role or task yet. An Admin gives you a role on an event, and assigns tasks, from the Committee Team page.
+                    </p>
+                  ) : (
+                    <>
+                      {myRoles.length > 0 && (
+                        <div className="evt-table-wrapper">
+                          <table className="evt-table">
+                            <thead>
+                              <tr><th>Event</th><th>Your committee role</th></tr>
+                            </thead>
+                            <tbody>
+                              {myRoles.map((a) => {
+                                const evt = events.find((e) => String(e.id) === String(a.eventId));
+                                return (
+                                  <tr key={a.eventId}>
+                                    <td className="evt-cell-name evt-td-primary" data-label="Event">
+                                      {evt ? evt.title : 'Event'}
+                                      {evt && <div className="evt-cell-sub">{formatEventSpan(evt.event_date, evt.end_date)}</div>}
+                                    </td>
+                                    <td data-label="Your committee role">
+                                      {a.roles.length > 0
+                                        ? a.roles.map((r) => (
+                                          <span key={r} className="evt-status evt-status-registered" style={{ marginRight: 6, display: 'inline-block', marginBottom: 4 }}>{r}</span>
+                                        ))
+                                        : <span className="evt-cell-sub">no role set</span>}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                      {myTasks.length === 0 ? (
+                        <p className="events-empty-msg" style={{ marginTop: 16 }}>No tasks assigned to you.</p>
+                      ) : (
+                        <div className="evt-table-wrapper" style={{ marginTop: 16 }}>
+                          <table className="evt-table">
+                            <thead>
+                              <tr><th>Task</th><th>Event</th><th>Due</th><th>Status</th></tr>
+                            </thead>
+                            <tbody>
+                              {myTasks.map((tk) => {
+                                const evt = events.find((e) => String(e.id) === String(tk.event_id));
+                                const overdue = tk.due_at && tk.status !== 'done' && tk.status !== 'cancelled'
+                                  && new Date(tk.due_at) < new Date();
+                                return (
+                                  <tr key={tk.id}>
+                                    <td className="evt-cell-name evt-td-primary" data-label="Task">
+                                      {tk.title}
+                                      {tk.details && <div className="evt-cell-sub">{tk.details}</div>}
+                                      {tk.created_by_name && <div className="evt-cell-sub">from {formatPersonName(tk.created_by_name)}</div>}
+                                    </td>
+                                    <td data-label="Event">
+                                      {evt ? evt.title : <span className="evt-cell-sub">—</span>}
+                                    </td>
+                                    <td className="evt-nowrap" data-label="Due">
+                                      {tk.due_at
+                                        ? (
+                                          <span className={overdue ? 'evt-inst-due' : ''}>
+                                            {new Date(tk.due_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                            {overdue && <div className="evt-cell-sub">overdue</div>}
+                                          </span>
+                                        )
+                                        : <span className="evt-cell-sub">—</span>}
+                                    </td>
+                                    <td className="evt-nowrap" data-label="Status">
+                                      {tk.status === 'cancelled' ? (
+                                        <span className={`ap-status ${TASK_STATUS_PILL.cancelled}`}>{TASK_STATUS_LABELS.cancelled}</span>
+                                      ) : (
+                                        <select
+                                          className="evt-filter-select"
+                                          value={tk.status}
+                                          disabled={taskBusy === tk.id}
+                                          onChange={(e) => patchTask(tk.id, { status: e.target.value }, `Task is now ${TASK_STATUS_LABELS[e.target.value]}`)}
+                                        >
+                                          {['open', 'doing', 'done'].map((s) => <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>)}
+                                        </select>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              );
+            })()}
           </section>
 
           {/* ========== EVENTS ========== */}
@@ -7271,109 +7392,41 @@ export default function CommitteeDashboardPage() {
                                 payment that was recorded. The one blank left is
                                 the signature, which is the only part a piece of
                                 software has no business writing. */}
-                            <div className="rcpt-sheet">
-                              <header className="rcpt-brand">
-                                <img src="/assets/LOGO.png" alt="" />
-                                <div>
-                                  <b>Joyful Sound Church</b>
-                                  <span>International</span>
-                                </div>
-                              </header>
-
-                              <h4 className="rcpt-title">RECEIPT</h4>
-
-                              <div className="rcpt-topline">
-                                <span className="rcpt-no">
-                                  NO.<b>{receipt.number}</b>
-                                </span>
-                                <span className="rcpt-dateline">
-                                  <em>DATE:</em>
-                                  <u>{formatDateOnly(receipt.payment.paid_on)}</u>
-                                </span>
-                              </div>
-
-                              <p className="rcpt-line rcpt-indent">
-                                <em>RECEIVED from</em>
-                                <u>{formatPersonName(receipt.payer.payer_name)}</u>
-                              </p>
-
-                              {/* Twice, as a receipt always says it: the words
-                                  are what counts if a figure is ever argued
-                                  over. */}
-                              <p className="rcpt-line">
-                                <em>the sum of pesos</em>
-                                <u>{amountInWords(receipt.payment.amount)}</u>
-                                <em className="rcpt-paren">(P</em>
-                                <u className="rcpt-figure">
-                                  {Number(receipt.payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                </u>
-                              </p>
-
-                              <p className="rcpt-line">
-                                <em>as payment for</em>
-                                <u>
-                                  {receipt.contribution.title}
-                                  {receipt.payment.method_name ? ` — paid through ${receipt.payment.method_name}` : ''}
-                                  {receipt.payment.reference ? ` (Ref ${receipt.payment.reference})` : ''}
-                                </u>
-                              </p>
-
-                              <div className="rcpt-foot">
-                                {/* PAID on its own line with PARTIAL and the
-                                    balance under it, which is how the printed
-                                    pad reads: the balance belongs to PARTIAL,
-                                    and putting all three on one row makes it
-                                    look like it belongs to both. */}
-                                <div className="rcpt-marks">
-                                  {/* Which box is ticked is not a choice
-                                      anybody makes at the desk - it is what the
-                                      arithmetic says. Settled by this payment
-                                      is PAID; anything left is PARTIAL, and the
-                                      balance beside it is the balance AS OF
-                                      this payment, not today's. An old slip
-                                      must still read the way it read when it
-                                      was handed over. */}
-                                  <span className={`rcpt-check ${receipt.settled ? 'on' : ''}`}>
-                                    <i className="rcpt-box">{receipt.settled && <b>&#10003;</b>}</i>
-                                    PAID
-                                  </span>
-                                  <span className="rcpt-marks-row">
-                                    <span className={`rcpt-check ${receipt.settled ? '' : 'on'}`}>
-                                      <i className="rcpt-box">{!receipt.settled && <b>&#10003;</b>}</i>
-                                      PARTIAL
-                                    </span>
-                                    <span className="rcpt-balance">
-                                      <em>BALANCE</em>
-                                      <u>{peso(receipt.balanceAfter)}</u>
-                                    </span>
-                                  </span>
-                                </div>
-                                {/* The signature of whoever TOOK the money,
-                                    not of whoever is printing the slip. It
-                                    arrives with the payment - see the signer
-                                    lookup in the contributions route - so a
-                                    receipt reprinted next year still carries
-                                    the mark of the person who received it.
-
-                                    No signature set means the line stays
-                                    blank, to be signed by hand. That is the
-                                    same receipt, not a broken one. */}
-                                <div className={`rcpt-sign ${receipt.payment.signature_url ? 'signed' : ''}`}>
-                                  {receipt.payment.signature_url && (
-                                    <img
-                                      className="rcpt-mark"
-                                      src={receipt.payment.signature_url}
-                                      alt=""
-                                    />
-                                  )}
-                                  <u></u>
-                                  {receipt.payment.signature_url && receipt.payment.signature_name && (
-                                    <b className="rcpt-printed">{receipt.payment.signature_name}</b>
-                                  )}
-                                  <em>SIGNATURE</em>
-                                </div>
-                              </div>
-                            </div>
+                            {/* The slip, drawn as every receipt in the app is
+                                (components/receipts/Receipt): the amount in
+                                figures and in words, PAID IN FULL or PARTIAL
+                                with the balance AS OF this payment, and the
+                                signature of whoever TOOK the money - it arrives
+                                with the payment, so a slip reprinted next year
+                                still carries their mark. No signature set: the
+                                line stays blank, to be signed by hand. */}
+                            <Receipt
+                              id="committee-slip"
+                              brand={slipBrand}
+                              r={{
+                                kind: 'Contribution receipt',
+                                noun: 'payment',
+                                no: receipt.number !== '—' ? `C-${receipt.number}` : '',
+                                amount: receiptMoney(receipt.payment.amount),
+                                words: receiptWords(receipt.payment.amount),
+                                purpose: receipt.contribution.title,
+                                status: receipt.settled ? 'Paid in full' : 'Partial',
+                                tone: receipt.settled ? 'ok' : 'part',
+                                rows: [
+                                  { label: 'Date', value: receiptDate(receipt.payment.paid_on) || formatDateOnly(receipt.payment.paid_on) },
+                                  { label: 'Received from', value: formatPersonName(receipt.payer.payer_name) },
+                                  { label: 'Paid through', value: receipt.payment.method_name || 'Cash', mark: methodMark({ method_name: receipt.payment.method_name || 'Cash' }) },
+                                  receipt.payment.reference ? { label: 'Reference', value: receipt.payment.reference, mono: true } : null,
+                                  receipt.settled ? null : { label: 'Balance after this', value: receiptMoney(receipt.balanceAfter) },
+                                ].filter(Boolean),
+                                seal: 'sign',
+                                signer: receipt.payment.signature_url && receipt.payment.signature_name
+                                  ? receipt.payment.signature_name
+                                  : (receipt.payment.recorded_by_name ? formatPersonName(receipt.payment.recorded_by_name) : ''),
+                                signerRole: 'Received by',
+                                signatureSrc: receipt.payment.signature_url || '',
+                              }}
+                            />
 
                             {/* Not part of the slip - said on screen, for
                                 whoever is about to hand it over. */}
@@ -7387,7 +7440,14 @@ export default function CommitteeDashboardPage() {
 
                           <div className="evt-modal-foot">
                             <button className="btn-secondary" onClick={() => setReceipt(null)}>Close</button>
-                            <button className="btn-primary" onClick={() => window.print()}>
+                            <button
+                              className="btn-primary"
+                              onClick={() => {
+                                const slip = document.getElementById('committee-slip');
+                                if (slip) printReceipt(slip, { title: `Receipt ${receipt.number !== '—' ? `C-${receipt.number}` : ''}`.trim() });
+                                else window.print();
+                              }}
+                            >
                               <i className="fas fa-print"></i> Print Receipt
                             </button>
                           </div>

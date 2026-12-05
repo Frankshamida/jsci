@@ -307,3 +307,18 @@ body.dark-mode .epx-cta-go { color: #e8bd4a; }
 @media (max-width: 820px) {
   .epx-page-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- The receipt in Check my registration ----
+   A paid registration's window is a little wider, so the receipt
+   (components/receipts/Receipt, white paper in both modes) fits beside the
+   Registration | Receipt tabs. */
+.epx-win.is-wide { width: min(500px, 100%); }
+.epx-tabs.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.epx-show { display: grid; gap: 14px; min-width: 0; }
+.epx-receipt-wrap { display: flex; justify-content: center; min-width: 0; }
+.epx-receipt-wrap .rcp { box-shadow: 0 1px 2px rgba(26, 26, 46, 0.06), 0 10px 24px rgba(26, 26, 46, 0.08); }
+.epx-receipt-acts { justify-content: center; }
+.epx-link.epx-center { justify-self: center; display: inline-flex; align-items: center; min-height: 44px; }
+@media (max-width: 520px) {
+  .epx-win.is-wide { width: 100%; }
+}

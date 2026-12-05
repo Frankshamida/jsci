@@ -23,13 +23,15 @@ export async function claimRememberedGifts(viewer) {
 }
 
 // { gifts, loading, error, reload } for the signed-in account.
+// reload({ quiet: true }) refreshes the list without going back to "loading",
+// so what is on screen (e.g. the "Added to My giving" note) stays put.
 export function useMyGifts(viewer) {
   const [state, setState] = useState({ gifts: [], loading: true, error: '' });
   const id = viewer?.id;
   const email = viewer?.email;
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts) => {
     if (!id) { setState({ gifts: [], loading: false, error: '' }); return; }
-    setState((s) => ({ ...s, loading: true, error: '' }));
+    if (opts?.quiet !== true) setState((s) => ({ ...s, loading: true, error: '' }));
     await claimRememberedGifts({ id });
     try {
       const res = await fetch(`/api/giving/gifts?userId=${encodeURIComponent(id)}&email=${encodeURIComponent(email || '')}`, { cache: 'no-store' });

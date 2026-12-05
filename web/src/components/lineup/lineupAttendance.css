@@ -12,6 +12,11 @@
 .la-session button { flex: 1; min-height: 40px; border: 1px solid var(--border-color, #e0e0e0); background: transparent; color: var(--text-primary, #333); border-radius: 8px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .la-session button.active { background: var(--primary, #926C15); border-color: var(--primary, #926C15); color: #fff; }
 .la-session button:disabled { opacity: 0.45; cursor: not-allowed; }
+.la-pickday { margin: 12px 20px 0; padding: 10px 12px; border-radius: 8px; background: rgba(146,108,21,0.08); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; }
+.la-pickday label { flex: 1 1 100%; font-weight: 600; color: var(--text-primary, #333); display: flex; gap: 6px; align-items: center; }
+.la-pickday label i { color: var(--primary, #926C15); }
+.la-pickday input { min-height: 38px; padding: 0 10px; border: 1px solid var(--border-color, #e0e0e0); border-radius: 8px; background: var(--bg-card, #fff); color: var(--text-primary, #333); font: inherit; }
+.la-pickday span { font-size: 13px; color: var(--text-secondary, #6c757d); }
 .la-body { padding: 12px 20px; overflow-y: auto; flex: 1; }
 .la-state { padding: 24px 0; text-align: center; color: var(--text-secondary, #6c757d); }
 .la-notice, .la-error { border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 10px; display: flex; gap: 8px; align-items: flex-start; }

@@ -143,6 +143,10 @@ select.ad-gl option { color: #222; background: #fff; }
 .ad-scanline { position: absolute; left: 10%; right: 10%; height: 2px; background: var(--ad-accent); box-shadow: 0 0 12px 2px rgba(255, 195, 0, 0.7); animation: ad-scan 2.2s ease-in-out infinite; z-index: 2; }
 @keyframes ad-scan { 0%, 100% { top: 14%; } 50% { top: 84%; } }
 .ad-uid { display: flex; gap: 8px; flex-wrap: wrap; max-width: 420px; }
+/* The reader strip shared with the Events desk (eventDesk/ReaderStatusStrip, styled in dashboard.css) */
+.ad-readerstrip { margin-top: 12px; max-width: 560px; }
+.ad-readerstrip .rfid-method { margin: 0; }
+.ad-reader-err { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: rgba(220, 53, 69, 0.1); color: #b42335; font-size: 13px; line-height: 1.45; }
 .ad-uid input { flex: 1 1 180px; min-height: 40px; border: 1px solid var(--ad-line); background: var(--ad-input); border-radius: 10px; padding: 0 12px; font-size: 15px; }
 .ad-match { position: absolute; right: 16px; top: 16px; width: min(320px, calc(100% - 32px)); background: var(--ad-card); border: 1px solid var(--ad-line); border-radius: 16px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16); padding: 14px; display: flex; gap: 12px; align-items: center; animation: ad-pop 0.35s var(--ad-ease) both; z-index: 3; }
 .ad-match.bad { border-color: rgba(220, 53, 69, 0.4); }

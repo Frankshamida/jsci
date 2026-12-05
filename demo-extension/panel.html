@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SanctuaryHub Demo Cards</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="top">
+    <img src="icons/icon32.png" alt="" width="28" height="28">
+    <div class="top-text">
+      <h1>Demo Cards</h1>
+      <span class="test-badge">STRIPE TEST MODE</span>
+    </div>
+    <label class="reveal">
+      <input id="reveal" type="checkbox">
+      <span>Show numbers</span>
+    </label>
+  </header>
+
+  <p class="lead">
+    Open the Give window, choose <b>Card</b>, wait for the card fields, then press <b>Fill</b> on a card.
+    Cardholder: <b id="holder"></b>.
+  </p>
+
+  <div class="sites" aria-label="Open SanctuaryHub">
+    <span class="sites-k">Live</span>
+    <a class="chip" href="https://sanctuaryhub.vercel.app/giving" target="_blank" rel="noopener">Give page</a>
+    <a class="chip" href="https://sanctuaryhub.vercel.app/giving-management" target="_blank" rel="noopener">Gifts</a>
+    <span class="sites-k">Localhost</span>
+    <a class="chip" href="http://localhost:8713/giving" target="_blank" rel="noopener">Give page</a>
+    <a class="chip" href="http://localhost:8713/giving-management" target="_blank" rel="noopener">Gifts</a>
+  </div>
+
+  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+
+  <nav class="tabs" role="group" aria-label="Which cards">
+    <button type="button" data-show="brand" aria-pressed="true">Cards that pay</button>
+    <button type="button" data-show="case" aria-pressed="false">Declines &amp; checks</button>
+  </nav>
+
+  <main id="cards" class="cards"></main>
+
+  <details class="more">
+    <summary>Receipt email for guests (optional)</summary>
+    <p class="muted">When you give as a guest, Fill also puts this in the Give window's email field if it is empty.</p>
+    <label class="field">
+      <span>Email</span>
+      <input id="email" type="email" autocomplete="off" placeholder="you@example.com">
+    </label>
+  </details>
+
+  <footer class="foot muted">
+    Stripe test cards only: they never charge real money, need nothing added to Stripe, and work on the live site and on localhost while the site uses test keys (sk_test_ / pk_test_). Any future expiry and any CVC also work.
+  </footer>
+
+  <script src="cards.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

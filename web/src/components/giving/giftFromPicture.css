@@ -1,0 +1,110 @@
+/* "Add a gift from its receipt" (GiftFromPicture.jsx). Uses the giving
+   pages' colours (giving.css --gv-*), so it follows light and dark mode. */
+
+.gfp {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 24px; border-radius: 20px;
+  background: var(--gv-card, #fff); border: 1px solid var(--gv-line, #ECE3CF);
+  box-shadow: var(--gv-shadow, none);
+  color: var(--gv-ink, #1a1a2e);
+  text-align: left;
+}
+.gfp h2 { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--gv-head, #1a1a2e); }
+.gfp-head p, .gfp-found-head p { margin: 4px 0 0; font-size: 0.92rem; line-height: 1.5; color: var(--gv-muted, #5C5C6C); }
+.gfp-vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+
+.gfp-drop {
+  position: relative; display: flex; align-items: center; gap: 14px;
+  padding: 16px; border: 1.5px dashed #D8C38E; border-radius: 14px;
+  background: var(--gv-soft, #FFFCF4); cursor: pointer;
+}
+.gfp-drop:hover, .gfp-drop.is-over { border-color: var(--gv-gold, #926C15); }
+.gfp-drop:focus-within { outline: 3px solid var(--gv-focus, rgba(201, 152, 11, 0.35)); outline-offset: 2px; }
+.gfp-drop-icon { flex-shrink: 0; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 12px; background: var(--gv-tint, rgba(146, 108, 21, 0.08)); color: var(--gv-gold, #926C15); font-size: 1.4rem; }
+.gfp-drop-text { display: flex; flex-direction: column; gap: 2px; }
+.gfp-drop-text b { font-size: 0.98rem; }
+.gfp-drop-text small { font-size: 0.84rem; color: var(--gv-muted, #6B6B7B); }
+
+.gfp-reading { display: flex; align-items: center; gap: 12px; padding: 16px; border-radius: 14px; background: var(--gv-soft, #FFFCF4); }
+.gfp-reading span:last-child { display: flex; flex-direction: column; }
+.gfp-reading small { font-size: 0.84rem; color: var(--gv-muted, #6B6B7B); word-break: break-all; }
+.gfp-spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--gv-line, #eee); border-top-color: var(--gv-gold, #926C15); animation: gfp-spin 0.8s linear infinite; flex-shrink: 0; }
+@keyframes gfp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gfp-spin { animation-duration: 2.4s; } }
+
+.gfp-err { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--gv-red-bg, #FCE8E6); color: var(--gv-red, #9B2C1F); font-size: 0.9rem; line-height: 1.5; }
+.gfp-or { display: flex; align-items: center; gap: 12px; font-size: 0.84rem; color: var(--gv-muted, #6B6B7B); }
+.gfp-or i { flex: 1; height: 1px; background: var(--gv-line, #EFE7D6); }
+
+.gfp-form { display: flex; flex-direction: column; gap: 8px; }
+.gfp-form label { font-size: 0.92rem; font-weight: 600; }
+.gfp-row { display: flex; gap: 8px; }
+.gfp-input {
+  flex: 1; min-width: 0; min-height: 46px; box-sizing: border-box; padding: 0 14px;
+  border: 1px solid var(--gv-line-strong, #DCD2BC); border-radius: 12px;
+  background: var(--gv-input, #fff); color: var(--gv-ink, #1a1a2e); font: inherit; font-size: 0.95rem;
+}
+.gfp-input.is-mono { font-family: ui-monospace, Consolas, Menlo, monospace; letter-spacing: 0.02em; }
+.gfp-input:focus { outline: 3px solid var(--gv-focus, rgba(201, 152, 11, 0.35)); outline-offset: 1px; }
+.gfp-check {
+  min-height: 46px; padding: 0 18px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--gv-head, #1a1a2e); background: transparent; color: var(--gv-head, #1a1a2e);
+  font: inherit; font-size: 0.95rem; font-weight: 600;
+}
+.gfp-check:disabled { opacity: 0.6; cursor: default; }
+.gfp-small { margin: 0; font-size: 0.82rem; line-height: 1.5; color: var(--gv-muted, #5C5C6C); }
+
+.gfp-found { display: flex; flex-direction: column; gap: 14px; }
+.gfp-found-head { display: flex; align-items: center; gap: 12px; }
+.gfp-tick { flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; }
+.gfp-tick.is-ok { background: #E7F4EC; color: #1E6A3A; }
+.gfp-tick.is-wait { background: #FFF3D1; color: #7A5200; }
+.gfp-tick.is-fail { background: #FCE8E6; color: #9B2C1F; }
+.gfp-tick.is-gone { background: #EEEEF2; color: #4A4A58; }
+.gfp-rows { display: flex; flex-direction: column; margin: 0; padding: 2px 16px; border: 1px solid var(--gv-line, #F0E9DA); border-radius: 14px; }
+.gfp-rows > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 0; }
+.gfp-rows > div + div { border-top: 1px solid var(--gv-line, #F0E9DA); }
+.gfp-rows dt { font-size: 0.86rem; color: var(--gv-muted, #6B6B7B); }
+.gfp-rows dd { margin: 0; font-size: 0.93rem; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.gfp-rows dd.is-strong { font-weight: 700; }
+.gfp-rows dd.is-mono { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 0.86rem; }
+.gfp-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px 4px 10px; border-radius: 999px; border: 1px solid; font-size: 0.82rem; font-weight: 600; }
+.gfp-pill i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.gfp-pill.is-ok { background: #E7F4EC; color: #1E6A3A; border-color: #9CCFAE; }
+.gfp-pill.is-wait { background: #FFF3D1; color: #7A5200; border-color: #EFD27A; }
+.gfp-pill.is-fail { background: #FCE8E6; color: #9B2C1F; border-color: #F0B4AC; }
+.gfp-pill.is-gone { background: #EEEEF2; color: #4A4A58; border-color: #D3D3DC; }
+
+.gfp-actions { display: flex; flex-direction: column; gap: 10px; }
+.gfp-add {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 20px;
+  border: 1px solid #D9A400; border-radius: 999px; background: #FFC300; color: #1a1a2e !important;
+  font: inherit; font-size: 0.98rem; font-weight: 600; text-decoration: none; cursor: pointer;
+}
+.gfp-add:hover { background: #FFD235; }
+.gfp-add:disabled { opacity: 0.7; cursor: default; }
+.gfp-note { margin: 0; font-size: 0.88rem; }
+.gfp-note.is-ok { color: var(--gv-green, #15803d); }
+.gfp-note.is-bad { color: var(--gv-red, #b91c1c); }
+.gfp-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; }
+.gfp-links a, .gfp-links button {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0;
+  border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 0.93rem; font-weight: 600; color: var(--gv-gold, #926C15) !important; text-decoration: none;
+}
+.gfp-links a:hover, .gfp-links button:hover { text-decoration: underline; }
+
+/* Closed: one button that opens it (a drive's page). */
+.gfp-open {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px;
+  border: 1px solid var(--gv-line, #ECE3CF); border-radius: 16px; cursor: pointer;
+  background: var(--gv-card, #fff); color: var(--gv-ink, #1a1a2e); font: inherit; text-align: left;
+}
+.gfp-open:hover { border-color: var(--gv-gold, #926C15); }
+.gfp-open > i { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: var(--gv-tint, rgba(146, 108, 21, 0.08)); color: var(--gv-gold, #926C15); font-size: 1.1rem; }
+.gfp-open span { display: flex; flex-direction: column; gap: 2px; }
+.gfp-open small { font-size: 0.82rem; color: var(--gv-muted, #6B6B7B); }
+
+/* Where it sits: under My giving's list, and under a drive's jar. */
+.gv-gfp-slot { margin-top: 20px; max-width: 460px; }
+.gv-drive-side .gv-gfp-slot { max-width: none; }

@@ -8,6 +8,8 @@ import { loadActor, canSee, shapeMeeting, loadPeople } from '@/lib/meetingsServe
 import { meetingIcs, icsFileName } from '@/lib/meetings';
 
 export const dynamic = 'force-dynamic';
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
 
 const bad = (message, status = 400) => new NextResponse(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 

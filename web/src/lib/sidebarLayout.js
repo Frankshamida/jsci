@@ -31,14 +31,18 @@ export const GIVING_ITEMS = [
 ];
 const GIVING_IDS = GIVING_ITEMS.map((i) => i.id);
 
-// A Guest's extras, which are not dashboard sections: the two service pages
-// (links out of the dashboard, `href`), and the Community Hub shown locked
+// A Guest's extras, which are not in getSidebarMenu: the two service pages
+// (links out of the dashboard, `href`), Book a service, and the Community Hub shown locked
 // (`memberOnly`) - a Guest cannot open it, but should know it is there and
 // how it opens. Only a layout that lists them shows them.
 export const GUEST_ITEMS = [
   { id: 'watch:sunday', href: '/sunday-service', label: 'Sunday Service', icon: 'fas fa-tv' },
   { id: 'watch:midweek', href: '/midweek', label: 'Midweek Service', icon: 'fas fa-circle-play' },
   { id: 'hub:members', memberOnly: true, label: 'Community Hub', icon: 'fas fa-comments' },
+  // Church Services > Book a service, where a booking starts (any role). It
+  // opens inside the dashboard (/book-a-service); the public page is
+  // /church-services, for visitors.
+  { id: 'book:service', section: 'book-a-service', label: 'Book a service', icon: 'fas fa-calendar-plus' },
 ];
 
 // Reached another way, so never in the menu.
@@ -61,6 +65,7 @@ const GROUPS = {
   system: { label: 'System Settings', icon: 'fas fa-cogs' },
   resources: { label: 'Resources', icon: 'fas fa-book-open' },
   watch: { label: 'Watch', icon: 'fas fa-circle-play' },
+  services: { label: 'Church Services', icon: 'fas fa-dove' },
 };
 const g = (key, ids, extra = {}) => ({ key, ...GROUPS[key], ...extra, ids });
 
@@ -69,7 +74,8 @@ export const SIDEBAR_LAYOUTS = {
     pinned: ['home', 'live'],
     groups: [
       g('people', ['users', 'ministries', 'attendance', 'visitors', 'joyful-cares']),
-      g('worship', ['schedule', 'lineup', 'praise-worship', 'song-playlist', 'meetings', 'recordings']),
+      g('services', ['pastor-bookings', 'my-calendar', 'my-bookings', 'book:service']),
+      g('worship', ['schedule', 'praise-worship', 'paw-schedule', 'lineup', 'song-playlist', 'meetings', 'recordings']),
       g('events', ['events', 'community-events', 'rfid', 'accommodation', 'my-created-events', 'user-events-oversight']),
       g('giving', [...GIVING_IDS, 'payment-methods', ...GIVE_IDS]),
       g('publishing', ['announcements', 'news', 'sermons', 'live-stream-mgmt', 'developers']),
@@ -84,19 +90,21 @@ export const SIDEBAR_LAYOUTS = {
     pinned: ['home', 'live'],
     groups: [
       g('people', ['users', 'ministries', 'attendance', 'visitors', 'isom-inquiries']),
+      g('services', ['pastor-bookings', 'my-bookings', 'book:service']),
       g('events', ['events', 'community-events', 'rfid', 'accommodation', 'my-created-events', 'user-events-oversight']),
       g('giving', [...GIVING_IDS, 'payment-methods', ...GIVE_IDS]),
       g('publishing', ['announcements', 'news', 'sermons', 'live-stream-mgmt', 'developers', 'joy-ai']),
-      g('worship', ['schedule', 'lineup', 'praise-worship', 'song-playlist', 'meetings', 'recordings']),
+      g('worship', ['schedule', 'praise-worship', 'paw-schedule', 'lineup', 'song-playlist', 'meetings', 'recordings']),
       g('community', ['community', 'church-news', 'messages']),
       g('reports', ['reports'], { label: 'Reports' }),
       g('resources', ['bible', 'assistant']),
     ],
   },
   pastor: {
-    pinned: ['home', 'live', 'joyful-cares'],
+    pinned: ['home', 'live', 'my-calendar', 'pastor-bookings', 'joyful-cares'],
     groups: [
-      g('worship', ['sermons', 'schedule', 'praise-worship', 'song-playlist', 'lineup', 'meetings', 'recordings'],
+      g('services', ['my-availability', 'my-bookings', 'book:service']),
+      g('worship', ['sermons', 'schedule', 'praise-worship', 'paw-schedule', 'lineup', 'song-playlist', 'meetings', 'recordings'],
         { label: 'Preaching & Worship', icon: 'fas fa-book-bible' }),
       g('church', ['announcements', 'events', 'community-events', 'user-events-oversight', 'my-created-events']),
       g('community', ['community', 'church-news', 'messages']),
@@ -109,8 +117,9 @@ export const SIDEBAR_LAYOUTS = {
   ministry: {
     pinned: ['home', 'live', 'schedule'],
     groups: [
-      g('worship', ['praise-worship', 'lineup', 'song-playlist', 'meetings', 'recordings', 'visitors'], { label: 'My Ministry' }),
+      g('worship', ['praise-worship', 'paw-schedule', 'lineup', 'song-playlist', 'meetings', 'recordings', 'visitors'], { label: 'My Ministry' }),
       g('church', ['announcements', 'events', 'community-events', 'sermons', 'my-created-events']),
+      g('services', ['my-bookings', 'book:service']),
       g('community', ['community', 'church-news', 'messages']),
       g('giving', GIVE_IDS, { label: 'Give' }),
       g('resources', ['bible']),
@@ -121,6 +130,7 @@ export const SIDEBAR_LAYOUTS = {
     pinned: ['home', 'live'],
     groups: [
       g('church', ['announcements', 'events', 'community-events', 'sermons', 'schedule', 'recordings', 'my-created-events']),
+      g('services', ['my-bookings', 'book:service']),
       g('community', ['community', 'church-news', 'messages']),
       g('giving', GIVE_IDS, { label: 'Give' }),
       g('resources', ['bible']),
@@ -133,6 +143,7 @@ export const SIDEBAR_LAYOUTS = {
   guest: {
     pinned: ['home', 'live', 'events', 'announcements'],
     groups: [
+      g('services', ['my-bookings', 'book:service']),
       g('giving', GIVE_IDS, { label: 'Give' }),
       g('community', ['hub:members', 'church-news']),
       g('resources', ['bible']),
@@ -146,8 +157,10 @@ const USUAL_GROUPS = {
   live: ['pin'],
   'joy-ai': ['system', 'publishing'],
   'joyful-cares': ['people', 'pin'],
+  'my-bookings': ['services', 'church', 'pin'], 'pastor-bookings': ['services', 'pin'],
+  'my-calendar': ['services', 'pin'], 'my-availability': ['services', 'pin'],
   users: ['people'], ministries: ['people'], attendance: ['people'], visitors: ['people', 'worship'], roles: ['system', 'people'],
-  schedule: ['worship', 'church'], lineup: ['worship', 'church'], 'praise-worship': ['worship', 'church'],
+  schedule: ['worship', 'church'], lineup: ['worship', 'church'], 'praise-worship': ['worship', 'church'], 'paw-schedule': ['worship', 'church'],
   'song-playlist': ['worship', 'church'], meetings: ['worship', 'church'], recordings: ['worship', 'church'],
   events: ['events', 'church'], 'community-events': ['events', 'church'], rfid: ['events', 'church'],
   accommodation: ['events', 'church'], 'my-created-events': ['events', 'church'], 'user-events-oversight': ['events', 'church'],

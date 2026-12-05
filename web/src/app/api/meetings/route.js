@@ -14,7 +14,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import {
-  loadActor, canSchedule, canRun, canSee, loadPeople, loadRsvps, shapeMeeting, invitedTo, notify, fullName,
+  loadActor, canSchedule, canRun, canSee, loadPeople, loadRsvps, shapeMeeting, invitedTo, notify, fullName, worshipClash,
 } from '@/lib/meetingsServer';
 import {
   MEETING_LIMITS, MEETING_STATUSES, STILL_ON_MS, splitMinistries, ministryKey, whenLabel, inputToIso,
@@ -22,6 +22,8 @@ import {
 import { getUserRoles } from '@/lib/permissions';
 
 export const dynamic = 'force-dynamic';
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
 
 const ok = (body) => NextResponse.json({ success: true, ...body });
 const bad = (message, status = 400) => NextResponse.json({ success: false, message }, { status });
@@ -137,6 +139,9 @@ export async function POST(request) {
     if (!time.iso) return bad('Please pick the date and time of the meeting.');
     const late = checkTime(time.iso, { mustBeAhead: true });
     if (late) return bad(late);
+    // A worship meeting on a practice or Sunday service: warn, then allow.
+    const clash = body.ignoreClash ? null : await worshipClash(time.iso, ministries);
+    if (clash) return NextResponse.json({ success: false, code: 'clash', message: `${clash} Pick another time, or schedule it anyway.` }, { status: 409 });
 
     const name = fullName(user);
     const { data: row, error } = await supabaseAdmin.from('ministry_meetings').insert({
@@ -240,6 +245,8 @@ export async function PUT(request) {
     if (moved && nextStatus === 'Scheduled') {
       const late = checkTime(time.iso, { mustBeAhead: true });
       if (late) return bad(late);
+      const clash = body.ignoreClash ? null : await worshipClash(time.iso, splitMinistries(changes.ministry || row.ministry));
+      if (clash) return NextResponse.json({ success: false, code: 'clash', message: `${clash} Pick another time, or save it anyway.` }, { status: 409 });
     }
     const reopened = row.status === 'Cancelled' && nextStatus === 'Scheduled';
     if (reopened && !moved && new Date(row.meeting_date).getTime() < Date.now()) {
@@ -258,7 +265,10 @@ export async function PUT(request) {
     const where = updated.location ? ` at ${updated.location}` : '';
     let told = 0;
     if (nextStatus === 'Scheduled' && (moved || placeMoved) && !reopened) {
-      told += await notify(coming, {
+      // Everyone invited, not only Going and Maybe: someone who said no
+      // because of the old time may be able to come now.
+      const everyone = [...new Set([...coming, ...invitedTo(updated, people).map((u) => u.id)])].filter((id) => id !== user.id);
+      told += await notify(everyone, {
         title: `${moved ? 'New time' : 'New place'}: ${updated.title}`,
         message: `The meeting is now ${whenLabel(updated.meeting_date)}${where}. Please update your calendar.`,
         type: 'warning',

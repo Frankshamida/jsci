@@ -21,6 +21,7 @@ export const SITE_PAGES = [
   { path: '/#location', name: 'Location', short: 'Location', keys: ['location', 'address', 'map', 'directions', 'where', 'cebu'] },
   { path: '/#pastors', name: 'Our pastors', short: 'Pastors', keys: ['pastor', 'pastors', 'leaders', 'shepherd'] },
   { path: '/#about', name: 'Who we are', short: 'About us', keys: ['about', 'beliefs', 'believe', 'story', 'history', 'who', 'mission', 'vision'] },
+  { path: '/church-services', name: 'Church services (book a pastor)', short: 'Services', keys: ['services', 'book', 'booking', 'bookings', 'wedding', 'weddings', 'dedication', 'baptism', 'counseling', 'funeral', 'blessing', 'pastor', 'appointment'] },
   { path: '/giving', name: 'Giving', short: 'Giving', keys: ['giving', 'give', 'gift', 'gifts', 'tithe'] },
   { path: '/donation', name: 'Donate', short: 'Donate', keys: ['donation', 'donations', 'donate', 'fund', 'support', 'cause'] },
   { path: '/isom', name: 'ISOM School of Ministries', short: 'ISOM', keys: ['isom', 'school', 'ministry', 'training', 'course', 'enroll', 'seminary'] },

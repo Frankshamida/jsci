@@ -2,7 +2,7 @@
    Dashboard > Community Hub (components/hub). Every class starts with hb-,
    so nothing here meets dashboard.css. Light by default; .hb.is-dark when
    the dashboard is in Dark mode.
-   Laptop: sticky left column, the feed (640px) with a sticky toolbar, and a
+   Laptop: sticky left column, the feed (up to 780px) with a sticky toolbar, and a
    Today column that scrolls to its end, then holds. Phone: one column with a
    Today strip.
    ============================================================ */
@@ -54,9 +54,13 @@
 .hb-row.is-end { justify-content: flex-end; }
 
 /* ---- Layout, and what stays put while scrolling ---- */
-.hb-grid { display: grid; grid-template-columns: 230px minmax(0, 1fr) 310px; gap: 22px; align-items: start; }
+/* The three columns sit side by side, 24px apart. The feed grows up to 780px,
+   and any room past that goes to the far edges, never between the columns.
+   When room is short, the side columns give a little first (down to 200px and
+   280px), so the feed keeps 560px. */
+.hb-grid { display: grid; grid-template-columns: minmax(200px, 240px) minmax(560px, 780px) minmax(280px, 330px); gap: 24px; justify-content: center; align-items: start; }
 .hb-lrail { position: sticky; top: 14px; display: grid; gap: 12px; }
-.hb-feed { display: grid; gap: 14px; max-width: 640px; width: 100%; justify-self: center; }
+.hb-feed { display: grid; gap: 14px; width: 100%; }
 .hb-rrail { display: grid; gap: 14px; position: sticky; top: 14px; }
 .hb-ftool {
   position: sticky; top: 0; z-index: 15; display: grid; gap: 8px; padding: 10px 0; margin: -10px 0;
@@ -456,6 +460,7 @@ span.hb-rsum-btn { cursor: default; }
 /* ---- Narrower: by the hub's own width (three columns need about 1150px) ---- */
 @container hub (max-width: 1150px) {
   .hb-grid { grid-template-columns: minmax(0, 1fr) 300px; }
+  .hb-feed { max-width: 640px; justify-self: center; }
   .hb-lrail { display: none; }
   .hb-chips { display: flex; }
 }

@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { campaignNow, featuredCampaigns, givingMethods, openCampaigns, safely } from '@/lib/givingServer';
 import { isUuid } from '@/lib/watchAccess';
+import { stripePublishableKey, stripeReady, stripeTestMode } from '@/lib/givingStripe';
+import { hitpayMethods, hitpayReady, hitpayTestMode } from '@/lib/hitpay';
+import { walletBrandsFrom } from '@/lib/payLogos';
 
 export const dynamic = 'force-dynamic';
 // Every read fresh. On its own, force-dynamic does not stop Next 14 from
@@ -9,6 +12,10 @@ export const revalidate = 0;
 
 // GET /api/giving             -> { campaigns, methods }: the open donation
 //                                drives, and the accounts to send a gift to
+//                                (+ card: true when giving by card through
+//                                Stripe is on; cardTest: a sandbox key;
+//                                cardKey: the publishable key, when the card
+//                                fields open inside the Give window)
 // GET /api/giving?featured=1  -> { campaigns }: the ones shown beside the News,
 //                                in the Community Hub and on the home page
 // GET /api/giving?drive=<id>  -> { campaign: { raised, gifts, goal_amount } }:
@@ -33,5 +40,8 @@ export async function GET(request) {
     return NextResponse.json({ success: true, campaigns: await safely(featuredCampaigns, []) }, { headers });
   }
   const [campaigns, methods] = await Promise.all([safely(openCampaigns, []), safely(givingMethods, [])]);
-  return NextResponse.json({ success: true, campaigns, methods }, { headers });
+  const card = stripeReady();
+  // GCash, Maya and QR Ph through HitPay (lib/hitpay): whether it is on, never the key.
+  const wallet = hitpayReady();
+  return NextResponse.json({ success: true, campaigns, methods, card, cardTest: card && stripeTestMode(), cardKey: card ? stripePublishableKey() : null, wallet, walletTest: wallet && hitpayTestMode(), walletBrands: wallet ? walletBrandsFrom(hitpayMethods()) : [] }, { headers });
 }

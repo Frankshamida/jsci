@@ -1,0 +1,158 @@
+/* ============================================================
+   The receipt (components/receipts/Receipt.jsx).
+   White paper always: on a dark page, in dark mode and on the printer.
+   Every colour is set here, so nothing from the page around it leaks in.
+   ============================================================ */
+
+.rcp {
+  --rcp-ink: #1a1a2e;
+  --rcp-gold: #926C15;
+  --rcp-muted: #6B6B7B;
+  --rcp-rule: #F0E9DA;
+  --rcp-mono: ui-monospace, 'SFMono-Regular', Consolas, Menlo, 'Courier New', monospace;
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 36px 36px 26px;
+  background: #FFFFFF;
+  border: 1px solid #ECE3CF;
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgba(26, 26, 46, 0.06), 0 14px 36px rgba(26, 26, 46, 0.08);
+  font-family: var(--font-outfit, Outfit), 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: var(--rcp-ink);
+  text-align: left;
+  line-height: 1.4;
+  overflow: hidden;
+  color-scheme: light;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.rcp *, .rcp *::before, .rcp *::after { box-sizing: border-box; }
+.rcp .rcp-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.rcp .rcp-wm {
+  position: absolute; z-index: 0; left: 50%; top: 250px;
+  width: 300px; height: 300px; margin-left: -150px;
+  opacity: 0.045; pointer-events: none; object-fit: contain;
+}
+.rcp .rcp-in { position: relative; z-index: 1; display: flex; flex-direction: column; }
+
+/* ---- Header ---- */
+.rcp .rcp-head { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.rcp .rcp-logo { width: 56px; height: 56px; object-fit: contain; }
+.rcp .rcp-lockup { display: inline-flex; flex-direction: column; align-items: stretch; gap: 5px; margin-top: 2px; max-width: 100%; }
+.rcp .rcp-name { font-size: 19px; font-weight: 700; letter-spacing: 0.005em; line-height: 1.1; white-space: nowrap; color: var(--rcp-ink); }
+.rcp .rcp-name.is-platform { font-size: 23px; font-weight: 800; letter-spacing: -0.01em; }
+.rcp .rcp-sub { position: relative; display: flex; justify-content: space-between; font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--rcp-gold); }
+.rcp .rcp-line { font-size: 12px; color: var(--rcp-muted); }
+
+.rcp .rcp-orn { display: flex; align-items: center; gap: 10px; margin: 20px 0 18px; }
+.rcp .rcp-orn i { flex: 1; height: 1px; background: #E6D6AE; }
+.rcp .rcp-orn b { width: 6px; height: 6px; transform: rotate(45deg); background: var(--rcp-gold); }
+
+/* ---- Kind and number ---- */
+.rcp .rcp-kind { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.rcp .rcp-kind > span:first-child { font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--rcp-gold); }
+.rcp .rcp-no { font-family: var(--rcp-mono); font-size: 12.5px; color: var(--rcp-ink); white-space: nowrap; }
+
+/* ---- Amount ---- */
+.rcp .rcp-amount { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 0 20px; text-align: center; }
+.rcp .rcp-fig { font-size: 46px; font-weight: 500; line-height: 1.05; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--rcp-ink); overflow-wrap: anywhere; }
+.rcp .rcp-words { font-size: 12.5px; font-style: italic; color: #5C5C6C; }
+.rcp .rcp-for { font-size: 15px; color: #3A3A4A; }
+.rcp .rcp-pill {
+  display: inline-flex; align-items: center; gap: 7px; margin-top: 6px;
+  padding: 4px 12px 4px 10px; border-radius: 999px; border: 1px solid;
+  font-size: 12.5px; font-weight: 600;
+}
+.rcp .rcp-pill i { width: 7px; height: 7px; border-radius: 50%; }
+.rcp .rcp-pill.is-ok { background: #E7F4EC; color: #1E6A3A; border-color: #9CCFAE; }
+.rcp .rcp-pill.is-ok i { background: #2E8B57; }
+.rcp .rcp-pill.is-wait { background: #FFF3D1; color: #7A5200; border-color: #EFD27A; }
+.rcp .rcp-pill.is-wait i { background: #D49A00; }
+.rcp .rcp-pill.is-part { background: #F6EEDB; color: #6B500F; border-color: #E2CF9F; }
+.rcp .rcp-pill.is-part i { background: var(--rcp-gold); }
+.rcp .rcp-pill.is-fail { background: #FCE8E6; color: #9B2C1F; border-color: #F0B4AC; }
+.rcp .rcp-pill.is-fail i { background: #C8412F; }
+.rcp .rcp-pill.is-gone { background: #EEEEF2; color: #4A4A58; border-color: #D3D3DC; }
+.rcp .rcp-pill.is-gone i { background: #8A8A99; }
+
+.rcp .rcp-band { display: flex; flex-direction: column; gap: 3px; margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: #FFF8E3; border: 1px solid #F0DFAA; }
+.rcp .rcp-band b { font-size: 13px; font-weight: 600; color: #6E4E00; }
+.rcp .rcp-band span { font-size: 12.5px; line-height: 1.45; color: #5A4A1E; }
+
+/* ---- Details ---- */
+.rcp .rcp-rows { display: flex; flex-direction: column; margin: 0; }
+.rcp .rcp-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 11px 0; border-top: 1px solid var(--rcp-rule); }
+.rcp .rcp-row dt { flex-shrink: 0; margin: 0; font-size: 12.5px; color: var(--rcp-muted); font-weight: 400; }
+.rcp .rcp-row dd { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; margin: 0; font-size: 13.5px; font-weight: 500; color: var(--rcp-ink); text-align: right; }
+.rcp .rcp-row dd span { overflow-wrap: anywhere; }
+.rcp .rcp-row dd.is-mono { font-family: var(--rcp-mono); font-size: 12.5px; }
+.rcp .rcp-mark { flex-shrink: 0; }
+
+/* ---- Items and totals ---- */
+.rcp .rcp-items { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--rcp-rule); }
+.rcp .rcp-items-title { font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--rcp-muted); }
+.rcp .rcp-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rcp .rcp-item-name { font-size: 13.5px; font-weight: 500; color: var(--rcp-ink); }
+.rcp .rcp-item-sub { font-size: 12px; color: var(--rcp-muted); }
+.rcp .rcp-item-amt { font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--rcp-ink); }
+.rcp .rcp-totals { display: flex; flex-direction: column; gap: 7px; margin-top: 14px; padding-top: 10px; border-top: 1.5px solid var(--rcp-ink); }
+.rcp .rcp-total { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; color: #4A4A5A; }
+.rcp .rcp-total.is-strong { font-size: 16px; font-weight: 600; color: var(--rcp-ink); }
+.rcp .rcp-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.rcp .rcp-notes { margin-top: 12px; }
+.rcp .rcp-notes p { margin: 0 0 4px; font-size: 11.5px; line-height: 1.45; color: #5C5C6C; }
+
+/* ---- The big QR (an event receipt's Event Pass QR) ---- */
+.rcp .rcp-bigqr { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--rcp-rule); text-align: center; }
+.rcp .rcp-bigqr img, .rcp .rcp-qr-wait {
+  width: 232px; height: 232px; max-width: 100%; padding: 20px;
+  background: #FFFFFF; border: 1px solid #ECE3CF; border-radius: 16px;
+  image-rendering: pixelated;
+}
+.rcp .rcp-bigqr-code { font-family: var(--rcp-mono); font-size: 18px; font-weight: 500; letter-spacing: 0.04em; color: var(--rcp-ink); }
+.rcp .rcp-bigqr-label { max-width: 300px; font-size: 12px; line-height: 1.45; color: #5C5C6C; text-wrap: balance; }
+.rcp .rcp-qr-wait { display: block; background: linear-gradient(90deg, #F6F1E5, #FBF8F1, #F6F1E5); background-size: 200% 100%; animation: rcp-shine 1.4s linear infinite; }
+.rcp .rcp-qr-wait.is-small { width: 136px; height: 136px; padding: 14px; border-radius: 12px; }
+@keyframes rcp-shine { from { background-position: 200% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .rcp .rcp-qr-wait { animation: none; } }
+
+/* ---- Footer ---- */
+.rcp .rcp-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; margin-top: 18px; padding-top: 18px; border-top: 1px dashed #E2D2A6; }
+.rcp .rcp-close { max-width: 200px; margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--rcp-muted); text-wrap: pretty; }
+.rcp .rcp-close.is-wide { max-width: 100%; }
+.rcp .rcp-seal { display: flex; flex-direction: column; align-items: center; gap: 6px; flex-shrink: 0; }
+.rcp .rcp-seal img { width: 136px; height: 136px; padding: 14px; background: #FFFFFF; border: 1px solid #ECE3CF; border-radius: 12px; image-rendering: pixelated; }
+.rcp .rcp-seal span { font-size: 11px; font-weight: 500; color: #5C5C6C; }
+.rcp .rcp-sign { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 156px; flex-shrink: 0; text-align: center; }
+.rcp .rcp-sign-ink { height: 40px; display: flex; align-items: flex-end; justify-content: center; }
+.rcp .rcp-sign-ink img { max-height: 40px; max-width: 156px; object-fit: contain; }
+.rcp .rcp-sign-line { width: 100%; height: 1px; background: var(--rcp-ink); }
+.rcp .rcp-sign b { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--rcp-ink); }
+.rcp .rcp-sign small { font-size: 10.5px; color: var(--rcp-muted); }
+
+/* ---- Narrow screens ---- */
+@media (max-width: 480px) {
+  .rcp { padding: 28px 20px 22px; border-radius: 16px; }
+  .rcp .rcp-fig { font-size: 38px; }
+  .rcp .rcp-name.is-platform { font-size: 21px; }
+  .rcp .rcp-foot { flex-direction: column; align-items: stretch; }
+  .rcp .rcp-close { max-width: 100%; }
+  .rcp .rcp-seal, .rcp .rcp-sign { align-self: center; }
+}
+
+/* ---- Printing one receipt (lib/printReceipt.js) ----
+   The receipt is copied into #rcp-print-root, and only that is printed:
+   no pop-up window, so no pop-up blocker. */
+#rcp-print-root { display: none; }
+@media print {
+  body.rcp-printing > *:not(#rcp-print-root) { display: none !important; }
+  body.rcp-printing { background: #FFFFFF !important; overflow: visible !important; height: auto !important; }
+  body.rcp-printing #rcp-print-root { display: block !important; padding: 0; margin: 0; }
+  #rcp-print-root .rcp { max-width: 440px; margin: 0 auto; box-shadow: none; break-inside: avoid; page-break-inside: avoid; }
+  .rcp { box-shadow: none; }
+}

@@ -6,6 +6,9 @@ import { lineupParts } from '@/lib/userRoles';
 import { pictureMap } from '@/lib/ministrySchedule';
 import { SWAP_OPEN, isSwappablePart, namesInPart, shapeSwap, swapProblem } from '@/lib/ministrySwaps';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // Swaps: you give away your part on one of your dates and take a teammate's
 // same part on one of theirs. They accept, then the Schedule Plotter approves
 // (/api/ministry/approvals), which changes both lineups.

@@ -1408,3 +1408,25 @@ body.dark-mode .btn-signup:disabled {
 body.dark-mode .login-return { background: #2a2519; border-color: rgba(232, 189, 74, 0.4); color: #f3eee4; }
 body.dark-mode .login-return-text small { color: #c9b98f; }
 body.dark-mode .login-return-x { color: #e8bd4a; }
+
+/* ============================================
+   Every problem under its own box, all at once (the "Error trapping"
+   board of the Book a service canvas), and the saved booking form.
+   ============================================ */
+.signup-field-err { margin-top: 6px; font-size: 0.82rem; line-height: 1.4; font-weight: 500; color: #b3261e; }
+.signup-field-err::before { content: '⚠ '; }
+.signup-field-err a { color: #8a1c12; font-weight: 600; text-decoration: underline; }
+.signup-field-err-box { margin: -4px 0 14px; padding: 10px 12px; border-radius: 10px; background: #fdecea; border: 1px solid #f2b8b1; }
+.signup-field-input.is-bad { border: 2px solid #b3261e !important; background: #fffafa; }
+.signup-terms.is-bad { outline: 2px solid #b3261e; outline-offset: 4px; border-radius: 6px; }
+body.dark-mode .signup-field-err { color: #ff8a80; }
+body.dark-mode .signup-field-err a { color: #ffb4ab; }
+body.dark-mode .signup-field-err-box { background: rgba(179, 38, 30, 0.15); border-color: rgba(242, 184, 177, 0.35); }
+body.dark-mode .signup-field-input.is-bad { background: rgba(179, 38, 30, 0.08); }
+
+.signup-saved-booking { display: flex; gap: 14px; align-items: flex-start; max-width: 420px; margin-top: 22px; padding: 16px 18px;
+  border-radius: 16px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 195, 0, 0.35);
+  font-size: 14px; line-height: 1.5; color: #d6d6e2; text-align: left; }
+.signup-saved-booking b { display: block; font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 2px; }
+.signup-saved-booking-icon { width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; background: #FFC300; color: #1a1a2e;
+  display: flex; align-items: center; justify-content: center; font-size: 16px; }

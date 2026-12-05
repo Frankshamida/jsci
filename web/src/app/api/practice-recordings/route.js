@@ -1,8 +1,22 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { uploadBufferToCloudinary, deleteFromCloudinary, isCloudinaryUrl } from '@/lib/cloudinary';
+import { actorById, entriesOf, nk } from '@/lib/pawServer';
 
 export const dynamic = 'force-dynamic';
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
+// Who may add, change or remove practice recordings:
+//   add     anyone on that Sunday's lineup (any part), the Schedule Plotter or
+//           an admin, or someone given recording access on it
+//   change  the person who recorded it, that Sunday's Song Leader, or an admin
+//   remove  the person who recorded it, or an admin
+// The Ministry app goes through /api/ministry/recordings, which checks its
+// own sign-in first and passes the account on.
+const SONG_TYPES = ['Slow Song', 'Fast Song'];
+const deny = (message, status = 403) => NextResponse.json({ success: false, message }, { status });
+const actorIdFrom = (request, body) => String(body?.actorId || new URL(request.url).searchParams.get('actorId') || request.headers.get('x-actor-id') || '').trim();
 
 // ==================== GET ====================
 // Fetch practice recordings, optionally filtered by schedule_id or schedule_date
@@ -106,9 +120,26 @@ export async function POST(request) {
     if (!file || !scheduleId || !scheduleDate || !songType || !title) {
       return NextResponse.json({ success: false, message: 'File, schedule_id, schedule_date, song_type, and title are required' }, { status: 400 });
     }
+    if (typeof file === 'string') return deny('Choose a recording to upload.', 400);
+    if (!SONG_TYPES.includes(String(songType))) return deny('Choose Slow Song or Fast Song.', 400);
+    if (!/^(audio|video)\//.test(String(file.type || '')) && !/\.(m4a|aac|mp3|wav|ogg|webm|caf)$/i.test(file.name || '')) {
+      return deny('Only audio recordings can be saved.', 400);
+    }
+
+    // Who is recording, and may they? (read fresh, never from the form's name)
+    const actor = await actorById(recordedBy);
+    if (!actor) return deny('Please sign in again.', 401);
+    const { data: sched } = await supabase.from('schedules').select('*').eq('schedule_id', String(scheduleId)).maybeSingle();
+    if (!sched) return deny('That lineup was not found. It may have been removed.', 404);
+    let allowed = actor.isAdmin || actor.canPlot || entriesOf(sched).some((e) => e.key === nk(actor.name));
+    if (!allowed) {
+      const { data: others } = await supabase.from('practice_recordings').select('allowed_recorders').eq('schedule_id', sched.schedule_id);
+      allowed = (others || []).some((r) => (r.allowed_recorders || []).some((a) => a?.id === actor.id || nk(a?.name) === nk(actor.name)));
+    }
+    if (!allowed) return deny("Only the people on that Sunday's lineup can record its practice.");
 
     const arrayBuffer = await file.arrayBuffer();
-    const fileName = `Practice_${songType.replace(/\s/g, '')}_${scheduleDate}_${Date.now()}.${file.name.split('.').pop() || 'webm'}`;
+    const fileName = `Practice_${songType.replace(/\s/g, '')}_${sched.schedule_date}_${Date.now()}.${file.name.split('.').pop() || 'webm'}`;
     const mimeType = file.type || 'audio/webm';
 
     // Upload to Cloudinary
@@ -121,8 +152,8 @@ export async function POST(request) {
 
     // Save metadata to Supabase
     const { data, error } = await supabase.from('practice_recordings').insert({
-      schedule_id: scheduleId,
-      schedule_date: scheduleDate,
+      schedule_id: sched.schedule_id,
+      schedule_date: sched.schedule_date,
       song_type: songType,
       title: title.trim(),
       description: description.trim(),
@@ -131,8 +162,8 @@ export async function POST(request) {
       file_name: file.name,
       file_size_bytes: file.size,
       mime_type: mimeType,
-      recorded_by: recordedBy,
-      recorded_by_name: recordedByName,
+      recorded_by: actor.id,
+      recorded_by_name: actor.name || recordedByName,
     }).select().single();
 
     if (error) {
@@ -152,11 +183,31 @@ export async function POST(request) {
 export async function PUT(request) {
   try {
     const body = await request.json();
-    const { id, ...updates } = body;
+    const { id } = body;
 
     if (!id) {
       return NextResponse.json({ success: false, message: 'Recording ID is required' }, { status: 400 });
     }
+    const actor = await actorById(actorIdFrom(request, body));
+    if (!actor) return deny('Please sign in again.', 401);
+    const { data: rec } = await supabase.from('practice_recordings').select('id, recorded_by, schedule_id').eq('id', String(id)).maybeSingle();
+    if (!rec) return deny('Recording not found.', 404);
+    let mayChange = actor.isAdmin || rec.recorded_by === actor.id;
+    if (!mayChange) {
+      const { data: sched } = await supabase.from('schedules').select('song_leader').eq('schedule_id', rec.schedule_id).maybeSingle();
+      mayChange = !!sched && nk(sched.song_leader) === nk(actor.name);
+    }
+    if (!mayChange) return deny('Only the person who recorded it, the Song Leader or an admin can change it.');
+    // Only these can change; the file, the lineup and who recorded it stay.
+    const updates = {};
+    if (typeof body.title === 'string' && body.title.trim()) updates.title = body.title.trim().slice(0, 120);
+    if (typeof body.description === 'string') updates.description = body.description.trim().slice(0, 500);
+    if (Array.isArray(body.allowed_recorders)) {
+      updates.allowed_recorders = body.allowed_recorders.slice(0, 40)
+        .map((a) => ({ id: a?.id ? String(a.id) : null, name: String(a?.name || '').slice(0, 120) }))
+        .filter((a) => a.id || a.name);
+    }
+    if (!Object.keys(updates).length) return deny('Nothing to change.', 400);
 
     const { data, error } = await supabase.from('practice_recordings').update(updates).eq('id', id).select().single();
     if (error) throw error;
@@ -177,6 +228,11 @@ export async function DELETE(request) {
     if (!id) {
       return NextResponse.json({ success: false, message: 'Recording ID is required' }, { status: 400 });
     }
+    const actor = await actorById(actorIdFrom(request));
+    if (!actor) return deny('Please sign in again.', 401);
+    const { data: owner } = await supabase.from('practice_recordings').select('recorded_by').eq('id', id).maybeSingle();
+    if (!owner) return deny('Recording not found.', 404);
+    if (!actor.isAdmin && owner.recorded_by !== actor.id) return deny('Only the person who recorded it or an admin can delete it.');
 
     // Get recording to find Cloudinary public ID
     let cloudPublicId = null;

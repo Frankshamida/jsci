@@ -8,6 +8,7 @@ import useBrandFit from '@/components/useBrandFit';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { clearReturn, peekReturn, rememberReturn, saveViewer, takeReturn } from '@/lib/viewer';
 import { markArrival, markWelcome, returnPlan } from '@/lib/returnPlan';
+import { draftLine, readDraft } from '@/lib/bookingForm';
 
 const WELCOME_VERSES = [
   { verse: 'Therefore, if anyone is in Christ, the new creation has come: The old has gone, the new is here!', reference: '2 Corinthians 5:17' },
@@ -31,6 +32,10 @@ export default function SignupPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [passwordStrength, setPasswordStrength] = useState({ level: '', text: '' });
   const [confirmError, setConfirmError] = useState('');
+  // Every problem under its own box, all at once (not one alert at a time).
+  const [errors, setErrors] = useState({});
+  // A booking form typed on /church-services before signing up.
+  const [savedBooking, setSavedBooking] = useState(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [showSignupSplash, setShowSignupSplash] = useState(false);
   const [splashName, setSplashName] = useState('');
@@ -47,7 +52,15 @@ export default function SignupPage() {
   const [returnTo, setReturnTo] = useState(null);
   useEffect(() => {
     rememberReturn(new URLSearchParams(window.location.search).get('next'));
-    setReturnTo(returnPlan(peekReturn(), null));
+    const plan = returnPlan(peekReturn(), null);
+    setReturnTo(plan);
+    const slug = plan?.kind === 'book-form' ? (plan.href.match(/^\/book-a-service\/([^/?#]+)/) || [])[1] : null;
+    if (slug) {
+      let key = slug;
+      try { key = decodeURIComponent(slug); } catch { /* as it is */ }
+      const { draft } = readDraft(key);
+      if (draft?.name) setSavedBooking({ name: draft.name, line: [draftLine(draft), draft.where === 'venue' ? 'At your venue' : 'At the church'].filter(Boolean).join(' · ') });
+    }
     // The account opens straight onto the dashboard: have it ready.
     router.prefetch('/dashboard');
   }, [router]);
@@ -96,6 +109,13 @@ export default function SignupPage() {
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
+    setErrors((prev) => {
+      const tied = name === 'password' ? ['password', 'confirmPassword'] : name === 'firstname' || name === 'lastname' ? [name, 'name'] : name === 'email' ? ['email', 'emailTaken'] : [name];
+      if (!tied.some((k) => prev[k])) return prev;
+      const next = { ...prev };
+      tied.forEach((k) => { delete next[k]; });
+      return next;
+    });
     setForm((prev) => {
       const updated = { ...prev, [name]: type === 'checkbox' ? checked : value };
       // Persist form data for navigation preservation
@@ -119,44 +139,42 @@ export default function SignupPage() {
     }
   };
 
+  // Every problem at once, each under its own box, in plain words.
   const validateForm = () => {
-    if (!form.firstname || !form.lastname || !form.email || !form.password) {
-      setAlert({ message: 'Please fill all required fields', type: 'danger' });
-      return false;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
-      setAlert({ message: 'Please enter a valid email address', type: 'danger' });
-      return false;
-    }
-    if (form.password.length < 8) {
-      setAlert({ message: 'Password must be at least 8 characters', type: 'danger' });
-      return false;
-    }
-    if (form.password !== form.confirmPassword) {
-      setAlert({ message: 'Passwords do not match', type: 'danger' });
-      return false;
-    }
-    if (!form.terms) {
-      setAlert({ message: 'You must agree to the terms and conditions', type: 'danger' });
-      return false;
-    }
-    if (form.birthdate) {
+    const e = {};
+    if (!form.firstname.trim()) e.firstname = 'Enter your first name.';
+    if (!form.lastname.trim()) e.lastname = 'Enter your last name.';
+    if (!form.birthdate) e.birthdate = 'Enter your birthdate.';
+    else {
       const birthdate = new Date(form.birthdate);
       const today = new Date();
       let age = today.getFullYear() - birthdate.getFullYear();
       const monthDiff = today.getMonth() - birthdate.getMonth();
       if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthdate.getDate())) age--;
-      if (age < 13) {
-        setAlert({ message: 'You must be at least 13 years old', type: 'danger' });
-        return false;
-      }
+      if (Number.isNaN(age) || birthdate > today) e.birthdate = 'Enter a real birthdate.';
+      else if (age < 13) e.birthdate = 'You must be at least 13 years old to make an account.';
+    }
+    if (!form.email.trim()) e.email = 'Enter your email address.';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = 'Enter an email like name@example.com.';
+    if (!form.password) e.password = 'Create a password.';
+    else if (form.password.length < 8) e.password = 'Use at least 8 characters.';
+    if (!form.confirmPassword) e.confirmPassword = 'Type the password again.';
+    else if (form.password !== form.confirmPassword) e.confirmPassword = 'The passwords do not match.';
+    if (!form.terms) e.terms = 'Tick the box to agree to the Terms and Privacy Policy.';
+    setErrors(e);
+    setConfirmError('');
+    const n = Object.keys(e).length;
+    if (n) {
+      setAlert({ message: n === 1 ? '1 thing needs fixing below.' : `${n} things need fixing below.`, type: 'danger' });
+      requestAnimationFrame(() => document.querySelector('.signup-panel-right [aria-invalid="true"]')?.focus());
+      return false;
     }
     return true;
   };
 
   const handleGoogleSignup = async () => {
     if (!form.terms) {
-      setAlert({ message: 'You must agree to the terms and conditions before signing up with Google', type: 'danger' });
+      setErrors((prev) => ({ ...prev, terms: 'Tick the box to agree to the Terms and Privacy Policy before signing up with Google.' }));
       return;
     }
     setGoogleLoading(true);
@@ -171,12 +189,12 @@ export default function SignupPage() {
       if (result.success && result.url) {
         window.location.href = result.url;
       } else {
-        setAlert({ message: result.message || 'Failed to initiate Google sign-up', type: 'danger' });
+        setAlert({ message: 'Google sign-in did not start. Try again, or sign up with your email.', type: 'danger' });
         setGoogleLoading(false);
       }
     } catch (error) {
       console.error('Google signup error:', error);
-      setAlert({ message: 'An error occurred. Please try again.', type: 'danger' });
+      setAlert({ message: 'We couldn’t reach Google. Check your connection, or sign up with your email.', type: 'danger' });
       setGoogleLoading(false);
     }
   };
@@ -221,12 +239,27 @@ export default function SignupPage() {
         setShowSignupSplash(true);
         setTimeout(() => router.push('/login?email=' + encodeURIComponent(form.email)), 4500);
       } else {
-        setAlert({ message: result.message || 'Error creating account', type: 'danger' });
+        // Shown where it happened; a fault on our side never shows the
+        // server's own words.
+        if (result.code === 'EMAIL_TAKEN') {
+          setErrors({ email: 'This email already has an account.', emailTaken: true });
+          setAlert({ message: '', type: '' });
+        } else if (result.code === 'NAME_TAKEN') {
+          setErrors({ name: result.message || 'An account with this name already exists.' });
+          setAlert({ message: '', type: '' });
+        } else if (result.field === 'email' || result.field === 'password') {
+          setErrors({ [result.field]: result.field === 'email' ? 'Enter an email like name@example.com.' : 'Use at least 8 characters.' });
+          setAlert({ message: '', type: '' });
+        } else {
+          setAlert({ message: response.status >= 500 || !result.message ? 'We couldn’t make your account just now. Nothing was saved. Please try again in a minute.' : result.message, type: 'danger' });
+        }
         setLoading(false);
       }
     } catch (error) {
       console.error('Signup error:', error);
-      setAlert({ message: 'An error occurred. Please try again.', type: 'danger' });
+      setAlert({ message: typeof navigator !== 'undefined' && navigator.onLine === false
+        ? 'You are offline. Nothing was sent; connect to the internet and try again.'
+        : 'We couldn’t reach the server. Nothing was saved. Check your connection and try again.', type: 'danger' });
       setLoading(false);
     }
   };
@@ -323,6 +356,15 @@ export default function SignupPage() {
               <div className="signup-panel-message-sub">
                 <p>Join a vibrant community of believers growing together in worship, fellowship, and purpose.</p>
               </div>
+              {savedBooking && (
+                <div className="signup-saved-booking" role="note">
+                  <span className="signup-saved-booking-icon" aria-hidden="true"><i className="far fa-calendar-check"></i></span>
+                  <span>
+                    <b>Your {savedBooking.name} form is saved</b>
+                    {savedBooking.line ? `${savedBooking.line}. ` : ''}After you sign up, it opens in your dashboard, ready to send.
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="signup-panel-footer">
@@ -354,28 +396,53 @@ export default function SignupPage() {
               <div className={`signup-alert signup-alert-${alert.type}`}>{alert.message}</div>
             )}
 
-            <form onSubmit={handleSubmit}>
+            <form onSubmit={handleSubmit} noValidate>
               {/* First & Last Name */}
               <div className="signup-field-row">
                 <div className="signup-field">
-                  <label className="signup-field-label">First Name</label>
-                  <input type="text" name="firstname" className="signup-field-input" placeholder="John" required value={form.firstname} onChange={handleChange} />
+                  <label className="signup-field-label" htmlFor="su-firstname">First Name</label>
+                  <input id="su-firstname" type="text" name="firstname" className={`signup-field-input ${errors.firstname || errors.name ? 'is-bad' : ''}`} placeholder="John" required autoComplete="given-name"
+                    aria-invalid={!!(errors.firstname || errors.name) || undefined} aria-describedby={errors.firstname ? 'su-firstname-e' : errors.name ? 'su-name-e' : undefined}
+                    value={form.firstname} onChange={handleChange} />
+                  {errors.firstname && <div className="signup-field-err" id="su-firstname-e">{errors.firstname}</div>}
                 </div>
                 <div className="signup-field">
-                  <label className="signup-field-label">Last Name</label>
-                  <input type="text" name="lastname" className="signup-field-input" placeholder="Doe" required value={form.lastname} onChange={handleChange} />
+                  <label className="signup-field-label" htmlFor="su-lastname">Last Name</label>
+                  <input id="su-lastname" type="text" name="lastname" className={`signup-field-input ${errors.lastname || errors.name ? 'is-bad' : ''}`} placeholder="Doe" required autoComplete="family-name"
+                    aria-invalid={!!(errors.lastname || errors.name) || undefined} aria-describedby={errors.lastname ? 'su-lastname-e' : errors.name ? 'su-name-e' : undefined}
+                    value={form.lastname} onChange={handleChange} />
+                  {errors.lastname && <div className="signup-field-err" id="su-lastname-e">{errors.lastname}</div>}
                 </div>
               </div>
+              {errors.name && (
+                <div className="signup-field-err signup-field-err-box" id="su-name-e" role="alert">
+                  {errors.name}{' '}
+                  <a href="/login">Log in</a> · <a href="/forgot-password">Forgot password</a>
+                </div>
+              )}
 
               {/* Birthdate & Email */}
               <div className="signup-field-row">
                 <div className="signup-field">
-                  <label className="signup-field-label">Birthdate</label>
-                  <input type="date" name="birthdate" className="signup-field-input" required value={form.birthdate} onChange={handleChange} />
+                  <label className="signup-field-label" htmlFor="su-birthdate">Birthdate</label>
+                  <input id="su-birthdate" type="date" name="birthdate" className={`signup-field-input ${errors.birthdate ? 'is-bad' : ''}`} required
+                    aria-invalid={!!errors.birthdate || undefined} aria-describedby={errors.birthdate ? 'su-birthdate-e' : undefined}
+                    value={form.birthdate} onChange={handleChange} />
+                  {errors.birthdate && <div className="signup-field-err" id="su-birthdate-e">{errors.birthdate}</div>}
                 </div>
                 <div className="signup-field">
-                  <label className="signup-field-label">Email Address</label>
-                  <input type="email" name="email" className="signup-field-input" placeholder="john@example.com" required value={form.email} onChange={handleChange} />
+                  <label className="signup-field-label" htmlFor="su-email">Email Address</label>
+                  <input id="su-email" type="email" name="email" className={`signup-field-input ${errors.email ? 'is-bad' : ''}`} placeholder="john@example.com" required autoComplete="email"
+                    aria-invalid={!!errors.email || undefined} aria-describedby={errors.email ? 'su-email-e' : undefined}
+                    value={form.email} onChange={handleChange} />
+                  {errors.email && (
+                    <div className="signup-field-err" id="su-email-e" role={errors.emailTaken ? 'alert' : undefined}>
+                      {errors.email}
+                      {errors.emailTaken && (
+                        <> <a href={`/login?email=${encodeURIComponent(form.email.trim())}`}>Log in instead</a>{returnTo?.place ? `. You will still land on ${returnTo.place}.` : '.'}</>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -384,7 +451,9 @@ export default function SignupPage() {
                 <div className="signup-field">
                   <label className="signup-field-label">Password</label>
                   <div className="signup-field-input-wrap">
-                    <input type={showPassword ? 'text' : 'password'} name="password" className="signup-field-input" placeholder="Create password" required value={form.password} onChange={handleChange} />
+                    <input id="su-password" type={showPassword ? 'text' : 'password'} name="password" className={`signup-field-input ${errors.password ? 'is-bad' : ''}`} placeholder="Create password" required autoComplete="new-password"
+                      aria-label="Password" aria-invalid={!!errors.password || undefined} aria-describedby={errors.password ? 'su-password-e' : undefined}
+                      value={form.password} onChange={handleChange} />
                     <button type="button" className="signup-field-toggle" onClick={() => setShowPassword(!showPassword)}>
                       <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
                     </button>
@@ -397,28 +466,35 @@ export default function SignupPage() {
                       {passwordStrength.text}
                     </div>
                   </div>
+                  {errors.password && <div className="signup-field-err" id="su-password-e">{errors.password}</div>}
                 </div>
                 <div className="signup-field">
                   <label className="signup-field-label">Confirm Password</label>
                   <div className="signup-field-input-wrap">
-                    <input type={showConfirmPassword ? 'text' : 'password'} name="confirmPassword" className="signup-field-input" placeholder="Confirm password" required value={form.confirmPassword} onChange={handleChange} />
+                    <input id="su-confirm" type={showConfirmPassword ? 'text' : 'password'} name="confirmPassword" className={`signup-field-input ${errors.confirmPassword ? 'is-bad' : ''}`} placeholder="Confirm password" required autoComplete="new-password"
+                      aria-label="Confirm Password" aria-invalid={!!errors.confirmPassword || undefined} aria-describedby={errors.confirmPassword ? 'su-confirm-e' : undefined}
+                      value={form.confirmPassword} onChange={handleChange} />
                     <button type="button" className="signup-field-toggle" onClick={() => setShowConfirmPassword(!showConfirmPassword)}>
                       <i className={`fa-solid ${showConfirmPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
                     </button>
                   </div>
-                  <div className={`signup-error-text ${confirmError ? 'visible' : ''}`}>{confirmError || '\u00A0'}</div>
+                  {errors.confirmPassword
+                    ? <div className="signup-field-err" id="su-confirm-e">{errors.confirmPassword}</div>
+                    : <div className={`signup-error-text ${confirmError ? 'visible' : ''}`}>{confirmError || '\u00A0'}</div>}
                 </div>
               </div>
 
               {/* Terms */}
-              <div className="signup-terms">
-                <input type="checkbox" id="terms" name="terms" required checked={form.terms} onChange={handleChange} />
+              <div className={`signup-terms ${errors.terms ? 'is-bad' : ''}`}>
+                <input type="checkbox" id="terms" name="terms" required checked={form.terms} onChange={handleChange}
+                  aria-invalid={!!errors.terms || undefined} aria-describedby={errors.terms ? 'su-terms-e' : undefined} />
                 <label htmlFor="terms">I agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy-policy">Privacy Policy</a></label>
               </div>
+              {errors.terms && <div className="signup-field-err" id="su-terms-e">{errors.terms}</div>}
 
               {/* Submit */}
               <button type="submit" className="btn-signup" disabled={loading}>
-                {loading ? <i className="fas fa-spinner fa-spin"></i> : 'Create Account'}
+                {loading ? <i className="fas fa-spinner fa-spin"></i> : returnTo?.place ? `Create Account and open ${returnTo.place}` : 'Create Account'}
               </button>
             </form>
 
@@ -432,8 +508,8 @@ export default function SignupPage() {
               mode="signup"
               dark={darkMode}
               locked={!form.terms}
-              onLocked={() => setAlert({ message: 'You must agree to the terms and conditions before signing up with Google', type: 'danger' })}
-              onProblem={(message) => setAlert({ message, type: 'danger' })}
+              onLocked={() => setErrors((prev) => ({ ...prev, terms: 'Tick the box to agree to the Terms and Privacy Policy before signing up with Google.' }))}
+              onProblem={() => setAlert({ message: 'Google sign-in did not finish. Try again, or sign up with your email.', type: 'danger' })}
             >
               <button className="btn-google" onClick={handleGoogleSignup} disabled={googleLoading}>
                 {googleLoading ? (
@@ -454,7 +530,7 @@ export default function SignupPage() {
 
             {/* Footer */}
             <div className="signup-footer">
-              <p>Already have an account? <a href="/login">Sign In</a></p>
+              <p>Already have an account? <a href="/login">Sign In</a>{returnTo?.place ? `. It opens on ${returnTo.place} too.` : ''}</p>
             </div>
           </div>
         </div>

@@ -6,7 +6,7 @@
 // The idea is the church foyer noticeboard: today first (the service,
 // birthdays, what is new since your last visit), then everyone's posts, with
 // church news between them like a quiet advertisement.
-//   laptop  a left column that stays put (you, the filters), the feed (640px)
+//   laptop  a left column that stays put (you, the filters), the feed (up to 780px)
 //           with its tabs and filters held at the top, and a Today column
 //           that scrolls with you to its end, then holds
 //   phone   one column, with a Today strip of circles at the top

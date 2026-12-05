@@ -1,0 +1,659 @@
+/* ==========================================================================
+   THE EVENT PASS PAGE (/pass/<token>, components/events/PassPageView)
+   Made like the event's poster and sized to one screen:
+     computer (980px and wider)  two columns that fill the window
+     phone and tablet            one grid: a small poster beside the title,
+                                 the ticket, and the buttons at the bottom
+   Every class starts with pp- so no other page's styles can reach in.
+   ========================================================================== */
+
+.pp {
+  --pp-navy: #11132b;
+  --pp-bg: #f4f5f9;
+  --pp-card: #ffffff;
+  --pp-card-edge: transparent;
+  --pp-ink: #1a1a2e;
+  --pp-mut: #5f6377;
+  --pp-line: #eceef4;
+  --pp-edge: #d9dbe6;
+  --pp-gold: #926c15;
+  --pp-tint: #fbf3df;
+  --pp-band: #1a1a2e;
+  --pp-stub: #fbf3df;
+  --pp-stub-ink: #6f520f;
+  --pp-dash: #d8c38a;
+  --pp-main-btn: #1a1a2e;
+  --pp-main-btn-ink: #ffffff;
+  --pp-shadow: 0 10px 28px rgba(26, 26, 46, 0.07);
+  --pp-ok: #15803d;
+  --pp-ok-bg: #dcfce7;
+  --pp-wait: #8a5a00;
+  --pp-wait-bg: #fff4d6;
+  --pp-due: #9a3412;
+  --pp-due-bg: #ffedd5;
+  --pp-serif-f: var(--pp-serif, 'DM Serif Display'), Georgia, 'Times New Roman', serif;
+  position: relative;
+  box-sizing: border-box;
+  background: var(--pp-bg);
+  color: var(--pp-ink);
+  font-family: var(--font-outfit), 'Outfit', 'Segoe UI', system-ui, sans-serif;
+}
+body.dark-mode .pp {
+  --pp-bg: #0f1020;
+  --pp-card: #1a1b33;
+  --pp-card-edge: #2c2e4d;
+  --pp-ink: #f3f4fa;
+  --pp-mut: #a9acc4;
+  --pp-line: #2c2e4d;
+  --pp-edge: #34365a;
+  --pp-gold: #ffd76a;
+  --pp-tint: #2a2519;
+  --pp-band: #11132b;
+  --pp-stub: #22233f;
+  --pp-stub-ink: #ffd76a;
+  --pp-dash: #4a4c6e;
+  --pp-main-btn: #ffc300;
+  --pp-main-btn-ink: #1a1a2e;
+  --pp-shadow: none;
+  --pp-ok: #86efac;
+  --pp-ok-bg: rgba(74, 222, 128, 0.14);
+  --pp-wait: #fde68a;
+  --pp-wait-bg: rgba(250, 204, 21, 0.14);
+  --pp-due: #fdba74;
+  --pp-due-bg: rgba(251, 146, 60, 0.16);
+}
+/* The page is the whole screen: nothing of the body shows around it. */
+body:has(.pp) { min-height: 0; background: #f4f5f9; }
+body.dark-mode:has(.pp) { background: #0f1020; }
+
+.pp *, .pp *::before, .pp *::after { box-sizing: border-box; }
+.pp button, .pp a { -webkit-tap-highlight-color: transparent; }
+.pp :is(a, button):focus-visible { outline: 3px solid rgba(255, 195, 0, 0.7); outline-offset: 2px; }
+
+.pp-tone-ok { --tone: var(--pp-ok); --tone-bg: var(--pp-ok-bg); }
+.pp-tone-wait { --tone: var(--pp-wait); --tone-bg: var(--pp-wait-bg); }
+.pp-tone-due { --tone: var(--pp-due); --tone-bg: var(--pp-due-bg); }
+.pp-tone-bad { --tone: #b91c1c; --tone-bg: #fee2e2; }
+
+/* ---- The church's mark ---- */
+.pp-brand { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; color: #ffffff; text-decoration: none; }
+.pp-brand img { width: 40px; height: 40px; flex: none; }
+.pp-brand span { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.pp-brand b { font-size: 18px; font-weight: 700; color: #ffffff; }
+.pp-brand small { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #e5c76b; }
+
+/* ---- The poster ---- */
+.pp-poster {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 4 / 5;
+  border-radius: 20px;
+  background: #13204a;
+  border: 1px solid rgba(255, 195, 0, 0.4);
+  box-shadow: 0 34px 70px rgba(0, 0, 0, 0.55);
+  container-type: inline-size;
+  color: #ffffff;
+}
+.pp-poster-art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pp-poster-blur { position: absolute; top: -12%; left: -12%; width: 124%; height: 124%; max-width: none; object-fit: cover; filter: blur(26px) saturate(1.1) brightness(0.5); }
+.pp-poster-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.pp-poster-text { position: absolute; inset: 0; padding: 6.6cqw 6.2cqw 6.2cqw; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.pp-pt-church { max-width: 100%; font-size: 2.5cqw; font-weight: 600; letter-spacing: 0.24em; color: #eedc9f; }
+.pp-pt-title { margin-top: 36cqw; max-width: 100%; display: flex; flex-direction: column; align-items: center; }
+.pp-pt-kicker { padding-left: 0.5em; font-size: 3.5cqw; font-weight: 600; letter-spacing: 0.5em; text-transform: uppercase; color: #ffc300; }
+.pp-pt-lead,
+.pp-pt-tail { max-width: 100%; font-family: var(--pp-serif-f); font-weight: 400; font-size: 15cqw; line-height: 1; text-wrap: balance; overflow-wrap: anywhere; }
+.pp-pt-tail { font-style: italic; color: #ffd76a; }
+.pp-pt-foot { margin-top: auto; max-width: 100%; display: flex; align-items: center; gap: 3.5cqw; }
+.pp-pt-date { flex: none; display: flex; flex-direction: column; align-items: center; padding: 1.6cqw 3.1cqw; border: 1px solid rgba(255, 215, 106, 0.7); border-radius: 2.3cqw; line-height: 1.1; }
+.pp-pt-date small { font-size: 2.35cqw; font-weight: 600; letter-spacing: 0.16em; color: #ffd76a; }
+.pp-pt-date b { font-family: var(--pp-serif-f); font-weight: 400; font-size: 7cqw; }
+.pp-pt-where { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; text-align: left; font-size: 2.9cqw; line-height: 1.5; }
+.pp-pt-where b { font-size: 3.5cqw; font-weight: 600; }
+.pp-pt-where span { max-width: 100%; color: #d9dcec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-pt-mini { display: none; }
+/* A small poster (the phone's): the title and one line for the day. */
+@container (max-width: 230px) {
+  .pp-poster-text { padding: 7cqw 6cqw 7cqw; }
+  .pp-pt-church, .pp-pt-foot { display: none; }
+  .pp-pt-title { margin-top: 38cqw; }
+  .pp-pt-kicker { font-size: 6px; }
+  .pp-pt-mini { display: block; margin-top: auto; font-size: 7.5px; font-weight: 600; letter-spacing: 0.14em; color: #eedc9f; white-space: nowrap; }
+}
+.pp-poster-open {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(15, 16, 32, 0.6);
+  color: #ffffff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+.pp-poster-open::before { content: ""; position: absolute; inset: -6px; }
+.pp-poster:hover .pp-poster-open,
+.pp-poster-open:focus-visible { opacity: 1; }
+.pp-poster-open:hover { background: rgba(15, 16, 32, 0.85); }
+@media (hover: none) { .pp-poster-open { opacity: 1; } }
+
+/* The poster, big. */
+.pp-big {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: grid;
+  place-items: center;
+  padding: 60px 16px 20px;
+  background: rgba(8, 9, 20, 0.88);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  animation: pp-fade 0.2s ease both;
+}
+.pp-big-img { display: block; max-width: 100%; max-height: calc(100vh - 90px); max-height: calc(100dvh - 90px); object-fit: contain; border-radius: 12px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.6); }
+.pp-big-poster { width: min(92vw, calc((100vh - 90px) * 0.8), 560px); width: min(92vw, calc((100dvh - 90px) * 0.8), 560px); }
+.pp-big-x { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: #ffffff; cursor: pointer; }
+.pp-big-x:hover { background: rgba(255, 255, 255, 0.24); }
+
+/* ---- Countdown and Add to my calendar ---- */
+.pp-count { display: flex; align-items: center; gap: 12px; padding: 0 18px; border-radius: 14px; background: rgba(255, 195, 0, 0.08); border: 1px solid rgba(255, 195, 0, 0.35); color: #ffffff; }
+.pp-count b { font-family: var(--pp-serif-f); font-weight: 400; font-size: 36px; line-height: 1; color: #ffd76a; }
+.pp-count span { max-width: 3.2em; font-size: 14px; font-weight: 500; line-height: 1.25; }
+.pp-count.is-word b { font-size: 30px; }
+.pp-count.is-word span { max-width: 5.2em; }
+.pp-count.is-ended { flex: 1 1 auto; padding: 16px 18px; }
+.pp-count.is-ended span { max-width: none; }
+.pp-cal { position: relative; flex: 1 1 auto; display: flex; }
+.pp-cal-btn {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 14px;
+  background: #ffc300;
+  color: #1a1a2e;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+.pp-cal-btn:hover { background: #ffd23f; }
+.pp-cal-btn:active { transform: translateY(1px); }
+.pp-cal-short { display: none; }
+.pp-cal-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 20; min-width: 230px; display: grid; gap: 2px; padding: 6px; border-radius: 14px; background: #ffffff; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35); animation: pp-fade 0.15s ease both; }
+.pp-cal-menu button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: #1a1a2e; font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.pp-cal-menu button:hover,
+.pp-cal-menu button:focus-visible { background: #fbf3df; }
+.pp-cal-menu svg { color: #926c15; }
+
+/* ---- The top row ---- */
+.pp-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.pp-crumb { min-width: 0; font-size: 13px; color: var(--pp-mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-crumb a { color: var(--pp-gold); font-weight: 600; text-decoration: none; }
+.pp-crumb a:hover { text-decoration: underline; }
+.pp-top-right { flex: none; display: flex; align-items: center; gap: 12px; }
+.epx-cta.pp-check,
+body.dark-mode .epx-cta.pp-check { min-height: 44px; padding: 0 8px; border: 0; border-radius: 10px; background: none; box-shadow: none; color: var(--pp-gold); }
+.epx-cta.pp-check::after,
+.pp-check .epx-cta-icon,
+.pp-check .epx-cta-text small,
+.pp-check .epx-cta-go { display: none; }
+.pp-check .epx-cta-text b { font-size: 14px; font-weight: 600; }
+.epx-cta.pp-check:hover { transform: none; box-shadow: none; text-decoration: underline; }
+.pp-all { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; border: 1px solid var(--pp-edge); border-radius: 999px; background: var(--pp-card); color: var(--pp-ink); font-size: 14px; font-weight: 500; text-decoration: none; transition: border-color 0.2s ease; }
+.pp-all:hover { border-color: var(--pp-gold); }
+
+/* ---- The heading ---- */
+.pp-eyerow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.pp-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.22em; color: var(--pp-gold); }
+.pp-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: var(--tone-bg); color: var(--tone); font-size: 13px; font-weight: 600; }
+.pp-title { margin: 10px 0 0; font-family: var(--pp-serif-f); font-size: clamp(36px, 3.6vw, 52px); font-weight: 400; line-height: 1.04; letter-spacing: 0; color: var(--pp-ink); text-wrap: balance; overflow-wrap: anywhere; }
+.pp-title.is-long { font-size: clamp(30px, 2.8vw, 42px); }
+.pp-for { margin: 6px 0 0; font-size: 15px; color: var(--pp-mut); }
+.pp-for b { color: var(--pp-ink); font-weight: 600; }
+
+/* ---- Something to know or to pay ---- */
+.pp-alert { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; border-radius: 14px; background: var(--tone-bg); color: var(--pp-ink); }
+.pp-alert p { flex: 1 1 260px; margin: 0; font-size: 14px; line-height: 1.45; }
+.pp-alert .pp-said { flex-basis: 100%; }
+.pp-said { font-weight: 600; color: var(--tone); }
+.pp-pay { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.pp-paybtn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.pp-paybtn.is-card { background: #c9980b; color: #1a1a2e; }
+.pp-paybtn.is-wallet { background: #0a5cff; color: #ffffff; }
+
+/* ---- Date, time and place ---- */
+.pp-det { margin-top: 22px; display: grid; grid-template-columns: 1.15fr 0.75fr 1.5fr; background: var(--pp-card); border: 1px solid var(--pp-card-edge); border-radius: 16px; box-shadow: var(--pp-shadow); }
+.pp-det.no-time { grid-template-columns: 1fr 1.5fr; }
+.pp-det-cell { min-width: 0; display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px; }
+.pp-det-cell + .pp-det-cell { border-left: 1px solid var(--pp-line); }
+.pp-det-ico { flex: 0 0 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; background: var(--pp-tint); color: var(--pp-gold); }
+.pp-det-cell small { display: block; font-size: 11px; font-weight: 600; letter-spacing: 0.12em; color: var(--pp-mut); }
+.pp-det-cell b { display: block; margin-top: 2px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.pp-go { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--pp-gold); font-size: 13px; font-weight: 600; text-decoration: none; }
+.pp-go:hover { text-decoration: underline; }
+.pp-detm { display: none; }
+
+/* ---- The ticket ---- */
+.pp-ticket { margin-top: 20px; display: flex; overflow: hidden; background: var(--pp-card); border: 1px solid var(--pp-card-edge); border-radius: 20px; box-shadow: 0 18px 40px rgba(26, 26, 46, 0.1); }
+body.dark-mode .pp-ticket { box-shadow: none; }
+.pp-tk-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.pp-tk-band { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 22px; background: var(--pp-band); color: #ffffff; font-size: 13px; font-weight: 600; }
+.pp-tk-band > span:first-child { min-width: 0; display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-tk-band img { width: 22px; height: 22px; flex: none; }
+.pp-tk-admit { flex: none; font-size: 11px; font-weight: 700; letter-spacing: 0.22em; color: #ffc300; }
+.pp-tk-fields { flex: 1 1 auto; margin: 0; padding: 18px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: center; gap: 14px 24px; }
+.pp-tk-fields dt { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; color: var(--pp-mut); }
+.pp-tk-fields dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.pp-tk-fields dd[class*="pp-tone-"] { color: var(--tone); }
+.pp-mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px !important; letter-spacing: 0.08em; }
+.pp-tk-stub { position: relative; flex: 0 0 200px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px 16px; background: var(--pp-stub); border-left: 2px dashed var(--pp-dash); }
+.pp-notch { position: absolute; left: -16px; width: 30px; height: 30px; border-radius: 50%; background: var(--pp-bg); }
+.pp-notch.is-top { top: -16px; }
+.pp-notch.is-bottom { bottom: -16px; }
+.pp-qr { width: 148px; height: 148px; padding: 10px; display: grid; place-items: center; border-radius: 14px; background: #ffffff; box-shadow: 0 6px 16px rgba(146, 108, 21, 0.18); }
+.pp-qr img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.pp-qr .epx-skel { width: 100%; height: 100%; }
+.pp-tk-show { font-size: 13px; font-weight: 600; color: var(--pp-stub-ink); text-align: center; }
+
+/* ---- Save, copy, email, invite ---- */
+.pp-actions { margin: 14px 0 18px; display: flex; flex-wrap: wrap; gap: 10px; }
+.pp-act { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--pp-edge); border-radius: 12px; background: var(--pp-card); color: var(--pp-ink); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; transition: border-color 0.2s ease, background-color 0.2s ease; }
+.pp-act:hover { border-color: var(--pp-gold); }
+.pp-act.is-main { border-color: var(--pp-main-btn); background: var(--pp-main-btn); color: var(--pp-main-btn-ink); font-weight: 600; }
+.pp-act:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* ---- The three steps ---- */
+.pp-steps { margin: auto 0 0; padding: 18px 24px; list-style: none; display: flex; align-items: flex-start; background: var(--pp-card); border: 1px solid var(--pp-card-edge); border-radius: 16px; box-shadow: var(--pp-shadow); }
+.pp-step { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.pp-step:not(:last-child)::after { content: ""; position: absolute; top: 14px; left: calc(50% + 24px); right: calc(-50% + 24px); border-top: 2px dashed var(--pp-dash); }
+.pp-step.line-done::after { border-top-style: solid; border-color: #16a34a; }
+.pp-step-dot { position: relative; z-index: 1; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 13px; font-weight: 700; }
+.pp-step.is-done .pp-step-dot { background: #15803d; color: #ffffff; }
+body.dark-mode .pp-step.is-done .pp-step-dot { background: #16a34a; }
+.pp-step.is-part .pp-step-dot { border: 2px solid #16a34a; color: #16a34a; }
+.pp-step.is-wait .pp-step-dot { background: #b45309; color: #ffffff; }
+.pp-step.is-due .pp-step-dot { background: #c2410c; color: #ffffff; }
+.pp-step.is-next .pp-step-dot { border: 2px solid var(--pp-gold); color: var(--pp-gold); }
+.pp-step b { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.pp-step-sub { font-size: 12px; color: var(--pp-mut); line-height: 1.35; }
+.pp-short { display: none; }
+
+/* ---- What a button said ---- */
+.pp-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 60;
+  max-width: min(520px, calc(100vw - 32px));
+  margin: 0;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: #1a1a2e;
+  color: #ffffff;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 16px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.pp-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+.pp-toast.is-ok { background: #14532d; }
+body.dark-mode .pp-toast { background: #f3f4fa; color: #1a1a2e; }
+body.dark-mode .pp-toast.is-ok { background: #dcfce7; color: #14532d; }
+
+@keyframes pp-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .pp-big, .pp-cal-menu { animation: none; }
+  .pp-toast { transition: none; }
+}
+
+/* ==========================================================================
+   A computer: two columns that fill the window
+   ========================================================================== */
+@media (min-width: 980px) {
+  .pp { display: flex; height: 100vh; height: 100dvh; overflow: hidden; }
+  .pp-side {
+    position: relative;
+    overflow: hidden;
+    flex: 0 0 clamp(420px, 42vw, 820px);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: clamp(20px, 4vh, 36px) clamp(28px, 3.4vw, 48px);
+    background: var(--pp-navy);
+    color: #ffffff;
+  }
+  body.dark-mode .pp-side { border-right: 1px solid rgba(255, 195, 0, 0.15); }
+  .pp-stars { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .pp-poster-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .pp-poster-wrap .pp-poster { width: min(100%, calc((100vh - 220px) * 0.8), 640px); width: min(100%, calc((100dvh - 220px) * 0.8), 640px); }
+  /* The countdown and calendar button line up under the poster (never too
+     narrow for the button's words). */
+  .pp-side-foot {
+    position: relative;
+    align-self: center;
+    width: min(100%, max(400px, min(calc((100vh - 220px) * 0.8), 640px)));
+    width: min(100%, max(400px, min(calc((100dvh - 220px) * 0.8), 640px)));
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+  }
+  /* The right column uses its width on a big screen (centred, up to 1160px),
+     and the pass sits in the middle of it top to bottom - no empty hole. */
+  .pp-main { flex: 1 1 auto; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: clamp(18px, 4vh, 36px) clamp(28px, 4vw, 56px); }
+  .pp-main > * { flex-shrink: 0; width: 100%; max-width: 1160px; }
+  .pp-top { margin-bottom: auto; }
+  .pp-head { margin-top: clamp(14px, 3.3vh, 30px); }
+  .pp-steps { margin: 0 0 auto; }
+  /* A wide ticket shows its six lines in three columns. */
+  .pp-tk-main { container-type: inline-size; }
+  @container (min-width: 660px) {
+    .pp-tk-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+}
+/* A big screen: a little larger, so the pass fills it well. */
+@media (min-width: 1600px) and (min-height: 900px) {
+  .pp-title { font-size: clamp(52px, 3.3vw, 64px); }
+  .pp-title.is-long { font-size: clamp(40px, 2.6vw, 50px); }
+  .pp-for { font-size: 16px; }
+  .pp-eyebrow { font-size: 13px; }
+  .pp-pill { font-size: 14px; }
+  .pp-alert p { font-size: 15px; }
+  .pp-det { margin-top: 26px; }
+  .pp-det-cell { gap: 14px; padding: 20px 22px; }
+  .pp-det-ico { flex-basis: 40px; height: 40px; }
+  .pp-det-cell small { font-size: 12px; }
+  .pp-det-cell b { font-size: 16px; }
+  .pp-go { font-size: 14px; }
+  .pp-ticket { margin-top: 24px; }
+  .pp-tk-band { padding: 13px 26px; font-size: 14px; }
+  .pp-tk-fields { padding: 20px 26px; gap: 18px 28px; }
+  .pp-tk-fields dt { font-size: 12px; }
+  .pp-tk-fields dd { font-size: 17px; }
+  .pp-mono { font-size: 16px !important; }
+  .pp-tk-stub { flex-basis: 230px; }
+  .pp-qr { width: 164px; height: 164px; }
+  .pp-tk-show { font-size: 14px; }
+  .pp-actions { margin: 18px 0 22px; gap: 12px; }
+  .pp-act { min-height: 50px; padding: 0 20px; font-size: 15px; }
+  .pp-steps { padding: 22px 28px; }
+  .pp-step b { font-size: 15px; }
+  .pp-step-sub { font-size: 13px; }
+}
+/* A very big screen (a 1440p or 4K monitor): a bigger poster, and the whole
+   pass a quarter larger (percent widths stay put; only the content grows). */
+@media (min-width: 2200px) and (min-height: 1200px) {
+  .pp-side { flex-basis: clamp(420px, 38vw, 1000px); }
+  .pp-poster-wrap .pp-poster { width: min(100%, calc((100vh - 240px) * 0.8), 820px); width: min(100%, calc((100dvh - 240px) * 0.8), 820px); }
+  .pp-side-foot {
+    width: min(100%, max(400px, min(calc((100vh - 240px) * 0.8), 820px)));
+    width: min(100%, max(400px, min(calc((100dvh - 240px) * 0.8), 820px)));
+  }
+  .pp-count b { font-size: 44px; }
+  .pp-count span { font-size: 16px; }
+  .pp-cal-btn { min-height: 64px; font-size: 18px; }
+  .pp-main > * { zoom: 1.25; }
+}
+/* A shorter window: everything a little closer, so it still fits. */
+@media (min-width: 980px) and (max-height: 860px) {
+  .pp-title { font-size: clamp(34px, 3.2vw, 44px); }
+  .pp-det { margin-top: 16px; }
+  .pp-det-cell { padding: 12px 16px; }
+  .pp-ticket { margin-top: 14px; }
+  .pp-tk-fields { padding: 14px 20px; gap: 10px 20px; }
+  .pp-tk-stub { flex-basis: 180px; padding: 14px; }
+  .pp-qr { width: 124px; height: 124px; padding: 9px; }
+  .pp-actions { margin: 12px 0 14px; }
+  .pp-steps { padding: 14px 20px; }
+}
+@media (min-width: 980px) and (max-height: 720px) {
+  .pp-brand img { width: 34px; height: 34px; }
+  .pp-head { margin-top: 10px; }
+  .pp-title { margin-top: 6px; font-size: 34px; }
+  .pp-for { margin-top: 2px; font-size: 14px; }
+  .pp-alert { margin-top: 10px; padding: 10px 14px; }
+  .pp-det { margin-top: 12px; }
+  .pp-det-cell { padding: 10px 14px; }
+  .pp-det-ico { flex-basis: 30px; height: 30px; }
+  .pp-ticket { margin-top: 12px; }
+  .pp-tk-band { padding: 8px 18px; }
+  .pp-tk-fields { padding: 10px 18px; gap: 8px 18px; }
+  .pp-tk-fields dd { font-size: 14px; }
+  .pp-qr { width: 104px; height: 104px; padding: 8px; }
+  .pp-tk-stub { flex-basis: 160px; gap: 6px; padding: 10px; }
+  .pp-step-sub { display: none; }
+  .pp-steps { padding: 12px 18px; }
+  .pp-cal-btn { min-height: 48px; }
+}
+
+/* ==========================================================================
+   A phone or a tablet: one grid, one screen
+   ========================================================================== */
+@media (max-width: 979px) {
+  .pp {
+    display: grid;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+    grid-template-columns: minmax(14px, 1fr) 124px minmax(0, 500px) minmax(14px, 1fr);
+    grid-template-rows: 52px auto auto auto auto auto auto 1fr auto auto;
+    grid-template-areas:
+      "hdr hdr hdr hdr"
+      ". poster head ."
+      ". poster cd ."
+      ". alert alert ."
+      ". det det ."
+      ". ticket ticket ."
+      ". steps steps ."
+      ". . . ."
+      ". cal cal ."
+      ". actions actions .";
+  }
+  .pp::before { content: ""; grid-area: hdr; background: var(--pp-navy); border-bottom: 1px solid rgba(255, 195, 0, 0.18); }
+  .pp-side, .pp-side-foot, .pp-main { display: contents; }
+  .pp-stars, .pp-crumb, .pp-check, .pp-det, .pp-long { display: none; }
+  .pp-short { display: inline; }
+
+  .pp-brand { grid-row: 1; grid-column: 2 / 4; justify-self: start; align-self: center; gap: 10px; }
+  .pp-brand img { width: 28px; height: 28px; }
+  .pp-brand b { font-size: 15px; }
+  .pp-brand small { display: none; }
+  .pp-top { grid-row: 1; grid-column: 2 / 4; justify-self: end; align-self: center; }
+  .pp-all { margin-right: -8px; padding: 0 8px; border: 0; background: none; color: #ffffff; font-size: 13px; }
+
+  .pp-poster-wrap { grid-area: poster; align-self: start; margin-top: 14px; }
+  .pp-poster { border-radius: 14px; box-shadow: 0 14px 28px rgba(0, 0, 0, 0.4); }
+  .pp-head { grid-area: head; min-width: 0; margin: 14px 0 0 14px; }
+  .pp-eyerow { gap: 6px; }
+  .pp-eyebrow { width: 100%; font-size: 10px; letter-spacing: 0.2em; }
+  .pp-pill { padding: 3px 10px; font-size: 12px; }
+  .pp-title { margin-top: 6px; font-size: 25px; line-height: 1.06; }
+  .pp-for { margin-top: 4px; font-size: 13px; }
+  .pp-count { grid-area: cd; justify-self: start; align-self: start; margin: 8px 0 0 14px; gap: 6px; padding: 4px 10px; border-radius: 10px; background: rgba(255, 195, 0, 0.1); color: var(--pp-ink); }
+  .pp-count b { font-size: 20px; color: var(--pp-gold); }
+  .pp-count span { max-width: none; font-size: 12px; }
+  .pp-count.is-word b { font-size: 18px; }
+  .pp-count.is-ended { padding: 6px 10px; }
+
+  .pp-alert { grid-area: alert; margin-top: 12px; padding: 10px 12px; }
+  .pp-alert p { font-size: 13px; }
+
+  .pp-detm { grid-area: det; display: block; margin-top: 12px; padding: 2px 14px; background: var(--pp-card); border: 1px solid var(--pp-card-edge); border-radius: 16px; box-shadow: var(--pp-shadow); }
+  .pp-detm-row { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+  .pp-detm-row + .pp-detm-row { border-top: 1px solid var(--pp-line); }
+  .pp-detm .pp-det-ico { flex-basis: 30px; height: 30px; border-radius: 9px; }
+  .pp-detm-text { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 500; }
+  .pp-detm-text.is-place { padding: 6px 0; font-size: 13px; line-height: 1.35; }
+  .pp-detm .pp-go { flex: none; min-height: 44px; margin: 0; }
+
+  .pp-ticket { grid-area: ticket; margin-top: 12px; border-radius: 18px; }
+  .pp-tk-band { padding: 9px 14px; font-size: 12px; }
+  .pp-tk-band img { width: 20px; height: 20px; }
+  .pp-tk-admit { font-size: 10px; }
+  .pp-tk-fields { padding: 12px 14px; gap: 8px 12px; }
+  .pp-tk-fields dt { font-size: 10px; }
+  .pp-tk-fields dd { font-size: 14px; }
+  .pp-tk-fields .f-when,
+  .pp-tk-fields .f-reg,
+  .pp-tk-fields.has-room .f-code { display: none; }
+  .pp-tk-fields .f-name { order: 1; grid-column: span 2; }
+  .pp-tk-fields .f-ticket { order: 2; }
+  .pp-tk-fields .f-status { order: 3; }
+  .pp-tk-fields .f-code,
+  .pp-tk-fields .f-room { order: 4; grid-column: span 2; }
+  .pp-mono { font-size: 13px !important; letter-spacing: 0.06em; }
+  .pp-tk-stub { flex-basis: 136px; gap: 6px; padding: 14px 10px; }
+  .pp-notch { left: -12px; width: 22px; height: 22px; }
+  .pp-notch.is-top { top: -12px; }
+  .pp-notch.is-bottom { bottom: -12px; }
+  .pp-qr { width: 108px; height: 108px; padding: 7px; border-radius: 10px; }
+  .pp-tk-show { font-size: 11px; }
+
+  .pp-steps { grid-area: steps; margin-top: 12px; padding: 10px 12px; border-radius: 14px; }
+  .pp-step { gap: 4px; }
+  .pp-step:not(:last-child)::after { top: 10px; left: calc(50% + 17px); right: calc(-50% + 17px); }
+  .pp-step-dot { width: 22px; height: 22px; font-size: 10px; }
+  .pp-step-dot svg { width: 11px; height: 11px; }
+  .pp-step b { font-size: 11px; }
+  .pp-step-sub { font-size: 10px; }
+
+  .pp-cal { grid-area: cal; margin-top: 14px; }
+  .pp-cal-btn { min-height: 48px; border-radius: 999px; }
+  .pp-actions { grid-area: actions; margin: 10px 0 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+  .pp-act { flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 0 4px; font-size: 11px; }
+  .pp-act.is-main { font-weight: 600; }
+  .pp-toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* A phone with less room: the calendar joins the row of buttons, and the
+   small words go, so the page still fits one screen. */
+@media (max-width: 979px) and (max-height: 800px) {
+  .pp {
+    grid-template-rows: 52px auto auto auto auto auto auto 1fr auto;
+    grid-template-areas:
+      "hdr hdr hdr hdr"
+      ". poster head ."
+      ". poster cd ."
+      ". alert alert ."
+      ". det det ."
+      ". ticket ticket ."
+      ". steps steps ."
+      ". . . ."
+      ". cal actions .";
+  }
+  .pp-eyebrow { display: none; }
+  .pp-poster-wrap { margin-top: 12px; }
+  .pp-head { margin-top: 12px; }
+  .pp-title { font-size: 23px; }
+  .pp-detm, .pp-ticket, .pp-steps, .pp-alert { margin-top: 10px; }
+  .pp-step-sub { display: none; }
+  .pp-qr { width: 100px; height: 100px; padding: 6px; }
+  .pp-cal { margin-top: 12px; }
+  .pp-cal-btn { flex-direction: column; gap: 3px; min-height: 52px; padding: 0 4px; border-radius: 12px; font-size: 11px; }
+  .pp-cal-btn svg { width: 17px; height: 17px; }
+  .pp-cal-long { display: none; }
+  .pp-cal-short { display: inline; }
+  .pp-cal-menu { right: auto; }
+  .pp-actions { margin: 12px 0 0 8px; }
+}
+
+/* ==========================================================================
+   Fitting one screen (PassPageView sets data-fit when the parts do not fit):
+   1 closer together, 2 smaller, 3 the three steps go (the pill and the
+   ticket still say where it stands). Each step keeps the ones before it.
+   ========================================================================== */
+.pp-xl { display: inline; }
+@media (min-width: 980px) {
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-title { font-size: clamp(32px, 3vw, 42px); }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-title.is-long { font-size: clamp(28px, 2.5vw, 36px); }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-head { margin-top: 14px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-alert { margin-top: 12px; padding: 10px 14px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-det { margin-top: 14px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-det-cell { padding: 12px 16px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-ticket { margin-top: 14px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-tk-fields { padding: 12px 20px; gap: 10px 20px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-tk-stub { flex-basis: 180px; padding: 12px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-qr { width: 120px; height: 120px; padding: 9px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-actions { margin: 12px 0 12px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-steps { padding: 12px 20px; }
+
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-head { margin-top: 8px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-title { margin-top: 4px; font-size: 32px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-title.is-long { font-size: 27px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-for { margin-top: 2px; font-size: 14px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-det-cell { padding: 9px 14px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-det-ico { flex-basis: 30px; height: 30px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-tk-band { padding: 7px 18px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-tk-fields { padding: 9px 18px; gap: 6px 18px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-tk-fields dd { font-size: 14px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-tk-stub { flex-basis: 150px; gap: 5px; padding: 8px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-qr { width: 100px; height: 100px; padding: 7px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-tk-show { font-size: 12px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-step-sub { display: none; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-steps { padding: 10px 18px; }
+
+  .pp[data-fit="3"] .pp-steps { display: none; }
+  .pp[data-fit="3"] .pp-actions { margin-bottom: auto; }
+}
+@media (max-width: 979px) {
+  .pp-title.is-long { font-size: 21px; }
+
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-eyebrow,
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-step-sub { display: none; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-title { font-size: 23px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-title.is-long { font-size: 20px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) :is(.pp-detm, .pp-ticket, .pp-steps, .pp-alert) { margin-top: 10px; }
+  .pp:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .pp-qr { width: 100px; height: 100px; padding: 6px; }
+
+  .pp:is([data-fit="2"], [data-fit="3"]) {
+    grid-template-rows: 52px auto auto auto auto auto auto 1fr auto;
+    grid-template-areas:
+      "hdr hdr hdr hdr"
+      ". poster head ."
+      ". poster cd ."
+      ". alert alert ."
+      ". det det ."
+      ". ticket ticket ."
+      ". steps steps ."
+      ". . . ."
+      ". cal actions .";
+  }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-cal { margin-top: 12px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-cal-btn { flex-direction: column; gap: 3px; min-height: 52px; padding: 0 4px; border-radius: 12px; font-size: 11px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-cal-long,
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-xl { display: none; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-cal-short { display: inline; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-cal-menu { right: auto; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-actions { margin: 12px 0 0 8px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-title.is-long { font-size: 19px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-tk-fields { padding: 9px 12px; gap: 5px 10px; }
+  .pp:is([data-fit="2"], [data-fit="3"]) .pp-detm-row { min-height: 40px; }
+
+  .pp[data-fit="3"] .pp-steps { display: none; }
+  .pp[data-fit="3"] :is(.pp-detm, .pp-ticket, .pp-alert) { margin-top: 8px; }
+  .pp[data-fit="3"] .pp-alert { gap: 6px 10px; padding: 8px 12px; }
+  .pp[data-fit="3"] .pp-alert p { font-size: 12.5px; line-height: 1.35; }
+  .pp[data-fit="3"] .pp-paybtn { min-height: 38px; padding: 0 12px; font-size: 13px; }
+  .pp[data-fit="3"] .pp-tk-fields dd { font-size: 13px; }
+  .pp[data-fit="3"] .pp-cal { margin-top: 8px; }
+  .pp[data-fit="3"] .pp-actions { margin-top: 8px; }
+}
+@media (max-width: 979px) and (max-height: 800px) {
+  .pp-xl { display: none; }
+}

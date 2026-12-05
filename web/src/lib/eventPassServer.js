@@ -11,6 +11,8 @@ import { siteOrigin } from '@/lib/socialCard';
 import { emailReady, sendEmail } from '@/lib/mailer';
 import { EC, EF, button, esc, shell } from '@/lib/emailLayout';
 import { codePrefix, eventWhen, isPassToken, passCode, passPath, pillOf, sameName } from '@/lib/eventPass';
+import { eventReceiptNo, methodMark, receiptMoney, receiptWhen } from '@/lib/receiptKit';
+import { eventSlug } from '@/lib/eventSlug';
 
 const MANILA = 'Asia/Manila';
 const peso = (n) => `₱${(Number(n) || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 })}`;
@@ -76,11 +78,75 @@ function standing(reg, event, attended, dayCount) {
 
 async function eventOf(id) {
   const full = await supabaseAdmin.from('events')
-    .select('id, title, event_date, end_date, location, loc_city, contact_number, accommodation_hotel').eq('id', id).maybeSingle();
+    .select('id, title, event_date, end_date, location, loc_city, loc_province, loc_region, latitude, longitude, image_url, contact_number, accommodation_hotel').eq('id', id).maybeSingle();
   if (!full.error) return full.data;
-  const base = await supabaseAdmin.from('events').select('id, title, event_date, end_date, location, loc_city').eq('id', id).maybeSingle();
-  return base.data || null;
+  const base = await supabaseAdmin.from('events').select('id, title, event_date, end_date, location, loc_city, image_url').eq('id', id).maybeSingle();
+  if (!base.error) return base.data || null;
+  const bare = await supabaseAdmin.from('events').select('id, title, event_date, end_date, location, loc_city').eq('id', id).maybeSingle();
+  return bare.data || null;
 }
+
+// ---- What the pass page draws: the poster's date block, the countdown, the
+// calendar entry and the way there. Wall-clock, like everything above.
+const pad2 = (n) => String(n).padStart(2, '0');
+const clock = (w) => (w && w.h != null && !(w.h === 0 && w.mi === 0) ? `${((w.h + 11) % 12) + 1}:${pad2(w.mi)} ${w.h < 12 ? 'AM' : 'PM'}` : '');
+const wallIso = (w, withTime) => `${w.y}-${pad2(w.mo + 1)}-${pad2(w.d)}${withTime ? `T${pad2(w.h)}:${pad2(w.mi)}` : ''}`;
+const dayNo = (w) => Math.round(Date.UTC(w.y, w.mo, w.d) / 86400000);
+
+function dateOf(event) {
+  const a = wall(event?.event_date);
+  if (!a) return null;
+  const b = wall(event?.end_date);
+  const time = clock(a);
+  const end = b && dayNo(b) >= dayNo(a) ? b : null;
+  const multi = !!end && dayNo(end) > dayNo(a);
+  const endTime = end ? clock(end) : '';
+  const short = (w) => `${DAYS[w.dow].slice(0, 3)}, ${MONTHS[w.mo].slice(0, 3)} ${w.d}`;
+  return {
+    iso: wallIso(a, !!time),
+    endIso: end ? wallIso(end, !!endTime) : '',
+    allDay: !time,
+    mon: MONTHS[a.mo].slice(0, 3).toUpperCase(),
+    day: a.d,
+    dow: DAYS[a.dow].slice(0, 3).toUpperCase(),
+    short: multi ? `${short(a)} – ${short(end)}, ${end.y}` : `${short(a)}, ${a.y}`,
+    long: `${DAYS[a.dow]}, ${MONTHS[a.mo]} ${a.d}, ${a.y}`,
+    time,
+    multi,
+  };
+}
+
+// How far off the event is, by the date in Manila today.
+function startsIn(event) {
+  const a = wall(event?.event_date);
+  if (!a) return null;
+  const b = wall(event?.end_date);
+  const today = wall(new Intl.DateTimeFormat('en-CA', { timeZone: MANILA, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()));
+  const days = dayNo(a) - dayNo(today);
+  const last = b && dayNo(b) > dayNo(a) ? dayNo(b) - dayNo(today) : days;
+  if (days > 0) return { kind: 'soon', days };
+  if (days === 0) return { kind: 'today', days: 0 };
+  if (last >= 0) return { kind: 'now', days: 0 };
+  return { kind: 'ended', days };
+}
+
+// Directions in Google Maps: to the event's pin when it has one, else to its address.
+function mapOf(event) {
+  const lat = Number(event?.latitude);
+  const lng = Number(event?.longitude);
+  const pin = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  const where = [event?.location, event?.loc_city].filter(Boolean).join(', ');
+  if (!pin && !where) return '';
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(pin ? `${lat},${lng}` : where)}`;
+}
+
+// The event's own public link (lib/eventSlug), for Invite a friend.
+function slugOf(event) {
+  try { return event ? eventSlug(event) : ''; } catch { return ''; }
+}
+
+// Only a picture link we can show: http(s), nothing else.
+const posterOf = (event) => (/^https?:\/\//i.test(String(event?.image_url || '').trim()) ? String(event.image_url).trim() : '');
 
 // The event's days, each with whether this person was checked in.
 async function daysOf(eventId, regId, event) {
@@ -120,6 +186,30 @@ async function roomOf(regId, event) {
   }
 }
 
+// The attendee's own receipt, once a paid registration is paid: what Check my
+// registration shows under Receipt, with the pass's QR big on it. Its number
+// is worked out from the registration (lib/receiptKit), so it never changes.
+// Only what the holder needs - never the email or the phone number.
+function receiptOf(reg, event) {
+  const amount = Number(reg.amount) || 0;
+  if (amount <= 0 || !PAID.includes(reg.status)) return null;
+  const method = String(reg.payment_method || '').trim();
+  const last4 = String(reg.card_last4 || '').replace(/\D/g, '').slice(-4);
+  // A pass also opens with its printed code and a last name, so the reference
+  // shows only its end, as the banner above already does.
+  const ref = String(reg.payment_reference || reg.stripe_payment_intent || '').replace(/\s+/g, '');
+  const reference = ref ? `•••• ${ref.slice(-4)}` : '';
+  return {
+    no: eventReceiptNo(reg.id, reg.created_at),
+    amount: receiptMoney(amount),
+    purpose: `${event?.title || 'Event'} · ${reg.price_tier ? `${reg.price_tier} ticket` : 'Registration'}`,
+    paidAt: receiptWhen(reg.verified_at || reg.created_at),
+    method: last4 ? `${method || 'Card'} ending ${last4}` : (method || 'Paid'),
+    mark: methodMark({ method_name: method, card_last4: last4 }),
+    reference,
+  };
+}
+
 /** What a pass page or the Check my registration window shows. */
 export async function shapePass(reg) {
   const event = await eventOf(reg.event_id);
@@ -136,6 +226,20 @@ export async function shapePass(reg) {
       when: eventWhen(event?.event_date),
       where: [event?.location, event?.loc_city].filter(Boolean).join(', '),
       contact: event?.contact_number || '',
+      // The pass page (components/events/PassPageView): the poster, its date
+      // block, the countdown, the calendar entry, directions and the event's link.
+      poster: posterOf(event),
+      place: event?.location || '',
+      city: event?.loc_city || '',
+      date: dateOf(event),
+      startsIn: startsIn(event),
+      map: mapOf(event),
+      slug: slugOf(event),
+    },
+    pay: {
+      amount,
+      paid: Number(reg.amount_paid) || 0,
+      method: String(reg.payment_method || '').trim(),
     },
     ticket: `${reg.price_tier ? `${reg.price_tier} · ` : ''}${amount > 0 ? peso(amount) : 'Free'}`,
     payment: amount > 0
@@ -150,6 +254,7 @@ export async function shapePass(reg) {
     status: standing(reg, event, attended, days.length),
     days,
     room,
+    receipt: receiptOf(reg, event),
   };
 }
 

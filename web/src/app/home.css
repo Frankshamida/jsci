@@ -3668,6 +3668,14 @@ body.dark-mode .hp-church-list .hp-church-other { border-top-color: rgba(255,255
   background: rgba(146,108,21,0.12); color: var(--primary); font-size: 0.76rem; font-weight: 800;
 }
 .hp-addon-modal-lead { margin: 0 0 10px; font-size: 0.88rem; font-weight: 600; color: #444; }
+/* The accommodation extra: where attendees stay, with a map link. */
+.hp-addon-stay { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; background: #fdf7e7; border: 1px solid rgba(201,152,11,0.35); }
+.hp-addon-stay > i { color: var(--primary); font-size: 1.1rem; margin-top: 3px; }
+.hp-addon-stay > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 0.86rem; color: #555; }
+.hp-addon-stay strong { color: #222; font-size: 0.95rem; }
+.hp-addon-stay a { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; min-height: 32px; color: var(--primary); font-weight: 700; text-decoration: none; }
+.hp-addon-stay a:hover { text-decoration: underline; }
+.hp-reg-addon-text small.hp-reg-addon-stay { color: var(--primary); font-weight: 600; }
 .hp-addon-modal-body { margin: 0 0 16px; font-size: 0.86rem; line-height: 1.6; color: #666; white-space: pre-wrap; }
 
 /* ---- Registration modal buttons: solid, formal, readable ---- */
@@ -4233,6 +4241,10 @@ body.dark-mode .hp-addon-modal { background: #1e1e1e; color: #eee; }
 body.dark-mode .hp-addon-modal h3 { color: var(--accent); }
 body.dark-mode .hp-addon-modal-fee { background: rgba(255,195,0,0.16); color: var(--accent); }
 body.dark-mode .hp-addon-modal-lead { color: #d0d0d0; }
+body.dark-mode .hp-addon-stay { background: rgba(255,195,0,0.08); border-color: rgba(255,195,0,0.3); }
+body.dark-mode .hp-addon-stay > div { color: #c9c9c9; }
+body.dark-mode .hp-addon-stay strong { color: #eee; }
+body.dark-mode .hp-addon-stay > i, body.dark-mode .hp-addon-stay a, body.dark-mode .hp-reg-addon-text small.hp-reg-addon-stay { color: var(--accent); }
 body.dark-mode .hp-addon-modal-body { color: #adadad; }
 
 /* A roster row whose name is incomplete. Same red wash as the fields above,
@@ -7069,3 +7081,22 @@ body.dark-mode .hp-navbar.is-floating::before { background: rgba(12, 12, 15, 0.8
 @media (max-width: 768px) and (max-height: 640px) {
   .hp-hero-verse { display: none; }
 }
+
+/* Card (Stripe) for events: Stripe's violet, so it never reads as a bank. */
+.hp-pay-card-type.card { background: rgba(99,91,255,0.12); color: #4f46e5; }
+body.dark-mode .hp-pay-card-type.card { background: rgba(99,91,255,0.22); color: #a5a1ff; }
+.hp-pay-cash-done.hp-pay-card-done { background: rgba(99,91,255,0.07); border-color: rgba(99,91,255,0.24); }
+.hp-pay-cash-done.hp-pay-card-done i { color: #635bff; }
+body.dark-mode .hp-pay-cash-done.hp-pay-card-done { background: rgba(99,91,255,0.12); border-color: rgba(165,161,255,0.3); }
+body.dark-mode .hp-pay-cash-done.hp-pay-card-done i { color: #a5a1ff; }
+.hp-reg-card-btn {
+  display: inline-flex; align-items: center; gap: 8px; margin: 4px auto 14px;
+  min-height: 44px; padding: 0 22px; border: 0; border-radius: 12px;
+  background: #c9980b; color: #1a1a2e; font: inherit; font-weight: 700; cursor: pointer;
+}
+.hp-reg-card-btn:hover { filter: brightness(1.05); }
+body.dark-mode .hp-reg-card-btn { background: #ffc300; }
+
+/* GCash · Maya · QR Ph (HitPay): QR Ph's sign on a white circle, light or dark. */
+.hp-pay-logo:has(> img.pay-qrph) { box-shadow: inset 0 0 0 1px rgba(26, 26, 46, 0.12); }
+.hp-pay-logo img.pay-qrph { width: 64%; height: 64%; object-fit: contain; border-radius: 0; }

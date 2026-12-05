@@ -4,7 +4,8 @@
 // Dashboard > Attendance: the Sunday service desk for Pastors and Admins.
 //
 //   hero          the service, a ring of who is here, the latest arrivals
-//   check-in dock tap a card (a USB reader types it), scan the QR on a member
+//   check-in dock tap a card (a USB reader types it, or the Arduino + RC522 at
+//                 the door sends it over the USB serial port, e.g. COM3), scan the QR on a member
 //                 ID with the camera, or mark by hand
 //   Joy           what needs attention (lineup gaps and covers, people one
 //                 Sunday from a Joyful Cares follow-up, the pace) and a chat
@@ -23,6 +24,8 @@ import {
   HERE, STATUSES, STATUS_KEY, SOURCES, sourceOf, isSystemNote, fmtMin, fmtSpan, manilaDate, manilaMinutes, addDays, longDate, shortDate, listNames, toMin,
 } from '@/lib/attendanceDesk';
 import { attendanceTap, publishAttendanceDisplay } from '@/lib/attendanceDisplay';
+import useRfidReader from '@/components/eventDesk/useRfidReader';
+import ReaderStatusStrip from '@/components/eventDesk/ReaderStatusStrip';
 import JoyPanel from './JoyPanel';
 import QrScanner from './QrScanner';
 import './attendanceDesk.css';
@@ -264,8 +267,10 @@ export default function AttendanceDesk({ actorId, active = true, canMark = true 
   };
 
   // ---- Card and QR at the door ----
+  // Returns what happened ({ ok, person, already } or { ok: false, message }),
+  // which the Arduino's screen at the door is told.
   const checkIn = useCallback(async (action, payload) => {
-    if (!live || !canMark) return;
+    if (!live || !canMark) return null;
     setBusyCheck(true);
     writeSeq.current += 1;
     pending.current += 1;
@@ -280,9 +285,11 @@ export default function AttendanceDesk({ actorId, active = true, canMark = true 
       });
       const json = await res.json().catch(() => ({}));
       clearTimeout(matchTimer.current);
+      let out;
       if (!json.success) {
         setMatch({ error: json.message || 'That did not work.', key: Date.now() });
         screenRef.current(attendanceTap(seq, { failed: true, unknown: !!json.data?.unknown }));
+        out = { ok: false, message: json.message || 'Not read', unknown: !!json.data?.unknown };
       } else {
         const { person, record, already } = json.data;
         setRecords((prev) => ({ ...prev, [person.id]: record }));
@@ -291,11 +298,14 @@ export default function AttendanceDesk({ actorId, active = true, canMark = true 
         showToast(already ? `${person.name} is already marked ${record.status}.` : `${action === 'qr' ? 'QR' : 'Card'}: ${person.name} marked ${record.status}`);
         const who = byId.get(person.id);
         screenRef.current(attendanceTap(seq, { person: { name: person.name, first: who?.first, last: who?.last }, record, already }));
+        out = { ok: true, person, record, already };
       }
       matchTimer.current = setTimeout(() => setMatch(null), 5000);
+      return out;
     } catch {
       setMatch({ error: 'No answer from the server. Check the connection.', key: Date.now() });
       screenRef.current(attendanceTap(seq, { failed: true }));
+      return { ok: false, message: 'No connection' };
     } finally {
       pending.current -= 1;
       setBusyCheck(false);
@@ -327,6 +337,43 @@ export default function AttendanceDesk({ actorId, active = true, canMark = true 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [active, mode, live, joyOpen, canMark, checkIn]);
+
+  // ---- The Arduino + RC522 at the door (and a phone's own NFC) ----
+  // The same reader as the Events desk (eventDesk/useRfidReader). The board
+  // this browser was shown before (COM3 on the church computer) opens by
+  // itself as soon as this page is open; the first time, "Allow" in the
+  // reader strip picks it. A tap checks the person in whichever tab the dock
+  // is on, and the board's screen is told who it was: OK / DUP / NO.
+  // The USB reader that types is heard by the listener above, not by the hook.
+  const boardRef = useRef(() => {});
+  const onReaderTap = useCallback(async (uid, how) => {
+    if (!canMark) { boardRef.current('NO', 'Cannot mark here'); return; }
+    if (!live) {
+      // Today, but no gathering to check in to (a weekday): say so, not "today only".
+      const noService = !!data?.live && !svc;
+      boardRef.current('NO', noService ? 'No service today' : data?.future ? 'Not today yet' : 'Today only');
+      showToast(noService ? 'There is no service today. Start a special gathering to check people in.'
+        : data?.future ? 'This day has not come yet.' : 'Card check-in is for today. Pick today to use the reader.', null, 'bad');
+      return;
+    }
+    const r = await checkIn('card', { uid, how });
+    if (!r) return;
+    if (r.ok) boardRef.current(r.already ? 'DUP' : 'OK', r.person.name);
+    else boardRef.current('NO', r.unknown ? 'Card not issued' : r.message);
+  }, [canMark, live, data?.live, data?.future, svc, checkIn, showToast]);
+  const reader = useRfidReader({ active: active && canMark, onTap: onReaderTap, keyboard: false });
+  useEffect(() => { boardRef.current = reader.sendToReader; }, [reader.sendToReader]);
+  // Coming here straight from the RFID Reader page: that page lets go of the
+  // board as this one opens, so the first try can find it still held. One
+  // more quiet try a moment later picks it up.
+  const { autoConnect: readerAutoConnect, serialStatus: readerSerial, paired: readerPaired } = reader;
+  const retriedRef = useRef(false);
+  useEffect(() => {
+    if (!active || !canMark) { retriedRef.current = false; return undefined; }
+    if (retriedRef.current || readerSerial === 'open' || readerSerial === 'opening' || !readerPaired) return undefined;
+    const t = setTimeout(() => { retriedRef.current = true; readerAutoConnect(); }, 1500);
+    return () => clearTimeout(t);
+  }, [active, canMark, readerSerial, readerPaired, readerAutoConnect]);
 
   useEffect(() => {
     if (!flashId) return undefined;
@@ -665,12 +712,18 @@ export default function AttendanceDesk({ actorId, active = true, canMark = true 
                   <div className={`ad-art ad-reader ${live && canMark ? 'on' : ''}`}><i className="fas fa-id-card"></i></div>
                   <div className="ad-stage-text">
                     <h4>{live && canMark ? 'Waiting for a card' : 'Card check-in'}</h4>
-                    <p>{live ? `Members tap their card on the reader plugged into this computer. ${graceText}` : notTodayText}</p>
+                    <p>{live ? `${reader.serialStatus === 'open' ? 'The card reader at the door is connected. Members tap their card on it.' : 'Members tap their card on the reader plugged into this computer.'} ${graceText}` : notTodayText}</p>
                     {live && canMark && (
                       <form className="ad-uid" onSubmit={(e) => { e.preventDefault(); const v = cardUid.trim(); if (v) { setCardUid(''); checkIn('card', { uid: v, how: 'manual' }); } }}>
                         <input value={cardUid} onChange={(e) => setCardUid(e.target.value)} placeholder="Or type a card number" aria-label="Card number" inputMode="text" autoComplete="off" />
                         <button type="submit" className="ad-btn" disabled={!cardUid.trim() || busyCheck}>Check in</button>
                       </form>
+                    )}
+                    {canMark && (
+                      <div className="ad-readerstrip">
+                        <ReaderStatusStrip reader={reader} />
+                        {reader.error && <p className="ad-reader-err" role="alert"><i className="fas fa-triangle-exclamation"></i> {reader.error}</p>}
+                      </div>
                     )}
                   </div>
                 </>

@@ -389,6 +389,41 @@ async function syncEventPriceTiers(eventId, rows) {
 }
 
 // PostgREST answers a missing table or a missing relationship in a few shapes.
+// ---- Where attendees stay (events.accommodation_*) --------------------------
+// The Accommodation tab of the event form sends the hotel's name, its address
+// and its map pin. They are written apart from the event row because the
+// columns arrive with a migration (event_accommodation_map.sql): before it is
+// run the event must still save, with a note saying what was skipped.
+// Returns that note, or null.
+async function saveStayPlace(eventId, fields) {
+  const sent = ['accommodationHotel', 'accommodationAddress', 'accommodationLatitude', 'accommodationLongitude']
+    .some((k) => fields[k] !== undefined);
+  if (!sent) return null;
+  const text = (v, max) => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max) || null;
+  const coord = (v, limit) => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && Math.abs(n) <= limit ? n : null;
+  };
+  const place = {
+    accommodation_hotel: text(fields.accommodationHotel, 160),
+    accommodation_address: text(fields.accommodationAddress, 300),
+  };
+  const pin = {
+    accommodation_latitude: coord(fields.accommodationLatitude, 90),
+    accommodation_longitude: coord(fields.accommodationLongitude, 180),
+  };
+  let { error } = await supabase.from('events').update({ ...place, ...pin }).eq('id', eventId);
+  if (error && isMissingColumn(error, 'accommodation_')) {
+    // The hotel's name and address may already exist (event_accommodation_hotel.sql).
+    ({ error } = await supabase.from('events').update(place).eq('id', eventId));
+    if (!error) return 'The hotel was saved, but not its map pin. Run supabase/migrations/event_accommodation_map.sql in the Supabase SQL editor, then save the event again.';
+  }
+  if (error && isMissingColumn(error, 'accommodation_')) return 'The event was saved, but not its accommodation hotel and map. Run supabase/migrations/event_accommodation_map.sql in the Supabase SQL editor, then save the event again.';
+  if (error) return `The event was saved, but not its accommodation hotel and map: ${error.message}`;
+  return null;
+}
+
 function isMissingPriceTierTable(err) {
   const text = `${err?.message || ''} ${err?.details || ''} ${err?.hint || ''}`.toLowerCase();
   return text.includes('event_price_tiers') || err?.code === '42P01' || err?.code === 'PGRST200';
@@ -578,12 +613,14 @@ export async function POST(request) {
     if (dayRows && dayRows.length > 0) await syncEventDays(data.id, dayRows);
     if (addonRows && addonRows.length > 0) await syncEventAddons(data.id, addonRows);
     const tierWarning = tierRows && tierRows.length > 0 ? await syncEventPriceTiers(data.id, tierRows) : null;
+    const stayWarning = await saveStayPlace(data.id, fields);
     // Retires every cached list - see bumpEventsList. AFTER the write, not
     // before: a read arriving mid-write would otherwise re-cache the old rows
     // under the new version and outlive the change by a full TTL.
     bumpEventsList();
     await logEventAudit(actor, 'create_event', data.id, `Created event "${title}"`);
-    return NextResponse.json({ success: true, data, warning: tierWarning, message: 'Event created successfully' });
+    const warning = [tierWarning, stayWarning].filter(Boolean).join(' ') || null;
+    return NextResponse.json({ success: true, data, warning, message: 'Event created successfully' });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }
@@ -629,6 +666,8 @@ export async function PUT(request) {
     if (addonRows !== null) await syncEventAddons(id, addonRows);
     // null (field absent) leaves the age groups alone; [] clears them.
     const tierWarning = tierRows !== null ? await syncEventPriceTiers(id, tierRows) : null;
+    const stayWarning = await saveStayPlace(id, updates);
+    const warning = [tierWarning, stayWarning].filter(Boolean).join(' ') || null;
 
     const isArchive = updates.isActive === false || updates.isActive === 'false';
     // Retires every cached list - see bumpEventsList. AFTER the write, not
@@ -636,7 +675,7 @@ export async function PUT(request) {
     // under the new version and outlive the change by a full TTL.
     bumpEventsList();
     await logEventAudit(actor, isArchive ? 'archive_event' : 'update_event', id, isArchive ? 'Archived event' : `Updated event "${data.title}"`);
-    return NextResponse.json({ success: true, data, warning: tierWarning, message: 'Event updated successfully' });
+    return NextResponse.json({ success: true, data, warning, message: 'Event updated successfully' });
   } catch (error) {
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });
   }

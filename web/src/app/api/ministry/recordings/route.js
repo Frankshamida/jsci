@@ -4,6 +4,9 @@ import { requireMinistryUser, fullNameOf, internalJson } from '@/lib/ministryAut
 import { shapeLineup } from '@/lib/ministryApp';
 import { GET as listRecordings, POST as uploadRecording, DELETE as deleteRecording } from '@/app/api/practice-recordings/route';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 const bad = (message, status = 400) => NextResponse.json({ success: false, message }, { status });
 // Vercel stops request bodies at 4.5 MB; the app records small AAC files well under it.
 const MAX_BYTES = 4.4 * 1024 * 1024;
@@ -58,5 +61,5 @@ export async function DELETE(request) {
   const id = new URL(request.url).searchParams.get('id');
   const { data: rec } = await supabase.from('practice_recordings').select('id, recorded_by').eq('id', id).maybeSingle();
   if (!rec || rec.recorded_by !== auth.user.id) return bad('Recording not found.', 404);
-  return deleteRecording(internalJson(`/api/practice-recordings?id=${encodeURIComponent(id)}`, 'DELETE'));
+  return deleteRecording(internalJson(`/api/practice-recordings?id=${encodeURIComponent(id)}&actorId=${encodeURIComponent(auth.user.id)}`, 'DELETE'));
 }

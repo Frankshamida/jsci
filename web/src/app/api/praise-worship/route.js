@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { LINEUP_INSTRUMENTS } from '@/lib/userRoles';
 
+// Always read fresh from the database, never from Next's fetch cache.
+export const fetchCache = 'force-no-store';
+
 // Who plays what on a lineup, with their pictures, in instrument order:
 // [{ instrument: 'Keyboard', label: 'Keyboard', icon, name, profilePicture }]
 function musicianProfiles(schedule, profileMap) {
@@ -84,6 +87,10 @@ export async function GET(request) {
           backupSingerProfiles: backupProfiles,
           musicianProfiles: musicianProfiles(s, profileMap),
           dancerProfiles: dancerProfiles(s, profileMap),
+          // Everyone on the lineup by name (Songs & Lyrics > Practice: anyone on it may record).
+          musicians: s.musicians || {},
+          dancers: s.dancers || [],
+          media: s.media || {},
           scheduleDate: s.schedule_date,
           practiceDate: s.practice_date,
           slowSongs: s.slow_songs || [],
@@ -160,6 +167,10 @@ export async function GET(request) {
           backupSingerProfiles: backupProfiles,
           musicianProfiles: musicianProfiles(s, profileMap),
           dancerProfiles: dancerProfiles(s, profileMap),
+          // Everyone on the lineup by name (Songs & Lyrics > Practice: anyone on it may record).
+          musicians: s.musicians || {},
+          dancers: s.dancers || [],
+          media: s.media || {},
           scheduleDate: s.schedule_date,
           practiceDate: s.practice_date,
           slowSongs: s.slow_songs || [],

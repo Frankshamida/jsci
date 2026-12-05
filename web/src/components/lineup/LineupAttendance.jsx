@@ -20,9 +20,19 @@ const STATUSES = [
 const longDate = (ymd) => (ymd
   ? new Date(`${ymd}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
   : '');
+const addDays = (ymd, n) => {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 
 export default function LineupAttendance({ lineup, actorId, onClose, onSaved }) {
   const [session, setSession] = useState('Service');
+  // A lineup without a practice day: the leader picks it here (the day before
+  // the Sunday to start), and saving the marks saves it on the lineup too.
+  const [practiceDay, setPracticeDay] = useState(lineup.practiceDate || '');
+  const [pickedDay, setPickedDay] = useState(() => (lineup.scheduleDate ? addDays(lineup.scheduleDate, -1) : ''));
+  const picking = !practiceDay;
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,13 +43,13 @@ export default function LineupAttendance({ lineup, actorId, onClose, onSaved }) 
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
 
-  const date = session === 'Practice' ? lineup.practiceDate : lineup.scheduleDate;
+  const date = session === 'Practice' ? practiceDay || pickedDay : lineup.scheduleDate;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const q = new URLSearchParams({ scheduleId: lineup.scheduleId, date, actorId: actorId || '' });
+      const q = new URLSearchParams({ scheduleId: lineup.scheduleId, date, session, actorId: actorId || '' });
       const res = await fetch(`/api/lineup/attendance?${q}`);
       const json = await res.json();
       if (!json.success) throw new Error(json.message || 'Could not load the attendance.');
@@ -57,7 +67,7 @@ export default function LineupAttendance({ lineup, actorId, onClose, onSaved }) 
     } finally {
       setLoading(false);
     }
-  }, [lineup.scheduleId, date, actorId]);
+  }, [lineup.scheduleId, date, session, actorId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -89,11 +99,13 @@ export default function LineupAttendance({ lineup, actorId, onClose, onSaved }) 
       const res = await fetch('/api/lineup/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actorId, scheduleId: lineup.scheduleId, date, records }),
+        body: JSON.stringify({ actorId, scheduleId: lineup.scheduleId, date, session, records }),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.message || 'Could not save the attendance.');
       onSaved?.(json.message);
+      // The picked practice day is the lineup's own now.
+      if (session === 'Practice' && picking && json.data?.practiceDate) setPracticeDay(json.data.practiceDate);
       await load();
     } catch (e) {
       setError(e.message);
@@ -109,21 +121,29 @@ export default function LineupAttendance({ lineup, actorId, onClose, onSaved }) 
         <div className="la-head">
           <div className="la-head-text">
             <h3 id="la-title"><i className="fas fa-clipboard-check"></i> Lineup Attendance</h3>
-            <p>{longDate(date)}{session === 'Practice' && lineup.practiceTime ? ` · ${lineup.practiceTime}` : ''}</p>
+            <p>{session === 'Practice' ? 'Practice · ' : 'Sunday service · '}{longDate(date)}{session === 'Practice' && lineup.practiceTime ? ` · ${lineup.practiceTime}` : ''}</p>
           </div>
           <button className="btn-close-modal" onClick={onClose} aria-label="Close"><i className="fas fa-times"></i></button>
         </div>
 
         <div className="la-session" role="tablist">
           <button role="tab" aria-selected={session === 'Service'} className={session === 'Service' ? 'active' : ''} onClick={() => setSession('Service')}>
-            <i className="fas fa-church"></i> Service
+            <i className="fas fa-church"></i> Sunday Service
           </button>
-          <button role="tab" aria-selected={session === 'Practice'} className={session === 'Practice' ? 'active' : ''}
-            onClick={() => setSession('Practice')} disabled={!lineup.practiceDate}
-            title={lineup.practiceDate ? '' : 'No practice date was set for this lineup'}>
+          <button role="tab" aria-selected={session === 'Practice'} className={session === 'Practice' ? 'active' : ''} onClick={() => setSession('Practice')}>
             <i className="fas fa-music"></i> Practice
           </button>
         </div>
+
+        {session === 'Practice' && picking && lineup.scheduleDate && (
+          <div className="la-pickday">
+            <label htmlFor="la-practice-day"><i className="fas fa-calendar-day"></i> No practice day was set for this lineup. When was the practice?</label>
+            <input id="la-practice-day" type="date" value={pickedDay}
+              min={addDays(lineup.scheduleDate, -6)} max={addDays(lineup.scheduleDate, -1)}
+              onChange={(e) => { if (e.target.value) setPickedDay(e.target.value); }} />
+            <span>It is saved to the lineup when you save the attendance.</span>
+          </div>
+        )}
 
         <div className="la-body">
           {loading && <div className="la-state"><i className="fas fa-spinner fa-spin"></i> Loading the team…</div>}
